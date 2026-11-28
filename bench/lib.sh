@@ -16,8 +16,8 @@
 #                  same suite on the same CPU is a regression: status 3.
 #
 # Columns of bench/history.tsv (tab-separated; `value` is what is compared, lower is better:
-# the time ratio AL / baseline, or seconds for the compile suite):
-#   run commit suite cpu cores threads alc baseline runs quiet name value al_s base_s
+# the time ratio Marvin / baseline, or seconds for the compile suite):
+#   run commit suite cpu cores threads marvin baseline runs quiet name value al_s base_s
 
 BENCH_NOISE=${BENCH_NOISE:-5}
 BENCH_QUIET=${BENCH_QUIET:-0.5}
@@ -45,11 +45,11 @@ bench_machine() {
 bench_header() {
   bench_machine
   BENCH_SUITE=$1
-  BENCH_ALC_VERSION=$("$2" --version 2>/dev/null | head -1)
+  BENCH_MARVIN_VERSION=$("$2" --version 2>/dev/null | head -1)
   shift 2
   echo "machine   $BENCH_CPU, $BENCH_CORES cores, $BENCH_THREADS threads, not pinned (all threads available)"
   echo "system    $BENCH_KERNEL"
-  echo "compiler  $BENCH_ALC_VERSION ($BENCH_COMMIT)"
+  echo "compiler  $BENCH_MARVIN_VERSION ($BENCH_COMMIT)"
   local b
   for b in "$@"; do echo "baseline  $b"; done
   echo "method    best of $RUNS runs, the programs of a row run in turn; noise band $BENCH_NOISE %"
@@ -121,7 +121,7 @@ bench_verdict() {
 # one measurement: $1 = baseline, $2 = name, $3 = value, $4 = al seconds, $5 = baseline seconds
 bench_row() {
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$BENCH_RUN" "$BENCH_COMMIT" "$BENCH_SUITE" "$BENCH_CPU" \
-    "$BENCH_CORES" "$BENCH_THREADS" "$BENCH_ALC_VERSION" "$1" "$RUNS" "QUIET" "$2" "$3" "$4" "$5" >>"$BENCH_ROWS"
+    "$BENCH_CORES" "$BENCH_THREADS" "$BENCH_MARVIN_VERSION" "$1" "$RUNS" "QUIET" "$2" "$3" "$4" "$5" >>"$BENCH_ROWS"
 }
 
 # After the run: the quiet check, the comparison with the previous run, the history. Returns

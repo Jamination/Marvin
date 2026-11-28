@@ -1,0 +1,2 @@
+// The starter game (examples/starter/game.marv) run headless with scripted input.
+use "../../examples/starter/game.marv"

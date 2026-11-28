@@ -1,4 +1,4 @@
-/* [codegen] hand-written merge sort of strings: see strsort_cg.al */
+/* [codegen] hand-written merge sort of strings: see strsort_cg.marv */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

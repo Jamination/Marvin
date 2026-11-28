@@ -1,4 +1,4 @@
-/* [codegen] base64 encode/decode: see base64.al */
+/* [codegen] base64 encode/decode: see base64.marv */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

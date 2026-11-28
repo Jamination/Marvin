@@ -1,7 +1,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-/* nodes come from a bump arena (16-byte aligned, as AL's), never freed */
+/* nodes come from a bump arena (16-byte aligned, as Marvin's), never freed */
 static char *arena_cur, *arena_end;
 static inline void *arena_alloc(size_t n) {
     n = (n + 15) & ~(size_t)15;

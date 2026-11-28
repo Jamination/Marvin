@@ -1,4 +1,4 @@
-/* [codegen] hand-written itoa/atoi round trip: see itoa.al */
+/* [codegen] hand-written itoa/atoi round trip: see itoa.marv */
 #include <stdint.h>
 #include <stdio.h>
 static inline uint64_t lcg(uint64_t s) { return s * 6364136223846793005ULL + 1442695040888963407ULL; }

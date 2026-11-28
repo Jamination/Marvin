@@ -6,9 +6,9 @@ an RGBA framebuffer without any GPU API. It also hands out the native handles ne
 a Vulkan surface (Linux) or a DXGI swapchain (Windows). The API and the events are the same on
 all of them; the differences are listed in [Wayland](#wayland) and [Windows](#windows).
 
-The window system lives in the module's OS layer: `std/window_linux.al` (X11, and the choice
-between X11 and Wayland, whose backend is `std/window_wayland.al`) or `std/window_windows.al`
-(Win32), which `std/window.al` includes for the target with
+The window system lives in the module's OS layer: `std/window_linux.marv` (X11, and the choice
+between X11 and Wayland, whose backend is `std/window_wayland.marv`) or `std/window_windows.marv`
+(Win32), which `std/window.marv` includes for the target with
 `when TARGET_OS == Windows { use std.window_windows } else { use std.window_linux }`.
 
 - **Linux:** a program that calls `window_open` is dynamically linked against `libX11.so.6`
@@ -57,19 +57,19 @@ intent is to make Wayland the default on Wayland sessions once it has been verif
 
 | `display` | |
 |-----------|---|
-| `""` | X11 on `$DISPLAY`. Only if no X display can be opened and `$WAYLAND_DISPLAY` is set (a Wayland session without XWayland, where the program could not run before) is Wayland tried. `$ALC_WINDOW` changes this (below) |
+| `""` | X11 on `$DISPLAY`. Only if no X display can be opened and `$WAYLAND_DISPLAY` is set (a Wayland session without XWayland, where the program could not run before) is Wayland tried. `$MARVIN_WINDOW` changes this (below) |
 | `"x11"` | only X11, on `$DISPLAY` |
 | `"wayland"` | only Wayland, on `$WAYLAND_DISPLAY` (`wayland-0` if unset) |
 | `"wayland:NAME"` | only Wayland, the socket NAME (in `$XDG_RUNTIME_DIR`, or an absolute path) |
 | anything else (`":1"`, `"host:0.0"`) | only X11, that X display (as before) |
 
-The environment variable **`ALC_WINDOW`** lets a player or tester switch an existing program
-without rebuilding it (like `ALC_CHECK_MEMORY`, it is read by the program at run time):
-`ALC_WINDOW=wayland` makes `display: ""` mean `"wayland"`, `ALC_WINDOW=x11` makes it X11 only
+The environment variable **`MARVIN_WINDOW`** lets a player or tester switch an existing program
+without rebuilding it (like `MARVIN_CHECK_MEMORY`, it is read by the program at run time):
+`MARVIN_WINDOW=wayland` makes `display: ""` mean `"wayland"`, `MARVIN_WINDOW=x11` makes it X11 only
 (no Wayland even without an X display); other values are ignored. A display the program names
-is not changed by it. `window_systems(display, wayland_display, alc_window) -> WindowSystems`
+is not changed by it. `window_systems(display, wayland_display, marvin_window) -> WindowSystems`
 is that rule as a function (the arguments after the first are the values of
-`$WAYLAND_DISPLAY` and `$ALC_WINDOW`); `wayland_display(w) != nil` tells which system a window
+`$WAYLAND_DISPLAY` and `$MARVIN_WINDOW`); `wayland_display(w) != nil` tells which system a window
 got.
 
 ## Functions
@@ -330,7 +330,7 @@ minimizes the window, for example).
 
 | Function | |
 |----------|---|
-| `window_systems(display: str, wayland_display: str, alc_window: str) -> WindowSystems` | which systems `window_open` tries for a `WindowDesc.display` and the values of `$WAYLAND_DISPLAY` and `$ALC_WINDOW`: `x11`, `wayland` (bools; with both, Wayland only if no X display opens), `x11_name`, `wayland_name` |
+| `window_systems(display: str, wayland_display: str, marvin_window: str) -> WindowSystems` | which systems `window_open` tries for a `WindowDesc.display` and the values of `$WAYLAND_DISPLAY` and `$MARVIN_WINDOW`: `x11`, `wayland` (bools; with both, Wayland only if no X display opens), `x11_name`, `wayland_name` |
 | `button_from_evdev(code: u32) -> i64` | `MOUSE_*` for an evdev button code of `wl_pointer.button` (`BTN_LEFT` 0x110 ...; `BTN_SIDE` / `BTN_BACK` are `MOUSE_X1`, `BTN_EXTRA` / `BTN_FORWARD` `MOUSE_X2`), -1 for others |
 | `event_from_wl_button(code, pressed, x, y, mods) -> Event` | the mouse event of a button (`EventNone` for buttons without a code) |
 | `mods_from_xkb(mask, shift, ctrl, alt, logo: u32) -> u8` | `MOD_*` bits for an xkb modifier mask and the indices of Shift, Control, Mod1, Mod4 in the keymap (32 or more: none) |
@@ -360,9 +360,9 @@ The window's Wayland state is `w.os.wl` (a `WaylandWindow`; nil for an X11 windo
 `xdg_wm_base`, else `window_open` returns false). The same events arrive; what differs from
 X11 is listed below. Still to be checked on a real session before it can become the default:
 
-1. `tests/run.sh ./build/alc window` with weston installed (`sys/window_wayland` compares
+1. `tests/run.sh ./build/marvin window` with weston installed (`sys/window_wayland` compares
    against an expected output that has not been produced by a real run yet).
-2. `ALC_WINDOW=wayland alc run examples/win32_input.al` on GNOME (no decorations) and on KDE or
+2. `MARVIN_WINDOW=wayland marvin run examples/win32_input.marv` on GNOME (no decorations) and on KDE or
    sway (server-side decorations): keys, text, dead keys and compose, auto-repeat, mouse
    buttons, wheel and touchpad scrolling, focus, resize, fullscreen, minimizing, F3 mouse-look
    (raw counts), hiding the cursor.
@@ -422,7 +422,7 @@ The same program runs on Windows with the same events; what differs:
   window opens with a client area of the requested pixels and keeps that pixel size when it
   moves to a monitor of another scale, so on a 200 % display it looks half as large as on a
   100 % one; choose the size from the screen or use fullscreen.
-- **Icon.** A window shows the icon the executable was built with (`alc build --icon app.ico`),
+- **Icon.** A window shows the icon the executable was built with (`marvin build --icon app.ico`),
   in its title bar, on the taskbar and in Alt+Tab; without one, the system's default icon.
 - **Fullscreen** is a borderless window covering the monitor the window is on (no change of
   display mode); windowed restores the previous position and size.
@@ -455,10 +455,10 @@ The same program runs on Windows with the same events; what differs:
 - **Timing of events.** Events caused by the program's own calls (`set_fullscreen`, creating a
   swapchain) arrive at the next `poll`, as on X11.
 - A program built with `--target windows` is a console program: started from Explorer it also
-  gets a console window. `alc build --target windows --gui` makes a GUI program that gets none
+  gets a console window. `marvin build --target windows --gui` makes a GUI program that gets none
   (and attaches to the console it is started from: [DETAILS.md](../DETAILS.md#windows)).
 
-`examples/win32_input.al` prints every event it receives on either system: the quickest way
+`examples/win32_input.marv` prints every event it receives on either system: the quickest way
 to see what a keyboard, mouse or gamepad delivers (F3 locks the pointer and prints the raw
 motion of each frame, F4 switches text input).
 
@@ -569,7 +569,7 @@ fn render(g: *Game, fb: []u8, alpha: f32) {
 }
 
 fn main() {
-    w, ok := window_open(WindowDesc{title: "AL game loop", width: 960, height: 540, resizable: true})
+    w, ok := window_open(WindowDesc{title: "Marvin game loop", width: 960, height: 540, resizable: true})
     if !ok {
         print("cannot open a window (no display?)")
         return
@@ -624,7 +624,7 @@ fn main() {
 }
 ```
 
-Run it with `alc run game.al`; a number as argument (`alc run game.al -- 600`) stops it after
+Run it with `marvin run game.marv`; a number as argument (`marvin run game.marv -- 600`) stops it after
 that many frames, which is handy for automated smoke tests.
 
 ## Testing
@@ -644,9 +644,9 @@ unusable X display fails cleanly (X11 only, as before).
 `tests/sys/window_x11` exercises a real X11 window and `tests/sys/window_x11_events` resize,
 minimize / restore, window-manager fullscreen changes and the locked pointer, with raw motion
 (a second client connection plays the user through XTEST, and the window manager) and
-without, but only on the display named by the environment variable `AL_TEST_DISPLAY`, which
-must have no window manager (for example an `Xvfb` instance: `Xvfb :99 & AL_TEST_DISPLAY=:99
-tests/run.sh ./build/alc window`, or a rootful `Xwayland :99` inside a headless `weston`), and
+without, but only on the display named by the environment variable `MARVIN_TEST_DISPLAY`, which
+must have no window manager (for example an `Xvfb` instance: `Xvfb :99 & MARVIN_TEST_DISPLAY=:99
+tests/run.sh ./build/marvin window`, or a rootful `Xwayland :99` inside a headless `weston`), and
 with `libXtst.so.6` and `libXi.so.6` installed; without them the tests are skipped, so the
 test suite never opens a window on the desktop it runs on.
 

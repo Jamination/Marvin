@@ -1,1 +1,1 @@
-See [AGENTS.md](AGENTS.md) for the AgentLang (`alc`) workflow, machine-readable CLI commands (`alc check --json -W`, `alc sigs --json`, `alc test --json`, `alc query`, `alc lsp`, `alc fmt`), and repository verification rules.
+See [AGENTS.md](AGENTS.md) for the Marvin (`marvin`) workflow, machine-readable CLI commands (`marvin check --json -W`, `marvin sigs --json`, `marvin test --json`, `marvin query`, `marvin lsp`, `marvin fmt`), and repository verification rules.

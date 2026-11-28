@@ -1,26 +1,26 @@
 #!/usr/bin/env bash
-# End-to-end test for `alc lsp` (LSP 3.17 JSON-RPC over stdio).
+# End-to-end test for `marvin lsp` (LSP 3.17 JSON-RPC over stdio).
 set -euo pipefail
 
-ALC="$1"
+MARVIN="$1"
 TMP="$2"
 WORK="$TMP/lsp_work"
 rm -rf "$WORK"
 mkdir -p "$WORK"
 
 # --help exits 0
-"$ALC" lsp --help | grep -q "usage: alc lsp"
+"$MARVIN" lsp --help | grep -q "usage: marvin lsp"
 
-python3 - "$ALC" "$WORK" <<'PY'
+python3 - "$MARVIN" "$WORK" <<'PY'
 import json
 import os
 import subprocess
 import sys
 
-alc, work = sys.argv[1], sys.argv[2]
+marvin, work = sys.argv[1], sys.argv[2]
 
-helper_path = os.path.join(work, "helper.al")
-main_path = os.path.join(work, "main.al")
+helper_path = os.path.join(work, "helper.marv")
+main_path = os.path.join(work, "main.marv")
 with open(helper_path, "w") as f:
     f.write("""// A 2D point in space.
 struct Point {
@@ -46,7 +46,7 @@ fn scale(p: Point, k: i64) -> Point {
 }
 """)
 
-main_src = """use "helper.al"
+main_src = """use "helper.marv"
 
 // Computes a sample result.
 fn compute(n: i64) -> i64 {
@@ -73,7 +73,7 @@ helper_uri = to_uri(helper_path)
 main_uri = to_uri(main_path)
 
 proc = subprocess.Popen(
-    [alc, "lsp"],
+    [marvin, "lsp"],
     stdin=subprocess.PIPE,
     stdout=subprocess.PIPE,
     stderr=subprocess.PIPE,
@@ -90,7 +90,7 @@ def recv():
     while True:
         line = proc.stdout.readline()
         if not line:
-            raise RuntimeError("EOF from alc lsp")
+            raise RuntimeError("EOF from marvin lsp")
         s = line.decode("ascii").strip()
         if s == "":
             if clen is not None:
@@ -117,7 +117,7 @@ assert caps["definitionProvider"] is True
 assert caps["referencesProvider"] is True
 assert caps["documentSymbolProvider"] is True
 assert caps["documentFormattingProvider"] is True
-assert res["result"]["serverInfo"]["name"] == "alc"
+assert res["result"]["serverInfo"]["name"] == "marvin"
 send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
 
 # 2. didOpen -> expect publishDiagnostics with unused variable warning (severity 2)
@@ -132,7 +132,7 @@ diags = diag_msg["params"]["diagnostics"]
 assert any(d["severity"] == 2 and "unused_val" in d["message"] for d in diags), diags
 assert not any(d["severity"] == 1 for d in diags), diags
 
-# 3. documentSymbol on helper.al
+# 3. documentSymbol on helper.marv
 send({
     "jsonrpc": "2.0",
     "method": "textDocument/didOpen",
@@ -165,21 +165,21 @@ hov_m = request(5, "textDocument/hover", {"textDocument": {"uri": main_uri}, "po
 assert hov_m["result"] is not None, hov_m
 assert "fn scale(p: Point, k: i64) -> Point" in hov_m["result"]["contents"]["value"], hov_m
 
-# 7. go-to-definition on `add_points` -> helper.al
+# 7. go-to-definition on `add_points` -> helper.marv
 def_res = request(6, "textDocument/definition", {"textDocument": {"uri": main_uri}, "position": {"line": 9, "character": 12}})
 assert def_res["result"] is not None, def_res
 assert def_res["result"]["uri"] == helper_uri, def_res
 
-# 8. go-to-definition on `use "helper.al"` (line 0, col 6) -> helper.al line 0
+# 8. go-to-definition on `use "helper.marv"` (line 0, col 6) -> helper.marv line 0
 def_use = request(7, "textDocument/definition", {"textDocument": {"uri": main_uri}, "position": {"line": 0, "character": 6}})
 assert def_use["result"] is not None and def_use["result"]["uri"] == helper_uri, def_use
 
-# 9. go-to-definition on local `p` at line 9 col 21 -> line 5 in main.al
+# 9. go-to-definition on local `p` at line 9 col 21 -> line 5 in main.marv
 def_p = request(8, "textDocument/definition", {"textDocument": {"uri": main_uri}, "position": {"line": 9, "character": 21}})
 assert def_p["result"] is not None, def_p
 assert def_p["result"]["uri"] == main_uri and def_p["result"]["range"]["start"]["line"] == 5, def_p
 
-# 10. references to `p` (line 9, col 21) -> declaration + uses in main.al
+# 10. references to `p` (line 9, col 21) -> declaration + uses in main.marv
 ref_res = request(9, "textDocument/references", {
     "textDocument": {"uri": main_uri},
     "position": {"line": 9, "character": 21},
@@ -277,12 +277,12 @@ assert rc == 0, f"expected exit 0, got {rc}, stderr={stderr_out}"
 print("lsp_e2e_ok")
 PY
 
-# One-shot CLI semantic queries (`alc query`)
-"$ALC" query --help | grep -q "usage: alc query"
-"$ALC" query hover "$WORK/main.al:10:13" | grep -q "fn add_points(a: Point, b: Point) -> Point"
-"$ALC" query def "$WORK/main.al:10:13" | grep -q "helper.al"
-"$ALC" query refs "$WORK/main.al:10:22" | grep -q "main.al"
-"$ALC" query symbols "$WORK/helper.al" | grep -q '"name":"Point"'
-"$ALC" query complete "$WORK/main.al:7:12" | grep -q '"label":"scale"'
+# One-shot CLI semantic queries (`marvin query`)
+"$MARVIN" query --help | grep -q "usage: marvin query"
+"$MARVIN" query hover "$WORK/main.marv:10:13" | grep -q "fn add_points(a: Point, b: Point) -> Point"
+"$MARVIN" query def "$WORK/main.marv:10:13" | grep -q "helper.marv"
+"$MARVIN" query refs "$WORK/main.marv:10:22" | grep -q "main.marv"
+"$MARVIN" query symbols "$WORK/helper.marv" | grep -q '"name":"Point"'
+"$MARVIN" query complete "$WORK/main.marv:7:12" | grep -q '"label":"scale"'
 echo "query_e2e_ok"
 

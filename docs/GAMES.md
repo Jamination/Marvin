@@ -1,9 +1,9 @@
-# Structuring a game in AL
+# Structuring a game in Marvin
 
 This is the shape the standard library is built to support. The complete example is
-[examples/starter](../examples/starter) (`logic.al`, the game, about 220 lines; `game.al`, a
-front end on the software framebuffer, with its procedural art, blits and effects in `art.al`,
-`blit.al`, `fx.al` and `text.al`: a playable shooter that also runs headless and prints a
+[examples/starter](../examples/starter) (`logic.marv`, the game, about 220 lines; `game.marv`, a
+front end on the software framebuffer, with its procedural art, blits and effects in `art.marv`,
+`blit.marv`, `fx.marv` and `text.marv`: a playable shooter that also runs headless and prints a
 checksum, which is how it is tested). [examples/dx12_starter](../examples/dx12_starter) is
 the same game drawn with the GPU.
 
@@ -45,7 +45,7 @@ while !w.should_close() {
 
 ## Entities: fat structs and tagged unions
 
-AL has no entity-component framework, on purpose. Two plain representations cover games well
+Marvin has no entity-component framework, on purpose. Two plain representations cover games well
 and keep every system a simple loop:
 
 **Fat struct**: one struct with every field any kind of entity needs, plus a `kind`.
@@ -180,28 +180,28 @@ and layout, drawn by the game's renderer.
   for low latency where offered. The same bindings build for Linux and Windows; only the
   surface extension and its create-info differ (`when TARGET_OS == Windows`).
 - **Direct3D 12** (Windows): [std/dx12.md](std/dx12.md): HLSL compiled at run time with
-  `D3DCompile` (`dx_compile` of `examples/gamekit/dx12_gpu.al`), a swap chain on `win32_hwnd(w)`;
+  `D3DCompile` (`dx_compile` of `examples/gamekit/dx12_gpu.marv`), a swap chain on `win32_hwnd(w)`;
   `examples/dx12_crypt` is a 3D game on it (meshes, depth, normal-mapped materials, per-pixel
   lights with shadows, MSAA, an HDR post-process chain, mouse-look).
 - **The examples are reference code, not a library**: read them, copy what helps, change it.
-  `examples/vk_triangle.al` and `examples/dx12_triangle.al` are complete minimal programs;
+  `examples/vk_triangle.marv` and `examples/dx12_triangle.marv` are complete minimal programs;
   `examples/vk_renderer/` uses most of what an engine needs from Vulkan (1.3 features, textures,
   depth, compute, frames in flight, swapchain recreation, validation);
-  `examples/gamekit/dx12_gpu.al` (device with WARP fallback, fences, shader compilation, a
-  sprite batcher) and `screen.al` (frames in flight, a virtual resolution letterboxed into the
+  `examples/gamekit/dx12_gpu.marv` (device with WARP fallback, fences, shader compilation, a
+  sprite batcher) and `screen.marv` (frames in flight, a virtual resolution letterboxed into the
   window, resizing) are the smallest sprite renderer; the DX12 games take the device, shader
-  and read-back code from `dx12_gpu.al` and each have their own `render.al` (an HDR target,
+  and read-back code from `dx12_gpu.marv` and each have their own `render.marv` (an HDR target,
   premultiplied sprites, bloom, a tone curve).
 - `present` of std.window shows a CPU pixel buffer in the window (`blit_fit` scales one into
   it): the way to display pixels computed on the CPU, for tools, debugging views and simple
-  programs such as `examples/starter/game.al`.
+  programs such as `examples/starter/game.marv`.
 
 ## Platform shell
 
 - `std.window` + `std.input`: window, events, native handles for GPU surfaces
   (`x11_display(w)` / `x11_window(w)`, `win32_hwnd(w)`), gamepads; the same API on Linux (X11;
   on a Wayland session through XWayland) and Windows (Win32, XInput):
-  `examples/starter/game.al` runs unchanged on both. `std.wayland` binds the Wayland client API
+  `examples/starter/game.marv` runs unchanged on both. `std.wayland` binds the Wayland client API
   for a program that wants to talk to the compositor itself.
 - In the loop: skip rendering while `w.minimized`, rebuild the swapchain on `EventResize`;
   gamepads plugged in later appear through `gamepad_changed` (see [std/window.md](std/window.md),
@@ -215,7 +215,7 @@ and layout, drawn by the game's renderer.
   fixed steps. Apply it once per frame where edges are read (`yaw -= d.x * sens` before the
   `for` over the steps), not in `update`, which would drop it in a frame of 0 steps and apply
   it n times in a frame of n. A stick's look is a rate: `yaw -= stick.x * turn_speed * dt`
-  inside `update`, like movement (both in `examples/dx12_crypt/logic.al`).
+  inside `update`, like movement (both in `examples/dx12_crypt/logic.marv`).
 - Keys are for playing, `EventText` for typing: call `set_text_input(w, true)` only while the
   player types a name or a chat line (it lets the IME in on Windows).
 - `std.vk`, `std.dx12`: see [Rendering](#rendering).
@@ -238,7 +238,7 @@ Code that differs per system goes in `when` branches, and a demo or debug build 
 set on the command line; neither costs anything in the other build:
 
 ```
-const DEMO = false                      // alc build -D DEMO game.al: the demo build
+const DEMO = false                      // marvin build -D DEMO game.marv: the demo build
 const DEBUG_DRAW = false
 
 when TARGET_OS == Windows {                // (std.os: run; saves go in std.asset's data_dir)
@@ -256,23 +256,23 @@ fn update(g: *Game, inp: *Input, dt: f32) {
 }
 ```
 
-Only the taken branch of a `when` is type-checked, so `alc check --all-targets game.al`
+Only the taken branch of a `when` is type-checked, so `marvin check --all-targets game.marv`
 checks the game for Linux and Windows at once.
 
 **A game for one system** (Direct3D 12 on Windows, std.wayland on Linux) still passes
-`alc check --all-targets` (and the AL repository's all-targets check of `examples/`): only a
+`marvin check --all-targets` (and the Marvin repository's all-targets check of `examples/`): only a
 `when` includes its front end, and the other targets get stubs of what the portable code calls,
-so logic and the headless run stay checked everywhere ([examples/dx12_crypt/game.al](../examples/dx12_crypt/game.al)):
+so logic and the headless run stay checked everywhere ([examples/dx12_crypt/game.marv](../examples/dx12_crypt/game.marv)):
 
 ```
 when TARGET_OS == Windows {
-    use "front.al"                          // window, GPU, sound device
+    use "front.marv"                          // window, GPU, sound device
 } else {
     fn run_window(o: Options) { panic("the window needs Windows (Direct3D 12): use --headless") }
 }
 ```
 
-In the AL repository, a program that is nothing but platform code (`examples/dx12_triangle.al`)
+In the Marvin repository, a program that is nothing but platform code (`examples/dx12_triangle.marv`)
 is listed in `tests/one_target` with the reason instead. Targets are added over time
 (`enum Os { Linux, Windows, MacOS }`, `enum Arch { X86_64, Arm64 }`): end a `when` chain in an
 `else` that holds the stubs or the portable code, not in `else when TARGET_OS == Linux { ... }`
@@ -281,7 +281,7 @@ is listed in `tests/one_target` with the reason instead. Targets are added over 
 
 ## Windows
 
-**Building and shipping.** `alc build --target windows --gui game.al -o game.exe` makes one
+**Building and shipping.** `marvin build --target windows --gui game.marv -o game.exe` makes one
 executable that needs only DLLs every Windows 10/11 has (kernel32, user32, gdi32, imm32, ole32,
 d3d12, dxgi, d3dcompiler_47; xinput1_4 is loaded only if a gamepad is opened). `--gui` gives it no
 console window when started from Explorer; started from a terminal it still prints there, and a
@@ -295,7 +295,7 @@ executable (Visual Studio, WinDbg, profilers; DWARF for gdb and perf on Linux:
 For a release, give the executable its icon and its description:
 
 ```
-alc build --target windows --gui game.al -o game.exe --icon game.ico \
+marvin build --target windows --gui game.marv -o game.exe --icon game.ico \
     --version-info "FileDescription=Star Miner" --version-info "ProductName=Star Miner" \
     --version-info "CompanyName=Example Games" --version-info FileVersion=1.0.2 \
     --version-info "LegalCopyright=(c) 2026 Example Games"
@@ -307,10 +307,10 @@ is one, made by `tests/pe/mkico.py`). The window of std.window shows it without 
 `FileDescription` is the name Windows shows for the program (Task Manager, "Open with");
 `FileVersion` is numbers only (`1.0.2`). Every executable is relocatable (ASLR) and carries a
 manifest: no elevation prompt, per-monitor DPI awareness (pixels are physical pixels), long
-paths, UTF-8 for the `A` functions of Windows. `alc` does not sign executables: an unsigned
+paths, UTF-8 for the `A` functions of Windows. `marvin` does not sign executables: an unsigned
 one gets the SmartScreen warning the first time it is started.
 
-**Which modules work where.** Pure AL, the same results everywhere: the core library, std.input
+**Which modules work where.** Pure Marvin, the same results everywhere: the core library, std.input
 (events, `ActionMap`), the std.audio mixer and its WAV / Ogg decoders, std.image, std.font,
 std.time's `FixedStep` / `Timer`.
 Both systems with a per-OS layer: std.window, gamepads (XInput on Windows), std.audio devices
@@ -323,22 +323,22 @@ experimental: `--target linux-arm64` has run only under an emulator ([ARM64_TEST
 **Structure of a Direct3D 12 game** (examples/dx12_starter, examples/dx12_breakout, examples/dx12_crypt):
 
 ```
-logic.al     state, rules, menus, the fixed step; events for sounds     (portable)
-sound.al     sounds generated at start-up, events -> mixer voices          (portable)
-headless.al  scripted input, N frames, checksums of state and mix          (portable)
-game.al      window, GPU, sound device, the frame; `--headless` runs headless.al (Windows)
-render.al    the Direct3D 12 renderer; with it the art, the effects and the frame's layout
-             (art.al / sheet.al / materials.al, fx.al, scene.al / draw.al, hud.al): they only read the game   (Windows)
+logic.marv     state, rules, menus, the fixed step; events for sounds     (portable)
+sound.marv     sounds generated at start-up, events -> mixer voices          (portable)
+headless.marv  scripted input, N frames, checksums of state and mix          (portable)
+game.marv      window, GPU, sound device, the frame; `--headless` runs headless.marv (Windows)
+render.marv    the Direct3D 12 renderer; with it the art, the effects and the frame's layout
+             (art.marv / sheet.marv / materials.marv, fx.marv, scene.marv / draw.marv, hud.marv): they only read the game   (Windows)
 ```
 
 The frame: `w.poll()`; `if !inp.focused { pause }`; menu and command edges read once
 (`handle_input`); `for k in 0..steps.advance(clock.tick()) { update(...) }`; play the events on
 the mixer; `audio_pump(dev, mixer)`; draw and `Present` (vsync paces the loop).
 [examples/gamekit](../examples/gamekit) has shared parts, as example code:
-`dx12_gpu.al` (device, fences, shaders, a sprite batcher), `screen.al` (a swap chain on the
+`dx12_gpu.marv` (device, fences, shaders, a sprite batcher), `screen.marv` (a swap chain on the
 std.window window, two frames in flight, a fixed virtual resolution letterboxed into any window
-size or fullscreen, resizing while the window is dragged), `font.al` (a 5 x 7 bitmap font to bake
-into an atlas), `synth.al` (tones, noise, sweeps and music rendered through a mixer),
-`options.al`. A lost sound device (`dev.lost`) is shown and recovers by itself; a removed
+size or fullscreen, resizing while the window is dragged), `font.marv` (a 5 x 7 bitmap font to bake
+into an atlas), `synth.marv` (tones, noise, sweeps and music rendered through a mixer),
+`options.marv`. A lost sound device (`dev.lost`) is shown and recovers by itself; a removed
 GPU ends the game with a panic that names the reason. The headless run is the regression test:
 `tests/std/dx12_*_sim` prints the same checksums on Linux as `tests/sys/dx12_*` on Windows.

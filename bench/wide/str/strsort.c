@@ -1,4 +1,4 @@
-/* [library] qsort of strings: see strsort.al */
+/* [library] qsort of strings: see strsort.marv */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

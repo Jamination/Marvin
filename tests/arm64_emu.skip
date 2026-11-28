@@ -1,5 +1,5 @@
 # Tests that `tests/run.sh --target linux-arm64 --emu build/a64emu` builds but does not run:
-# what the emulator (tests/arm64/emu.al) does not provide. "dir/name reason". (They are still
+# what the emulator (tests/arm64/emu.marv) does not provide. "dir/name reason". (They are still
 # built in their three modes.) The tests that print stack traces are not here: they fail until
 # the arm64 back end makes the stack-trace table, which is work still to do.
 run/emit_asm runs the compiler (a new process)
@@ -11,7 +11,7 @@ run/lib_stdout_errors runs itself as child processes (fork, dup2) and writes to 
 run/lib_args_empty_argv runs itself as a child process (execve)
 run/lib_read_all_size reads /proc files and pipes of child processes
 run/thread_print runs itself as a child process
-run/check_memory_stale ALC_CHECK_MEMORY takes pages away with mmap(MAP_FIXED, PROT_NONE), which the emulator does not
+run/check_memory_stale MARVIN_CHECK_MEMORY takes pages away with mmap(MAP_FIXED, PROT_NONE), which the emulator does not
 run/when_platform calls the x86-64 Linux system call getpid (39) by its number
 std/asset reads /dev/null and /proc, which a Windows host does not have
 std/asset_cloexec children, a FIFO and /proc
@@ -42,6 +42,6 @@ sys/c_variadic its C library includes the C headers and calls sprintf of libc.so
 sys/thread_libc calls the C library libc.so.6, which the emulator does not have
 sys/thread_ccb its C library starts a thread with pthread_create: the emulator has no arm64 C library
 sys/thread_ccb_panic its C library starts a thread with pthread_create: the emulator has no arm64 C library
-sys/backtrace_c_callback its stack trace goes on through C frames, which src/prelude_linux_arm64.al does not unwind yet (the trace ends at the first C frame)
-sys/backtrace_c_fault its stack trace goes on through C frames, which src/prelude_linux_arm64.al does not unwind yet (the trace ends at the first C frame)
-run/bce_range starts ./build/alc as a subprocess to read its --emit-asm output: the emulator cannot start processes
+sys/backtrace_c_callback its stack trace goes on through C frames, which src/prelude_linux_arm64.marv does not unwind yet (the trace ends at the first C frame)
+sys/backtrace_c_fault its stack trace goes on through C frames, which src/prelude_linux_arm64.marv does not unwind yet (the trace ends at the first C frame)
+run/bce_range starts ./build/marvin as a subprocess to read its --emit-asm output: the emulator cannot start processes

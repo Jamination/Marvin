@@ -1,0 +1,7 @@
+use "lib/geom.marv"
+use "lib/more.marv"
+
+fn main() {
+    c := Circle{r: 0.5}
+    print(circumference(c), twice(TAU), TAU / 2.0)
+}

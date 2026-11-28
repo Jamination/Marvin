@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generates the JPEG fixtures of tests/std/data (jpeg_*.jpg, their reference decodes
-jpeg_*.png, the lists jpeg.txt and jpeg_bad.txt) for tests/std/image_jpeg*.al.
+jpeg_*.png, the lists jpeg.txt and jpeg_bad.txt) for tests/std/image_jpeg*.marv.
 
 The encoder and the reference decoder are libjpeg-turbo 2.1.5 (its TurboJPEG DLL, which ships
 with Audacity on the machine where the files were made), driven through tests/gen/jpeg_tj.c;

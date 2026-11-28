@@ -1,4 +1,4 @@
-// Reference for tests/c/f32.al: the two programs must print the same bytes.
+// Reference for tests/c/f32.marv: the two programs must print the same bytes.
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>

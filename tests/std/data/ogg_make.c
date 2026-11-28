@@ -1,4 +1,4 @@
-/* Makes the Ogg Vorbis fixtures of tests/std/audio_ogg*.al and their reference decodes.
+/* Makes the Ogg Vorbis fixtures of tests/std/audio_ogg*.marv and their reference decodes.
    Not part of the test run: the fixtures are committed. It needs Windows and the libvorbis /
    libsndfile DLLs that Audacity installs (sndfile.dll for encoding, vorbisfile.dll, the
    reference decoder, for decoding); see ogg.txt.

@@ -1,1 +1,1 @@
-panic: index out of bounds at tests/run/loop_vec_trap.al:13
+panic: index out of bounds at tests/run/loop_vec_trap.marv:13

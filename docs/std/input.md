@@ -8,11 +8,11 @@
 - `Gamepad`: one game controller: Linux joystick devices (`/dev/input/js*`), XInput on
   Windows.
 
-Everything except the gamepad device is pure AL and the same on Linux and Windows; the device
+Everything except the gamepad device is pure Marvin and the same on Linux and Windows; the device
 functions (`gamepad_open`, `gamepad_poll`, `gamepad_close`, `gamepad_changed`,
 `gamepad_watch_close`) are in the module's OS layer
-(`std/input_linux.al`: plain system calls, so programs stay static executables;
-`std/input_windows.al`: XInput). Everything except opening a gamepad device is testable by
+(`std/input_linux.marv`: plain system calls, so programs stay static executables;
+`std/input_windows.marv`: XInput). Everything except opening a gamepad device is testable by
 feeding events by hand. `std.window` includes this module, owns an `Input` and an
 `EventQueue` per window and fills both in `poll`.
 
@@ -122,7 +122,7 @@ that plays mouse-look therefore does not feed positions (a position computed fro
 `mouse_pos` or a fresh `Input` at (0, 0) gives a jump) but motion: `feed_motion(&inp, dx, dy)` adds
 `(dx, dy)` (fractions too) to `mouse_delta` and moves `mouse_pos` by the same amount, as the
 locked cursor's virtual position moves; a position fed afterwards counts from there
-(`tests/std/input_motion.al`, `examples/dx12_crypt/headless.al`).
+(`tests/std/input_motion.marv`, `examples/dx12_crypt/headless.marv`).
 
 ## ActionMap
 
@@ -259,4 +259,4 @@ frame 1 move 1.0 jump pressed false jump held false typed 1
 frame 2 move -1.0 jump pressed false jump held false typed 0
 ```
 
-Note: `in` is a keyword in AL, so call the variable `inp` or `input`.
+Note: `in` is a keyword in Marvin, so call the variable `inp` or `input`.

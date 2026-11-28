@@ -36,17 +36,17 @@ as `wl_fixed_t`: `wl_fixed_to_double`; the `_unaccel` pair is without accelerati
 pointer to the surface with `zwp_pointer_constraints_v1_lock_pointer(constraints, surface,
 pointer, nil, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT)` while the camera is active.
 
-Complete example: [examples/wayland_window.al](../../examples/wayland_window.al) (a window with
+Complete example: [examples/wayland_window.marv](../../examples/wayland_window.marv) (a window with
 a test pattern, keyboard, pointer and cursor, resizing, fullscreen / maximize, server-side
 decorations when offered; it prints every input event).
 
 ## From the C API
 
-The protocol part is generated from the protocol XML files by `tools/gen_wayland.al`, the way
+The protocol part is generated from the protocol XML files by `tools/gen_wayland.marv`, the way
 `wayland-scanner` generates C headers, so the C documentation of every protocol applies with
 these rules (here for `wl_surface`):
 
-| C | AL |
+| C | Marvin |
 |---|---|
 | `struct wl_surface *` | `*WlSurface` (an opaque struct; `nil` is NULL) |
 | `wl_surface_attach(s, b, x, y)` | the same name and arguments: one function per request |
@@ -76,7 +76,7 @@ broken (also after a protocol error: then `wl_display_get_error` is 71, EPROTO, 
 The interface tables (`struct wl_interface`, `struct wl_message`, for `wl_registry_bind`): those
 of the core protocol are libwayland-client's own, declared as `extern` variables
 (`&wl_compositor_interface`, as in C; the bindings themselves find them with `dlsym`). libwayland-client has none for other protocols: theirs
-are built in AL with the C layout on the first call of an `..._interface()` function
+are built in Marvin with the C layout on the first call of an `..._interface()` function
 (`xdg_wm_base_interface()`), from constant tables generated with the bindings.
 
 ## Listeners
@@ -140,7 +140,7 @@ surface that has a swapchain.
 ## Testing
 
 `tests/sys/wayland` starts its own `weston --backend=headless` (it shows nothing) on a socket
-named `al-wl-test-<pid>` and connects to it by name, never to `$WAYLAND_DISPLAY`: globals and
+named `marvin-wl-test-<pid>` and connects to it by name, never to `$WAYLAND_DISPLAY`: globals and
 their events (shm formats, output mode, output geometry: a handler of ten arguments), xkbcommon on a
 keymap of its own, the cursor theme, a toplevel with configure, shm buffers, frame callbacks,
 fullscreen and back, a protocol error on a second connection, 20 connect / window / teardown
@@ -148,16 +148,16 @@ cycles without a leaked file descriptor, and the compositor going away under a c
 client; then it checks that the compositor and its socket are gone. weston is started with
 `spawn` (std.os) through `timeout -k 5 50`, so it cannot outlive a test that crashes, and
 stopped (SIGTERM, waited for) on every way out. It is skipped without
-`weston`. `tests/check/wayland.al` (generated with the bindings) uses every public
-declaration of the module and is type-checked; `tests/check/wayland_window.al` keeps the
+`weston`. `tests/check/wayland.marv` (generated with the bindings) uses every public
+declaration of the module and is type-checked; `tests/check/wayland_window.marv` keeps the
 example compiling.
 
 ## Regenerating
 
-`./build/alc run tools/gen_wayland.al` (from the repository root) rewrites `std/wayland.al`
-and `tests/check/wayland.al` from `/usr/share/wayland/wayland.xml` and the `wayland-protocols`
+`./build/marvin run tools/gen_wayland.marv` (from the repository root) rewrites `std/wayland.marv`
+and `tests/check/wayland.marv` from `/usr/share/wayland/wayland.xml` and the `wayland-protocols`
 files (the list `PROTOCOLS` at the top of the generator; add a protocol there to bind it). The
-hand-written part (the library functions, xkbcommon, cursor) is `tools/wayland_helpers.al`;
-edit it there, not in `std/wayland.al`. With `-- --verify` it also builds a C program from
-`wayland-scanner`'s output and an AL program from the bindings, both printing every interface
+hand-written part (the library functions, xkbcommon, cursor) is `tools/wayland_helpers.marv`;
+edit it there, not in `std/wayland.marv`. With `-- --verify` it also builds a C program from
+`wayland-scanner`'s output and a Marvin program from the bindings, both printing every interface
 table, opcode and enum value, and compares them (`tables: no mismatches in 668 lines`).

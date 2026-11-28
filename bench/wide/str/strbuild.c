@@ -1,5 +1,5 @@
-/* [library] string building: see strbuild.al. Buffers grow by realloc doubling and are
-   never freed (like the AL arena). */
+/* [library] string building: see strbuild.marv. Buffers grow by realloc doubling and are
+   never freed (like the Marvin arena). */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

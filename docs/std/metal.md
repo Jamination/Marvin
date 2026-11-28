@@ -4,13 +4,13 @@
 API (`mtl_`), `CAMetalLayer` (`ca_`), the AppKit pieces needed to open a window and pump
 events (`ns_`), and the runtime itself (`objc_`, `sel`, the `msg_*` family).
 
-**Status: builds for macOS, never run.** `alc build --target macos` (experimental, arm64)
+**Status: builds for macOS, never run.** `marvin build --target macos` (experimental, arm64)
 makes a Mach-O executable that links AppKit, QuartzCore, Metal and libobjc; for the other
-targets `alc build` stops with "`NSApplicationLoad` is imported from
+targets `marvin build` stops with "`NSApplicationLoad` is imported from
 `/System/Library/Frameworks/AppKit.framework/AppKit`, which is not a Linux library". The module
 has never been executed; it has been written against Apple's documented selectors and enum
 values, and macOS executables are checked structurally only ([MACOS_TEST.md](../MACOS_TEST.md)).
-The `msg_*` functions call `objc_msgSend` as a function value, with AL's convention, which does
+The `msg_*` functions call `objc_msgSend` as a function value, with Marvin's convention, which does
 not extend narrow arguments (`BOOL`) to 32 bits as Apple's convention asks.
 
 ## How it maps
@@ -29,7 +29,7 @@ not extend narrow arguments (`BOOL`) to 32 bits as Apple's convention asks.
   them to send messages the module does not wrap.
 - **Enums** (`NSUInteger`) are `u64` constants with Apple's names and values:
   `MTLPixelFormatBGRA8Unorm`, `MTLLoadActionClear`, `MTLPrimitiveTypeTriangle`, ...
-- **Strings**: AL `str` parameters are converted to `NSString` inside the wrappers;
+- **Strings**: Marvin `str` parameters are converted to `NSString` inside the wrappers;
   `ns_string(s)` / `ns_string_text(ns)` convert explicitly; `ns_error_text(err)` is the
   description of an `NSError`.
 - **Ownership**: functions named `mtl_new_...` or `..._new` return an object the caller owns
@@ -51,7 +51,7 @@ has to lower these calls itself: `mtl_set_clear_color`, `mtl_set_viewport`,
 
 | Area | Functions |
 |------|-----------|
-| runtime | `objc_getClass`, `sel_registerName`, `objc_class`, `sel`, `objc_new`, `objc_retain`, `objc_release`, autorelease pools, `objc_allocateClassPair` / `class_addMethod` / `objc_registerClassPair` (delegates written in AL) |
+| runtime | `objc_getClass`, `sel_registerName`, `objc_class`, `sel`, `objc_new`, `objc_retain`, `objc_release`, autorelease pools, `objc_allocateClassPair` / `class_addMethod` / `objc_registerClassPair` (delegates written in Marvin) |
 | AppKit | `ns_app`, activation policy, `ns_window_new`, `ns_content_view`, `ns_set_layer`, `ns_next_event`, `ns_send_event`, `ns_type`, `ns_key_code`, `ns_is_visible`, `ns_close` |
 | CAMetalLayer | `ca_metal_layer_new`, device / pixel format / drawable size / contents scale / display sync, `ca_next_drawable`, `ca_texture` |
 | device | command queue, buffers (`with_length`, `with_bytes`), textures, sampler states, depth-stencil states, libraries from source, functions, render and compute pipeline states |
@@ -62,14 +62,14 @@ has to lower these calls itself: `mtl_set_clear_color`, `mtl_set_viewport`,
 
 ## Sample
 
-`tests/check/metal_triangle.al` is a complete triangle program:
+`tests/check/metal_triangle.marv` is a complete triangle program:
 
 1. `mtl_create_system_default_device`, command queue.
 2. `open_window`: `NSApplication`, a titled window, a `CAMetalLayer` attached to its content view.
 3. `make_pipeline`: Metal Shading Language in a raw string compiled with
-   `mtl_new_library_with_source`, vertex descriptor matching the AL `Vertex` struct
+   `mtl_new_library_with_source`, vertex descriptor matching the Marvin `Vertex` struct
    (`vec2` + `vec3`), render pipeline state.
-4. `make_vertices`: a shared-storage buffer filled from an AL array.
+4. `make_vertices`: a shared-storage buffer filled from a Marvin array.
 5. Loop: one autorelease pool per frame, `pump_events`, `draw` (next drawable, render pass
    with a clear colour, encoder, draw, present, commit).
 6. Releases what it owns.

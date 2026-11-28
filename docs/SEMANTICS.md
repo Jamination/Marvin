@@ -1,10 +1,10 @@
 # Defined behaviour
 
-The questions a C programmer has to look up, and AL's answer to each. None of them is undefined
-or left to the target in AL, except where the table says so. `alc capabilities` prints the same
+The questions a C programmer has to look up, and Marvin's answer to each. None of them is undefined
+or left to the target in Marvin, except where the table says so. `marvin capabilities` prints the same
 table as JSON (`semantics`); the full rules are in the [language reference](LANGUAGE.md).
 
-| Question | AL's answer | Example |
+| Question | Marvin's answer | Example |
 |---|---|---|
 | Signed integer overflow | Wraps around (two's complement). `sat_add` / `sat_sub` saturate instead | `0x7FFF_FFFF_FFFF_FFFF + 1` is the smallest `i64` |
 | Unsigned integer overflow | Wraps around | `u8(250) + 10` is 4 |
@@ -28,9 +28,9 @@ table as JSON (`semantics`); the full rules are in the [language reference](LANG
 
 ## What is not defined
 
-| Question | AL's answer |
+| Question | Marvin's answer |
 |---|---|
-| Use of released memory | Not detected in a normal run: the memory reads as zeroes or as whatever was allocated there next. With `ALC_CHECK_MEMORY=1` it is a panic. See [MEMORY.md](MEMORY.md) |
+| Use of released memory | Not detected in a normal run: the memory reads as zeroes or as whatever was allocated there next. With `MARVIN_CHECK_MEMORY=1` it is a panic. See [MEMORY.md](MEMORY.md) |
 | Data race | Undefined. Nothing checks that shared data is guarded |
 | Out-of-range index, division by zero with `--unchecked` | Undefined: the option removes the checks |
 

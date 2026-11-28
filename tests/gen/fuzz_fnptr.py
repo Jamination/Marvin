@@ -19,7 +19,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-ALC = os.environ.get("ALC", os.path.join(ROOT, "build", "alc"))
+MARVIN = os.environ.get("MARVIN", os.path.join(ROOT, "build", "marvin"))
 MASK = (1 << 20) - 1
 T = {1: "fn(i64) -> i64", 2: "fn(i64, i64) -> i64"}
 NONE = -10 ** 9          # the rank of `main` and of the setters: may call everything
@@ -607,13 +607,13 @@ def main():
         except (TooLong, RecursionError):
             skipped += 1
             continue
-        path = os.path.join(tmp, f"p{seed}.al")
+        path = os.path.join(tmp, f"p{seed}.marv")
         open(path, "w").write(src)
         failed = None
         for flags in (["-O0"], [], ["--unchecked"]):
             exe = os.path.join(tmp, "bin")
-            env = dict(os.environ, ALC_DEBUG="verify") if flags != ["-O0"] else None
-            code, _, err = run([ALC, "build", path, "-o", exe] + flags, env=env)
+            env = dict(os.environ, MARVIN_DEBUG="verify") if flags != ["-O0"] else None
+            code, _, err = run([MARVIN, "build", path, "-o", exe] + flags, env=env)
             if code != 0:
                 failed = f"compile {flags}: {err.decode(errors='replace')[:300]}"
                 break
@@ -626,7 +626,7 @@ def main():
                 break
         if failed:
             bad += 1
-            dst = f"/tmp/alfuzzf_fail_{seed}.al"
+            dst = f"/tmp/alfuzzf_fail_{seed}.marv"
             open(dst, "w").write(src + "// expected:\n" + "".join("// " + l + "\n" for l in want.decode().splitlines()))
             print(f"seed {seed}: {failed}\n  saved {dst}")
             if bad >= 5:

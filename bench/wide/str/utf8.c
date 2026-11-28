@@ -1,4 +1,4 @@
-/* [codegen] UTF-8 encode + validate/decode: see utf8.al */
+/* [codegen] UTF-8 encode + validate/decode: see utf8.marv */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

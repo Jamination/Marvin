@@ -1,4 +1,4 @@
-/* For win_long_backtrace.al: C code that calls the program back (MinGW -O2), so that a stack
+/* For win_long_backtrace.marv: C code that calls the program back (MinGW -O2), so that a stack
    trace of a panic in the callback names this DLL. */
 typedef int (*item_fn)(int);
 

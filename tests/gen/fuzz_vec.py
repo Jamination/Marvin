@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-ALC = os.path.join(os.path.dirname(__file__), "..", "..", "build", "alc")
+MARVIN = os.path.join(os.path.dirname(__file__), "..", "..", "build", "marvin")
 LANES = {"vec2": 2, "vec3": 3, "vec4": 4, "quat": 4}
 COMP = "xyzw"
 
@@ -190,13 +190,13 @@ class Gen:
 
 
 def run(seed, tmp):
-    src = os.path.join(tmp, "f.al")
+    src = os.path.join(tmp, "f.marv")
     with open(src, "w") as f:
         f.write(Gen(seed).program())
     outs = []
     for flags in (["-O0"], [], ["--unchecked"]):
-        env = dict(os.environ, ALC_DEBUG="verify")
-        c = subprocess.run([ALC, "build", src, "-o", os.path.join(tmp, "f")] + flags, capture_output=True, env=env, timeout=120)
+        env = dict(os.environ, MARVIN_DEBUG="verify")
+        c = subprocess.run([MARVIN, "build", src, "-o", os.path.join(tmp, "f")] + flags, capture_output=True, env=env, timeout=120)
         if c.returncode != 0:
             return f"compile failed {flags}: {c.stderr.decode()[:400]}"
         try:
@@ -220,8 +220,8 @@ def main():
             err = run(seed, tmp)
             if err:
                 fails += 1
-                keep = f"/tmp/alfuzzvec_fail_{seed}.al"
-                os.replace(os.path.join(tmp, "f.al"), keep)
+                keep = f"/tmp/alfuzzvec_fail_{seed}.marv"
+                os.replace(os.path.join(tmp, "f.marv"), keep)
                 print(f"seed {seed}: {err}\n  saved {keep}")
     print(f"fuzz_vec: {count} programs from seed {first}, {fails} failures")
     sys.exit(1 if fails else 0)

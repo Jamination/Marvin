@@ -1,4 +1,4 @@
-/* [codegen] tokenizing lexer with a character-class switch: see lexer.al */
+/* [codegen] tokenizing lexer with a character-class switch: see lexer.marv */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

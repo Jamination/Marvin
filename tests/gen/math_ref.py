@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Generates tests/std/math_scalar.al: reference values for the scalar math functions.
+"""Generates tests/std/math_scalar.marv: reference values for the scalar math functions.
 
 The expected results come from Python's math module (the C library, in double precision),
-rounded to the tested precision. The AL test measures the error of std/math in units in the
+rounded to the tested precision. The Marvin test measures the error of std/math in units in the
 last place (ulp) and prints whether each function stays within its bound.
 
-usage: python3 tests/gen/math_ref.py      (rewrites tests/std/math_scalar.al and .out)
+usage: python3 tests/gen/math_ref.py      (rewrites tests/std/math_scalar.marv and .out)
 """
 import math
 import os
@@ -178,7 +178,7 @@ for c in calls:
     w(f"    test_{c}(verbose)")
 w("}")
 here = os.path.dirname(os.path.abspath(__file__))
-with open(os.path.join(here, "..", "std", "math_scalar.al"), "w") as f:
+with open(os.path.join(here, "..", "std", "math_scalar.marv"), "w") as f:
     f.write("\n".join(out) + "\n")
 exp = []
 for name, v in one.items():

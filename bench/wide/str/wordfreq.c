@@ -1,4 +1,4 @@
-/* [library] word frequencies: see wordfreq.al. malloc/realloc, no frees in the hot path. */
+/* [library] word frequencies: see wordfreq.marv. malloc/realloc, no frees in the hot path. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

@@ -1,7 +1,7 @@
 @echo off
 rem Verification on Windows: the compiler builds itself from the seed (build.bat: stages 2 and
 rem 3 byte-identical), the conformance tests run on this machine (tests\run.bat: every program
-rem built by build\alc.exe in three modes and run, `alc run`, `alc test`, diagnostics), and the
+rem built by build\marvin.exe in three modes and run, `marvin run`, `marvin test`, diagnostics), and the
 rem same programs are built and type-checked for Linux (tests\run.bat --target linux).
 rem Prints VERIFY: PASS or VERIFY: FAIL as its last line; the exit code is 0 only for PASS.
 rem Run it before every commit, on the tree as it will be committed (docs/BOOTSTRAP.md, Testing).

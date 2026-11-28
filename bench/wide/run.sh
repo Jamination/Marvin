@@ -3,7 +3,7 @@
 # usage: bench/wide/run.sh [-r runs] [--force] [--no-save] [groups...]
 #        (default groups: vec int str call mem fp)
 # How a run is judged (machine, quiet check, noise band, history, exit status 3 and 4): see
-# bench/lib.sh. The history gets one row per benchmark (group/name, AL / clang -O2).
+# bench/lib.sh. The history gets one row per benchmark (group/name, Marvin / clang -O2).
 cd "$(dirname "$0")/../.." || exit 2
 RUNS=5
 args=()
@@ -19,7 +19,7 @@ while getopts "r:" o; do case $o in r) RUNS=$OPTARG;; *) exit 2;; esac; done
 shift $((OPTIND-1))
 . bench/lib.sh
 CLANG=${CLANG:-clang}
-bench_header "wide${*:+ $*}" "${ALC:-./build/alc}" "clang: $("$CLANG" --version | head -1) (-O2)"
+bench_header "wide${*:+ $*}" "${MARVIN:-./build/marvin}" "clang: $("$CLANG" --version | head -1) (-O2)"
 bench_quiet_check before
 echo
 for d in ${*:-vec int str call mem fp}; do echo "== $d"; bash bench/wide/harness.sh -r "$RUNS" bench/wide/$d; done | tee bench/wide/last.txt

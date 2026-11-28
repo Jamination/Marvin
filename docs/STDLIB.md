@@ -1,7 +1,7 @@
-# AL standard library
+# Marvin standard library
 
 Everything here ships inside the compiler: there is nothing to install and no search path.
-`alc sigs file.al -- std` lists every declaration that a program can see, each with the first
+`marvin sigs file.marv -- std` lists every declaration that a program can see, each with the first
 line of its comment (internal helpers that are `priv` do not appear: a program may reuse their
 names). Ranges and edge cases are in the pages below.
 
@@ -28,7 +28,7 @@ names). Ranges and edge cases are in the pages below.
 | `std.image` | images, PNG, BMP and JPEG load / save, inflate / deflate, CRC | nothing | [std/image.md](std/image.md) |
 | `std.font` | TrueType fonts, glyph rasterisation, atlases, text layout and drawing | nothing | [std/font.md](std/font.md) |
 | `std.input` | per-frame key / mouse / gamepad state, action maps | nothing (Windows: `xinput1_4.dll` or `xinput9_1_0.dll`, loaded when a gamepad is opened) | [std/input.md](std/input.md) |
-| `std.window` | windows, events, software presentation, native handles for GPU surfaces; on Linux X11, and an experimental Wayland backend used only on request (`WindowDesc.display` `"wayland"`, `ALC_WINDOW=wayland`, or no X display and `$WAYLAND_DISPLAY` set) | `libX11.so.6`, `libdl.so.2` (`libXi.so.6` if installed, for mouse-look; Wayland: `libwayland-client.so.0`, `libxkbcommon.so.0`, `libwayland-cursor.so.0` loaded at run time); Windows: `user32.dll`, `gdi32.dll`, `imm32.dll` | [std/window.md](std/window.md) |
+| `std.window` | windows, events, software presentation, native handles for GPU surfaces; on Linux X11, and an experimental Wayland backend used only on request (`WindowDesc.display` `"wayland"`, `MARVIN_WINDOW=wayland`, or no X display and `$WAYLAND_DISPLAY` set) | `libX11.so.6`, `libdl.so.2` (`libXi.so.6` if installed, for mouse-look; Wayland: `libwayland-client.so.0`, `libxkbcommon.so.0`, `libwayland-cursor.so.0` loaded at run time); Windows: `user32.dll`, `gdi32.dll`, `imm32.dll` | [std/window.md](std/window.md) |
 | `std.audio` | WAV, Ogg Vorbis (whole files or streamed), software mixer, sound device output | `libasound.so.2`, `libc.so.6` (`audio_devices`); Windows: `ole32.dll` (WASAPI) (device only) | [std/audio.md](std/audio.md) |
 | `std.wayland` | Wayland client bindings: libwayland-client, core / xdg-shell / xdg-decoration protocols, xkbcommon, cursor themes | `libdl.so.2`: the generated functions load `libwayland-client.so.0` at run time (`wl_client_lib()`, `wl_client_interface(name)`); linked against it (+ `libxkbcommon.so.0`, `libwayland-cursor.so.0`) only when its `extern` functions are called | [std/wayland.md](std/wayland.md) |
 | `std.vk` | Vulkan 1.0-1.3 bindings generated from `vk.xml`, with the surface (X11, xcb, Wayland, Win32), swapchain, debug-utils, layer-settings and memory budget / priority extensions; only C-header glue added (sType constructors, union constructors, version macros, `vk_result_name`) | `libvulkan.so.1`, `vulkan-1.dll` | [std/vk.md](std/vk.md) |
@@ -54,7 +54,7 @@ Windows only (a Linux build stops at its Windows DLLs).
 
 There is no renderer in the library: `std.vk` and `std.dx12` are bindings only, and
 `present` of std.window shows a CPU pixel buffer; with them the renderer (device set-up, pipelines, sprite or mesh
-drawing) is the program's own code. The examples (`examples/gamekit/dx12_gpu.al`,
+drawing) is the program's own code. The examples (`examples/gamekit/dx12_gpu.marv`,
 `examples/vk_renderer`) are reference code, not a library.
 
 How to structure a game on top of these: [GAMES.md](GAMES.md).

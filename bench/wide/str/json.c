@@ -1,4 +1,4 @@
-/* [codegen] hand-written JSON tokenizer: see json.al */
+/* [codegen] hand-written JSON tokenizer: see json.marv */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

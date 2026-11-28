@@ -1,13 +1,13 @@
 # Testing the arm64 target on real hardware
 
-`--target linux-arm64` (src/arm64, src/elf_arm64.al, src/prelude_linux_arm64.al) was written on
+`--target linux-arm64` (src/arm64, src/elf_arm64.marv, src/prelude_linux_arm64.marv) was written on
 an x86-64 Windows machine without any arm64 hardware, WSL or QEMU. What was checked there:
 
-- the encoder, word by word, against known encodings (`tests/unit/arm64_enc.al`);
-- every executable the suite builds, structurally (`tests/arm64/check.al`: ELF headers, every
+- the encoder, word by word, against known encodings (`tests/unit/arm64_enc.marv`);
+- every executable the suite builds, structurally (`tests/arm64/check.marv`: ELF headers, every
   word decodes, branch and ADRP targets, the stack pointer on every path, no register read
   before every path writes it);
-- the suite run under `tests/arm64/emu.al`, a user-mode emulator written for this purpose
+- the suite run under `tests/arm64/emu.marv`, a user-mode emulator written for this purpose
   (`tests/run.sh --target linux-arm64 --emu build/a64emu`), and the compiler built for
   linux-arm64 compiling itself under it.
 
@@ -29,16 +29,16 @@ backend of std.window: a program that opens a window is refused with `module std
 makes Linux system calls ...`; the pure helpers of std.window still build).
 
 C functions (`extern`, since 2026-11-18): a program that calls one is a dynamically linked
-executable (src/elf_arm64.al) and its C calls follow AAPCS64 (src/lower_ccall.al). No dynamic
+executable (src/elf_arm64.marv) and its C calls follow AAPCS64 (src/lower_ccall.marv). No dynamic
 loader or arm64 C library exists on the machine where this was written, so what was checked
 there is: the emulator acting as the loader for libraries that clang 19 (Visual Studio's LLVM,
 `--target=aarch64-linux-gnu`, freestanding, linked by ld.lld) built from C (`tests/sys/c_abi.c`:
 every kind of argument and result in both directions, callbacks, preserved registers, the
 stack alignment, a variable of the library, variadic calls; it passes, and the same test passes
 on Windows against MinGW); the dynamic section, symbols, hash table, relocations and import
-slots of every such executable (`tests/arm64/check.al`, and `llvm-readobj` by hand); every C
-call site of `tests/sys/c_abi.al` against an independent classifier (`tests/arm64/aapcs.al`,
-itself checked against clang's placements in `tests/unit/aapcs64.al`). What never ran: the
+slots of every such executable (`tests/arm64/check.marv`, and `llvm-readobj` by hand); every C
+call site of `tests/sys/c_abi.marv` against an independent classifier (`tests/arm64/aapcs.marv`,
+itself checked against clang's placements in `tests/unit/aapcs64.marv`). What never ran: the
 real `ld-linux-aarch64.so.1`, glibc or musl, `pthread_create` (threads of a dynamically linked
 program), C libraries that use thread-local data or initialisers. Section 5 below.
 The emulator was written by the same hands as the back end: a misreading of the architecture
@@ -49,59 +49,59 @@ on a 64-bit Arm Linux (Raspberry Pi 4/5 with a 64-bit OS, AWS Graviton, an Amper
 
 ## Setup
 1. On an x86-64 Linux machine with the repository: `./build.sh`, then
-   `./build/alc build --target linux-arm64 -D HOST_ARM64=true src/main.al -o alc-arm64`
-   (the compiler for arm64) and copy the repository and `alc-arm64` to the arm64 machine. Or,
-   with QEMU: `qemu-aarch64 ./alc-arm64 ...` for every command below (binfmt_misc makes that
+   `./build/marvin build --target linux-arm64 -D HOST_ARM64=true src/main.marv -o marvin-arm64`
+   (the compiler for arm64) and copy the repository and `marvin-arm64` to the arm64 machine. Or,
+   with QEMU: `qemu-aarch64 ./marvin-arm64 ...` for every command below (binfmt_misc makes that
    implicit).
-2. `./alc-arm64 build examples/hello.al` then `./hello`: prints `hello from AL 42`.
+2. `./marvin-arm64 build examples/hello.marv` then `./hello`: prints `hello from Marvin 42`.
 
 ## 1. The start of a program
 1. `hello` runs at all: the entry stub, TPIDR_EL0 set by `msr` in user mode, the thread block
    below the initial stack. A crash here (SIGILL at the entry, SIGSEGV on the first thread-local
-   access) points at `start_stub` in src/elf_arm64.al.
+   access) points at `start_stub` in src/elf_arm64.marv.
 2. On a kernel with 16 KiB or 64 KiB pages (Apple silicon under Asahi Linux: 16 KiB; some
    server kernels: 64 KiB) the program loads: the segments are aligned to 64 KiB.
 3. `readelf -lh hello`: machine AArch64, two LOAD segments, TLS, GNU_STACK; `objdump -d hello`
    disassembles without `.inst` words in the functions.
 
 ## 2. The test suite
-1. Build the runner for arm64: `./alc-arm64 build tests/run.al -o altest`, then
-   `./altest ./alc-arm64` (all tests, the programs built for the machine itself and run). Note
+1. Build the runner for arm64: `./marvin-arm64 build tests/run.marv -o marvtest`, then
+   `./marvtest ./marvin-arm64` (all tests, the programs built for the machine itself and run). Note
    the summary line, every `FAIL` and every `SKIP`.
-2. Stack traces (src/arm64/backtrace.al: every function keeps a frame record, the prelude's
+2. Stack traces (src/arm64/backtrace.marv: every function keeps a frame record, the prelude's
    walk finds the saved x30 at a fixed offset): tests/run/backtrace_*, thread_panic,
    thread_nil, thread_overflow, check_memory_frame, std/backtrace_module print the same
    frames as on x86-64. A stack overflow faults in the callee (BL does not touch the stack):
    the first frame of the trace is the callee's line, then the calls as on x86-64.
 3. The tests the emulator could not run (tests/arm64_emu.skip: processes, /proc, /dev/full,
-   ALC_CHECK_MEMORY page protection, memfd) run here for the first time: os, os_run,
+   MARVIN_CHECK_MEMORY page protection, memfd) run here for the first time: os, os_run,
    os_spawn, os_shm, portable_launch, portable_process, lib_stdout_errors, lib_alloc_limits,
    check_memory_stale, time_huge, thread_print, asset_cloexec, the unit tests with failing
    `test` blocks (unit/basic, unit/priv_tests: `__os_test` forks).
-4. Faults: `tests/run/backtrace_nil.al`, `backtrace_overflow.al`: the program ends with
+4. Faults: `tests/run/backtrace_nil.marv`, `backtrace_overflow.marv`: the program ends with
    status 1 and `panic: ... memory fault` / stack overflow messages (the SIGSEGV handler on
    the alternate stack reads the signal context at the offsets of the arm64 kernel:
    `uc_mcontext` at byte 176, pc at 176 + 8 + 256). Run them three times.
 5. Threads: tests/run/thread_* and std/os_spawn_threads: clone with CLONE_SETTLS (the thread
    pointer of a new thread), futexes, the exclusive-access loops of atomics on a machine with
    several cores (the emulator ran threads one at a time: races only show here). Run
-   `./altest -j 1 ./alc-arm64 thread` ten times.
+   `./marvtest -j 1 ./marvin-arm64 thread` ten times.
 
 ## 3. The compiler on arm64
-1. `./alc-arm64 build -D HOST_ARM64=true src/main.al -o alc2` then
-   `./alc2 build -D HOST_ARM64=true src/main.al -o alc3`: `cmp alc2 alc3` (and both equal to
-   `alc-arm64` built by the x86-64 compiler: the back ends are the same code).
-2. `./alc-arm64 build --target linux src/main.al -o alc-x86` on arm64 is byte-identical to
-   `./build/alc build --target linux src/main.al` on x86-64 (and `--target windows`).
-3. Time `./alc2 build src/main.al` and `-O0`, for the record (x86-64: 0.9 s and 0.13 s on 12
+1. `./marvin-arm64 build -D HOST_ARM64=true src/main.marv -o alc2` then
+   `./alc2 build -D HOST_ARM64=true src/main.marv -o alc3`: `cmp alc2 alc3` (and both equal to
+   `marvin-arm64` built by the x86-64 compiler: the back ends are the same code).
+2. `./marvin-arm64 build --target linux src/main.marv -o marvin-x86` on arm64 is byte-identical to
+   `./build/marvin build --target linux src/main.marv` on x86-64 (and `--target windows`).
+3. Time `./alc2 build src/main.marv` and `-O0`, for the record (x86-64: 0.9 s and 0.13 s on 12
    threads).
 
 ## 4. Numbers that differ by design from x86-64
 - Floating-point to integer conversions out of range or of NaN give 0x8000... as on x86-64
-  (src/arm64/emit.al, `Fcvtzs`): `print(i64(1e30), i32(0.0 / 0.0))` prints the same on both.
+  (src/arm64/emit.marv, `Fcvtzs`): `print(i64(1e30), i32(0.0 / 0.0))` prints the same on both.
 - Integer division by zero faults on both, also in `--unchecked` code: arm64 has no such
   fault, so the code tests the divisor (`cbnz`) and executes `brk #1`, whose SIGTRAP the run-time
-  library reports as the arithmetic fault (`tests/run/backtrace_div.al --unchecked`). Check
+  library reports as the arithmetic fault (`tests/run/backtrace_div.marv --unchecked`). Check
   that the kernel delivers SIGTRAP for `brk` to the handler. `INT_MIN / -1` in `--unchecked`
   code faults on x86-64 and gives INT_MIN on arm64; checked code panics on both.
 
@@ -115,21 +115,21 @@ assuming the ones before it work:
    ```
    `readelf -lhd prog` shows PT_INTERP `/lib/ld-linux-aarch64.so.1`, PT_DYNAMIC, DT_NEEDED
    `libc.so.6`, FLAGS BIND_NOW; `readelf -r prog` one `R_AARCH64_GLOB_DAT getpid`. A crash
-   before `main` points at the entry stub (`start_stub_dyn` in src/elf_arm64.al) or the import
+   before `main` points at the entry stub (`start_stub_dyn` in src/elf_arm64.marv) or the import
    slot (`ldd prog`, `LD_DEBUG=all ./prog`). Also on a musl system (Alpine): the interpreter
    path differs there (`/lib/ld-musl-aarch64.so.1`), so it is expected to fail with "not found"
    unless a link is made; note it.
 2. Thread-local data under the C library's loader: `print` (the output buffer is
-   thread-local), `alloc` (the arena): `./alc-arm64 run examples/hello.al` with an `extern`
+   thread-local), `alloc` (the arena): `./marvin-arm64 run examples/hello.marv` with an `extern`
    added. A fault on the first output means the thread block is not at TPIDR_EL0 + 16 (glibc
    puts the executable's block at the 16-byte TCB rounded up to PT_TLS's alignment, 16).
-3. `tests/sys/c_abi.al` against its C library built by the system's C compiler (gcc, then
+3. `tests/sys/c_abi.marv` against its C library built by the system's C compiler (gcc, then
    clang): `gcc -O2 -shared -fPIC -o libc_abi.so tests/sys/c_abi.c`, then
    `LD_LIBRARY_PATH=. ./c_abi a1 b2` must print `tests/sys/c_abi.out`, in all three build
    modes (`-O0`, `--unchecked`). This is the full check of the calling convention in both
    directions (structs by value, HFAs, x8 results, variadic calls, callbacks, x19-x28 and
    d8-d15 preserved, 16-byte stack alignment at calls).
-4. The test runner: `./altest ./alc-arm64 sys/` runs the C-library tests the emulator could not:
+4. The test runner: `./marvtest ./marvin-arm64 sys/` runs the C-library tests the emulator could not:
    sys/c_variadic (glibc's `sprintf` too), sys/thread_libc (threads of a dynamically linked
    program: `pthread_create` looked up through the loader's r_debug, the C library's errno per
    thread), sys/thread_ccb and thread_ccb_panic (a C library's own thread calls the program:

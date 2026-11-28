@@ -1,4 +1,4 @@
-/* [library] snprintf/strtoll/strtod: see fmtparse.al */
+/* [library] snprintf/strtoll/strtod: see fmtparse.marv */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

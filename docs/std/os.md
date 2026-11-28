@@ -1,6 +1,6 @@
 # std.os: running programs, the process, files for tools
 
-`use std.os`. Source: `std/os.al`. For tools and build scripts: start other programs and read
+`use std.os`. Source: `std/os.marv`. For tools and build scripts: start other programs and read
 what they print, or let them run alongside; shared memory; find out about the process itself,
 and work with files and directories; threads with mutexes and condition variables. Raw
 Linux system calls, no libc: a program using this module stays a static executable. Built with
@@ -21,10 +21,10 @@ Linux system calls, no libc: a program using this module stays a static executab
   variable `PATH` (`/usr/local/bin:/usr/bin:/bin` if it is not set); a name with `/` is a path,
   relative to the working directory unless it starts with `/`. Arguments are passed as they
   are: no shell is involved, nothing is split or expanded (`run([]str{"ls", "my file"})` lists
-  one file). For pipes, redirection or wildcards run a shell: `run([]str{"sh", "-c", "ls *.al | wc -l"})`.
+  one file). For pipes, redirection or wildcards run a shell: `run([]str{"sh", "-c", "ls *.marv | wc -l"})`.
 - **The status** is the exit status of the program (0 to 255; 0 means success by convention),
   or 128 + the signal number if a signal ended it (137: killed, 139: memory fault, as a shell
-  and `alc run` report it), or **-1 if the program could not be started**. Then, and only then,
+  and `marvin run` report it), or **-1 if the program could not be started**. Then, and only then,
   `io_error()` is not 0: the Linux error number of the reason, `error_text(io_error())` its
   text (`no such file or directory`: no program of that name; `permission denied`: not
   executable, or a directory; `exec format error`: not a program; `invalid argument`: `argv`
@@ -292,7 +292,7 @@ With `--target windows` the module works through kernel32.dll (`CreateProcessW`,
   job object: `kill` ends every process in it (`TerminateJobObject`); Ctrl+C in a console
   still reaches them all.
 - **Arguments** are joined into one command line with the quoting of the Microsoft C library,
-  so a program that splits its command line by those rules (every AL program, every C
+  so a program that splits its command line by those rules (every Marvin program, every C
   program) gets `argv` back unchanged, also with spaces, quotes, backslashes and non-ASCII
   text (UTF-16 on the way; invalid UTF-8 becomes U+FFFD). `cmd.exe` has rules of its own:
   arguments with quotes or `&|<>^%` reach it altered. The whole command line is limited to

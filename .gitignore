@@ -1,4 +1,4 @@
-# executables that `alc build` / `alc run` write next to their source (no extension)
+# executables that `marvin build` / `marvin run` write next to their source (no extension)
 /examples/**/*
 /tests/**/*
 /tools/**/*
@@ -24,7 +24,7 @@ __pycache__/
 *.pyc
 
 # the Windows seed compiler is committed (build.bat starts from it)
-!/bootstrap/alc.exe
+!/bootstrap/marvin.exe
 
 # Claude Code worktrees and local settings
 /.claude/

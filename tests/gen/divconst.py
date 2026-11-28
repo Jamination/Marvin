@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Generates tests/run/divconst.al: division and remainder by constants must agree with
+# Generates tests/run/divconst.marv: division and remainder by constants must agree with
 # division by the same value loaded at run time (which uses the hardware divider).
 consts_i64 = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 16, 25, 60, 100, 127, 128, 255, 641, 1000, 65536, 3000000,
               6000000, 1000000007, 2147483647, 2147483648, 2147483649, 4294967295, 4294967296, 4294967297,
@@ -74,5 +74,5 @@ for ty, consts in [("i64", consts_i64), ("u64", consts_u64), ("i32", consts_i32)
 w("    narrow(d_u64[14], d_u64[11], d_u64[16])")
 w("    if fails == 0 { print(\"ok\") } else { print(\"FAILED\", fails) }")
 w("}")
-open("tests/run/divconst.al", "w").write("\n".join(out) + "\n")
+open("tests/run/divconst.marv", "w").write("\n".join(out) + "\n")
 open("tests/run/divconst.out", "w").write("ok\n")

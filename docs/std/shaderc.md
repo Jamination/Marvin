@@ -36,17 +36,17 @@ when building and embed the SPIR-V ([vk.md](vk.md#spir-v-shaders)).
 Every name, parameter and value is that of the C header, so shaderc's documentation (the
 comments in `shaderc.h`) applies directly.
 
-| C | AL |
+| C | Marvin |
 |---|----|
 | `shaderc_compiler_t`, `shaderc_compile_options_t`, `shaderc_compilation_result_t` | `*u8` |
 | the enums (`shaderc_shader_kind`, `shaderc_compilation_status`, `shaderc_target_env`, `shaderc_limit`, ...) | `i32`; their values are constants with the C names: `shaderc_vertex_shader`, `shaderc_compilation_status_success`, ... |
 | `int` / `uint32_t` / `size_t` / `bool` | `i32` / `u32` / `u64` / `bool` |
 | `const char*` | `*u8`: `ptr("main")` (literals are NUL-terminated), `cstr(s)`; read with `from_cstr` |
 | `shaderc_include_result` | struct of the same name and layout |
-| the include callbacks `shaderc_include_resolve_fn`, `shaderc_include_result_release_fn` | AL functions passed as `cast[*u8](f)` |
+| the include callbacks `shaderc_include_resolve_fn`, `shaderc_include_result_release_fn` | Marvin functions passed as `cast[*u8](f)` |
 
 The source text is passed as pointer and length (`ptr(src), u64(src.len)`) and need not be
-NUL-terminated. The library allocates the results; nothing of it uses the AL arena. Release
+NUL-terminated. The library allocates the results; nothing of it uses the Marvin arena. Release
 what you create: `shaderc_result_release`, `shaderc_compile_options_release`,
 `shaderc_compiler_release`.
 
@@ -145,7 +145,7 @@ fn release_include(user: *u8, result: *shaderc_include_result) {}
 shaderc_compile_options_set_include_callbacks(options, cast[*u8](resolve), cast[*u8](release_include), nil)
 ```
 
-`tests/sys/shaderc.al` compiles GLSL (checking the SPIR-V magic number `0x07230203` and the
+`tests/sys/shaderc.marv` compiles GLSL (checking the SPIR-V magic number `0x07230203` and the
 version) and HLSL, a source with an error, a macro definition, the preprocessor and an include
 callback, on Linux and Windows; it is skipped when `libshaderc_shared.so.1` is missing (Linux) or
 `shaderc_shared.dll` is in no directory of `PATH` (Windows: `tests/sys/shaderc.windows.need`;

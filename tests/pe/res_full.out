@@ -7,7 +7,7 @@ per-monitor (v2) DPI aware: true
 manifest: true 1102
 icon: true
 version numbers: file 1.2.3.0 product 1.2.3.0
-version FileDescription: AL resource test
+version FileDescription: Marvin resource test
 version ProductName: Starter
 version CompanyName: Example Ltd
 version FileVersion: 1.2.3

@@ -19,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 
-ALC = os.path.join(os.path.dirname(__file__), "..", "..", "build", "alc")
+MARVIN = os.path.join(os.path.dirname(__file__), "..", "..", "build", "marvin")
 
 HEADER = """enum Color { R, G, B }
 enum Sh { Ci(i64), Re(i64, Color), Em }
@@ -164,7 +164,7 @@ def show(t, v):
 
 
 class Vals:
-    """turns values into AL expressions; pointers need variables to point at"""
+    """turns values into Marvin expressions; pointers need variables to point at"""
 
     def __init__(self):
         self.setup = []
@@ -506,12 +506,12 @@ def main():
     rejected = 0
     for seed in range(first, first + count):
         src, expected = program(seed)
-        path = os.path.join(tmp, f"p{seed}.al")
+        path = os.path.join(tmp, f"p{seed}.marv")
         open(path, "w").write(src)
         failed = None
         if expected is None:
             rejected += 1
-            code, _, err = run([ALC, "check", path])
+            code, _, err = run([MARVIN, "check", path])
             if code == 0:
                 failed = "a match that is not exhaustive was accepted as a value"
             elif b"must be exhaustive" not in err or err.count(b"error:") != 1:
@@ -519,8 +519,8 @@ def main():
         else:
             for flags in (["-O0"], [], ["--unchecked"]):
                 exe = os.path.join(tmp, "bin")
-                env = dict(os.environ, ALC_DEBUG="verify") if flags != ["-O0"] else None
-                code, _, err = run([ALC, "build", path, "-o", exe] + flags, env=env)
+                env = dict(os.environ, MARVIN_DEBUG="verify") if flags != ["-O0"] else None
+                code, _, err = run([MARVIN, "build", path, "-o", exe] + flags, env=env)
                 if code != 0:
                     failed = f"compile {flags}: {err.decode(errors='replace')[:300]}"
                     break
@@ -536,7 +536,7 @@ def main():
                     break
         if failed:
             bad += 1
-            dst = f"/tmp/almatch_fail_{seed}.al"
+            dst = f"/tmp/almatch_fail_{seed}.marv"
             open(dst, "w").write(src)
             print(f"seed {seed}: {failed}\n  saved {dst}")
             if bad >= 5:

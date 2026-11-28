@@ -1,4 +1,4 @@
-// A file in the canonical layout: `alc fmt` changes nothing (canonical.fmt is the same text).
+// A file in the canonical layout: `marvin fmt` changes nothing (canonical.fmt is the same text).
 use std.os
 
 priv const LIMIT = 3                   // a trailing comment in its own column

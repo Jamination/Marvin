@@ -1,1 +1,1 @@
-test -n "$AL_TEST_DISPLAY"
+test -n "$MARVIN_TEST_DISPLAY"

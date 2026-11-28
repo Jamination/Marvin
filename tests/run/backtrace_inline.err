@@ -1,4 +1,4 @@
-panic: index out of bounds at tests/run/backtrace_inline.al:4
-  at tests/run/backtrace_inline.al:4 in cell
-  at tests/run/backtrace_inline.al:8 in neighbours
-  at tests/run/backtrace_inline.al:15 in main
+panic: index out of bounds at tests/run/backtrace_inline.marv:4
+  at tests/run/backtrace_inline.marv:4 in cell
+  at tests/run/backtrace_inline.marv:8 in neighbours
+  at tests/run/backtrace_inline.marv:15 in main

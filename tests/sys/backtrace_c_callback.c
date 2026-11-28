@@ -1,4 +1,4 @@
-/* For backtrace_c_callback.al: C code that calls the program back, built without frame pointers
+/* For backtrace_c_callback.marv: C code that calls the program back, built without frame pointers
    (clang -O2 on Linux, MinGW -O2 on Windows). */
 typedef int (*item_fn)(int);
 

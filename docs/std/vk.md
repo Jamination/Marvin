@@ -3,18 +3,18 @@
 The bindings import the Vulkan loader of the target: `libvulkan.so.1` on Linux, `vulkan-1.dll`
 on Windows (`--target windows`). The same `use std.vk` builds for both.
 
-`use std.vk` gives an AL program the Vulkan API: core 1.0 to 1.3 plus `VK_KHR_surface`,
+`use std.vk` gives a Marvin program the Vulkan API: core 1.0 to 1.3 plus `VK_KHR_surface`,
 `VK_KHR_swapchain`, `VK_KHR_xlib_surface`, `VK_KHR_xcb_surface`, `VK_KHR_wayland_surface`,
 `VK_KHR_win32_surface`, `VK_EXT_debug_utils`, `VK_EXT_layer_settings`, `VK_EXT_memory_budget` and
 `VK_EXT_memory_priority`. It is a binding and nothing else: the names, structs and call
 sequences are those of the C API, so the Vulkan specification and any C tutorial apply
-directly. What the module adds is only what the C headers themselves provide or what AL needs
+directly. What the module adds is only what the C headers themselves provide or what Marvin needs
 to express a C construct (see [Glue](#glue)). Device set-up, memory allocation, error policy,
 shader loading and rendering are the program's code: [examples/vk_renderer](#example-walk-through-examplesvk_renderer)
 shows all of it written on the bindings alone.
 
-The module is generated: `std/vk.al` is written by `tools/gen_vk.al` from the Khronos registry
-(`vk.xml`), followed by the version macros of `tools/vk_helpers.al`. It contains 306 structs,
+The module is generated: `std/vk.marv` is written by `tools/gen_vk.marv` from the Khronos registry
+(`vk.xml`), followed by the version macros of `tools/vk_helpers.marv`. It contains 306 structs,
 about 1200 constants and 237 functions. Using it costs about 10 ms of compile time.
 
 A program that calls a Vulkan function is dynamically linked against the Vulkan loader,
@@ -28,7 +28,7 @@ the loader of their system: `vkCreateWin32SurfaceKHR` in a Linux build, or
 
 ## Mapping rules
 
-| C | AL |
+| C | Marvin |
 |---|----|
 | dispatchable handle: `VkInstance`, `VkPhysicalDevice`, `VkDevice`, `VkQueue`, `VkCommandBuffer` | `*u8` (`nil` = no handle) |
 | non-dispatchable handle: `VkBuffer`, `VkImage`, `VkPipeline`, `VkSurfaceKHR`, ... | `u64` (`0` or `VK_NULL_HANDLE` = no handle) |
@@ -46,16 +46,16 @@ the loader of their system: `vkCreateWin32SurfaceKHR` in a Linux build, or
 | fixed array member `float blendConstants[4]`, `char deviceName[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE]` | `[4]f32`, `[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE]u8` |
 | array parameter `const float blendConstants[4]` | `*f32` |
 | union (`VkClearValue`, `VkClearColorValue`) | `struct { data: [N]u32 }` of the union's size and alignment, plus one constructor per member (below) |
-| struct with bit-fields | not bound (a comment in `std/vk.al` names it; none in the current selection) |
+| struct with bit-fields | not bound (a comment in `std/vk.marv` names it; none in the current selection) |
 | command | `extern VULKAN fn vkXxx(...)` with the C parameter names (`VULKAN`: the loader of the target; window-system commands name the library of their system) |
 | `VK_API_VERSION_1_x`, `VK_NULL_HANDLE`, `VK_WHOLE_SIZE`, `VK_KHR_SWAPCHAIN_EXTENSION_NAME`, ... | constants (`u32`, `u64`, `str`) |
 | window-system types | `Display*`, `xcb_connection_t*`, `wl_display*`, `wl_surface*`, `HINSTANCE`, `HWND` are `*u8`; `Window`, `VisualID` are `u64`; `xcb_window_t`, `xcb_visualid_t` are `u32` |
 
-AL types have one name each, so the C type of a field or parameter that became `i32`/`u32`/`u64`/`*u8`
+Marvin types have one name each, so the C type of a field or parameter that became `i32`/`u32`/`u64`/`*u8`
 is kept as a comment: every struct field carries `// VkFormat`-style notes and every `extern` is
-preceded by its C prototype. `std/vk.al` is meant to be searched (`grep -n 'struct VkImageCreateInfo' -A 16 std/vk.al`).
+preceded by its C prototype. `std/vk.marv` is meant to be searched (`grep -n 'struct VkImageCreateInfo' -A 16 std/vk.marv`).
 
-A field or parameter whose name is an AL keyword would get a trailing underscore (none of the
+A field or parameter whose name is a Marvin keyword would get a trailing underscore (none of the
 current names needs it). Struct names that C defines as a second name of another struct
 (`VkPhysicalDeviceVariablePointerFeatures`) are listed as comments only; use the name they point to.
 
@@ -84,15 +84,15 @@ current names needs it). Struct names that C defines as a second name of another
 - **Mapped memory**: `p: *u8; vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, &p)`, then
   view it as a slice once, `mem := mkslice[u8](p, size)`, and work with bounds-checked slices:
   `memcopy(ptr(mem[off..]), ptr(data), nbytes)` to upload at an offset, `cast[[]vec4](mem[a..b])`
-  for a typed view (reading back, writing uniforms). The layouts of AL's
+  for a typed view (reading back, writing uniforms). The layouts of Marvin's
   `vec2`/`vec4`/`mat4` (column-major, 16-byte `vec4`) match GLSL's `std140`/`std430` for
-  `vec4` and `mat4` members; a `vec3` is 12 bytes in AL and 16-byte aligned in `std140`.
+  `vec4` and `mat4` members; a `vec3` is 12 bytes in Marvin and 16-byte aligned in `std140`.
   `const UBO_SIZE = std140_size[Ubo]()` (`std430_size` for storage buffers) checks a whole
-  struct at compile time and gives its size in the buffer: a field whose AL offset differs
-  from the rules (`Ubo.offset` (vec3) is at offset 4 in AL and at 16 in std140 ...), or an
+  struct at compile time and gives its size in the buffer: a field whose Marvin offset differs
+  from the rules (`Ubo.offset` (vec3) is at offset 4 in Marvin and at 16 in std140 ...), or an
   array whose stride differs (`[4]f32` under std140), is a compile error. The `offset` of a
   vertex attribute is `u32(offsetof[Vertex](uv))`, its stride `u32(sizeof[Vertex]())`.
-- **Callbacks** (`pfnUserCallback`, allocation callbacks): an AL function with scalar/pointer
+- **Callbacks** (`pfnUserCallback`, allocation callbacks): a Marvin function with scalar/pointer
   parameters, stored with `cast[*u8](my_callback)` (see the debug messenger below).
 
 Vulkan commands return `i32` `VkResult` values; nothing in the module checks them, panics or
@@ -153,8 +153,8 @@ SPIR-V words in memory.
 
 The loader exports every command of core Vulkan and of the surface and swapchain extensions,
 and those are `extern` functions. It exports none of `VK_EXT_debug_utils`: these are listed
-with their AL function types in a comment at the end of the commands section of `std/vk.al`
-and are fetched at run time, as in C, then called through an AL function value:
+with their Marvin function types in a comment at the end of the commands section of `std/vk.marv`
+and are fetched at run time, as in C, then called through a Marvin function value:
 
 ```
 create := cast[fn(*u8, *VkDebugUtilsMessengerCreateInfoEXT, *VkAllocationCallbacks, *u64) -> i32](
@@ -173,10 +173,10 @@ destroy(instance, messenger, nil)
   fetched with `vkGetDeviceProcAddr(device, name)` once the device exists: this skips the
   loader's dispatch (the renderer does it for `vkSetDebugUtilsObjectNameEXT` and
   `vkCmdBeginDebugUtilsLabelEXT`). The same works for core commands, for hot paths.
-- Keep the function values in a struct (`examples/vk_renderer/renderer.al`: `struct Ext`);
+- Keep the function values in a struct (`examples/vk_renderer/renderer.marv`: `struct Ext`);
   a field of type `fn(...) -> R` holds them.
-- An extension that is not in the generator's list has no structs or constants in `std/vk.al`;
-  add it to `EXTENSIONS` in `tools/gen_vk.al` and regenerate (see [Regenerating](#regenerating)).
+- An extension that is not in the generator's list has no structs or constants in `std/vk.marv`;
+  add it to `EXTENSIONS` in `tools/gen_vk.marv` and regenerate (see [Regenerating](#regenerating)).
 
 ## pNext chains
 
@@ -211,7 +211,7 @@ messenger for instance creation (`VkDebugUtilsMessengerCreateInfoEXT` in the `pN
 With the Khronos validation layer installed (package `vulkan-validation-layers`; it appears
 in `/usr/share/vulkan/explicit_layer.d/`), enable `VK_LAYER_KHRONOS_validation` on the instance
 (check with `vkEnumerateInstanceLayerProperties` first) and receive its messages through a
-`VK_EXT_debug_utils` messenger whose callback is an AL function:
+`VK_EXT_debug_utils` messenger whose callback is a Marvin function:
 
 ```
 fn on_message(severity: u32, kind: u32, data: *VkDebugUtilsMessengerCallbackDataEXT, user: *u8) -> u32 {
@@ -225,7 +225,7 @@ m.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MES
 m.pfnUserCallback = cast[*u8](on_message)
 ```
 
-The callback runs on the thread that made the Vulkan call and gets no AL context: keep what it
+The callback runs on the thread that made the Vulkan call and gets no Marvin context: keep what it
 records in a global. Put the same create info into the `pNext` of `VkInstanceCreateInfo` to
 also see messages from `vkCreateInstance` / `vkDestroyInstance`.
 
@@ -307,13 +307,13 @@ whose placement a compute shader writes every frame.
 
 | File | Contents |
 |------|----------|
-| `renderer.al` | everything shared: instance, messenger, device, memory, uploads, pipelines, frames in flight, offscreen rendering |
-| `offscreen.al` | `alc run examples/vk_renderer/offscreen.al`: 8 frames without a window, read back, saved as `vk_renderer.png`, GPU time per frame |
-| `present.al`, `windowed.al` | `alc run examples/vk_renderer/windowed.al -- [x11\|wayland] [fifo\|mailbox\|immediate] [seconds]`: the same in a window |
+| `renderer.marv` | everything shared: instance, messenger, device, memory, uploads, pipelines, frames in flight, offscreen rendering |
+| `offscreen.marv` | `marvin run examples/vk_renderer/offscreen.marv`: 8 frames without a window, read back, saved as `vk_renderer.png`, GPU time per frame |
+| `present.marv`, `windowed.marv` | `marvin run examples/vk_renderer/windowed.marv -- [x11\|wayland] [fifo\|mailbox\|immediate] [seconds]`: the same in a window |
 | `shaders/` | `scene.vert`, `scene.frag`, `instances.comp` and their `.spv` (glslc, `--target-env=vulkan1.3`) |
 | `texture.png` | a 64 x 64 texture of four coloured quadrants |
 
-The steps in `renderer.al`, in the order an engine sets them up:
+The steps in `renderer.marv`, in the order an engine sets them up:
 
 1. **Instance** (`gpu_create_instance`): checks the instance extensions and the validation
    layer, chains `VkLayerSettingsCreateInfoEXT` (synchronization validation) and a messenger
@@ -352,15 +352,15 @@ The steps in `renderer.al`, in the order an engine sets them up:
 10. **Readback** (`render_offscreen`): after the last frame, the image is copied into a
     host-visible buffer and returned as RGBA bytes.
 
-`tests/sys/vk_renderer.al` renders 256 x 256 offscreen and checks pixels that each depend on
+`tests/sys/vk_renderer.marv` renders 256 x 256 offscreen and checks pixels that each depend on
 one step (texture quadrants, depth test, push constant, compute output of frame 7, camera
 translation), the timestamps, the messenger's test message, and that the validation layer
 (with synchronization validation) reported no error or warning; without the layer it runs
-unvalidated and says so on standard error. `tests/sys/vk_present.al` runs the windowed path on
+unvalidated and says so on standard error. `tests/sys/vk_present.marv` runs the windowed path on
 its own headless weston (below).
 
-`examples/vk_triangle.al` is the minimal program: one triangle with a render pass into an
-offscreen image written as `triangle.bmp`; `tests/sys/vk_triangle.al` compares it with
+`examples/vk_triangle.marv` is the minimal program: one triangle with a render pass into an
+offscreen image written as `triangle.bmp`; `tests/sys/vk_triangle.marv` compares it with
 `tests/sys/data/vk_triangle.ref` (computed by `python3 tests/gen/vk_triangle_ref.py`; its
 shaders `tests/sys/data/tri.vert` / `tri.frag` were compiled with `glslangValidator -V`).
 
@@ -380,7 +380,7 @@ platform extension on the instance and `VK_KHR_SWAPCHAIN_EXTENSION_NAME` on the 
   recreated for it, and with FIFO only after the old frames have reached the compositor: the
   driver presents through `wp_fifo_v1`, so their commits can still be queued there, and the
   ack would apply to them (weston: "xdg_surface geometry (800 x 600) is larger than the
-  configured fullscreen state", then `VK_ERROR_SURFACE_LOST_KHR`). `present.al` requests a
+  configured fullscreen state", then `VK_ERROR_SURFACE_LOST_KHR`). `present.marv` requests a
   frame callback with a commit of its own and acknowledges when it fires.
 - **Windows** (`std.window`, `--target windows`): `VkWin32SurfaceCreateInfoKHR` with
   `hinstance = win32_hinstance(w)` and `hwnd = win32_hwnd(w)`, `vkCreateWin32SurfaceKHR`; the
@@ -401,7 +401,7 @@ FIFO; changing the mode means recreating the swapchain. Recreate also when
 `vkAcquireNextImageKHR` or `vkQueuePresentKHR` return `VK_ERROR_OUT_OF_DATE_KHR` or
 `VK_SUBOPTIMAL_KHR`, passing the old swapchain as `oldSwapchain` and destroying it afterwards.
 Use one "render finished" semaphore per swapchain image and one "image acquired" semaphore per
-frame in flight (`present.al`).
+frame in flight (`present.marv`).
 
 Measured on Linux with an NVIDIA RTX 2060 (driver 620.70): in a nested X server (an Xvfb-like
 private desktop) FIFO and IMMEDIATE present at about 100 frames per second at 800 x 600 and
@@ -413,29 +413,29 @@ showed nothing: it has no DRI3 device there and cannot import the driver's buffe
 ## Regenerating
 
 ```
-./build/alc run tools/gen_vk.al                # rewrites std/vk.al (byte-identical if nothing changed)
-./build/alc run tools/gen_vk.al -- --verify    # also checks the layout against the C headers: builds and runs two programs
+./build/marvin run tools/gen_vk.marv                # rewrites std/vk.marv (byte-identical if nothing changed)
+./build/marvin run tools/gen_vk.marv -- --verify    # also checks the layout against the C headers: builds and runs two programs
 ```
 
-- The generator is an AL program, run from the root of the repository. The lists `VERSIONS`
+- The generator is a Marvin program, run from the root of the repository. The lists `VERSIONS`
   and `EXTENSIONS` at its top select what is bound; the registry is read from
   `/usr/share/vulkan/registry/vk.xml`. Types and enum values are included when a selected
   version/extension requires them, directly or through a struct member or command parameter.
 - Only commands that the loader `/usr/lib/libvulkan.so.1` exports (the generator reads its
   dynamic symbol table: what `nm -D --defined-only` lists) become `extern` declarations (an
   `extern` for a missing symbol would stop the program from starting); the others are listed
-  with their AL function types for `vkGetInstanceProcAddr`. The Windows-only commands of
+  with their Marvin function types for `vkGetInstanceProcAddr`. The Windows-only commands of
   `VK_KHR_win32_surface` are bound with `"vulkan-1.dll"` alone (`vulkan-1.dll` exports them;
   the Linux loader does not).
-- `--verify` writes `tmp/VulkanBindings/layout.c` (using `<vulkan/vulkan.h>`) and `layout.al`
-  (using `sizeof[T]()` and field addresses), builds them (clang, gcc or cc; `./build/alc`
-  with `ALC_STD_DIR=std`), runs them and compares their output (`layout: no mismatches in 1495
+- `--verify` writes `tmp/VulkanBindings/layout.c` (using `<vulkan/vulkan.h>`) and `layout.marv`
+  (using `sizeof[T]()` and field addresses), builds them (clang, gcc or cc; `./build/marvin`
+  with `MARVIN_STD_DIR=std`), runs them and compares their output (`layout: no mismatches in 1495
   lines`, or the differing lines and exit status 1). Both programs print the
   size and every field offset of every struct and the value of every numeric constant, and the
   outputs must be identical. The generator's own layout computation, which sizes the unions,
   is checked against the same numbers: `layout.c` asserts them at compile time. It needs a C
   compiler and the Vulkan, X11, xcb and Wayland headers (`vulkan_win32.h` is included after
-  typedefs of the few Windows types it uses: a Linux system has no `windows.h`). `tests/std/vk_glue.al` checks the
+  typedefs of the few Windows types it uses: a Linux system has no `windows.h`). `tests/std/vk_glue.marv` checks the
   union constructors, the version macros, the `sType` constructors and `vk_result_name`.
-- The hand-written part is the version macros in `tools/vk_helpers.al`; edit it there, not in
-  `std/vk.al`. It holds only what `vulkan_core.h` defines as macros: no policy.
+- The hand-written part is the version macros in `tools/vk_helpers.marv`; edit it there, not in
+  `std/vk.marv`. It holds only what `vulkan_core.h` defines as macros: no policy.

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Reference image for tests/sys/vk_triangle.al, computed without a GPU.
+"""Reference image for tests/sys/vk_triangle.marv, computed without a GPU.
 
     python3 tests/gen/vk_triangle_ref.py                 write tests/sys/data/vk_triangle.ref
     python3 tests/gen/vk_triangle_ref.py --compare X.bmp compare a 24-bit BMP written by
-                                                         examples/vk_triangle.al with it
+                                                         examples/vk_triangle.marv with it
 
 The image is 256x256 RGBA8 (raw, row 0 = top). A triangle with the vertices and colours used by
 the test is rasterised at pixel centres with barycentric interpolation, over the clear colour.

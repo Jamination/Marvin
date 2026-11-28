@@ -1,16 +1,16 @@
 # Diagnostics
 
-Every error and warning of `alc` has a code that names the kind of mistake. The code is stable:
-the message of a kind may be reworded, the code stays. `alc explain <code>` prints the entry
-below, and `alc capabilities` prints all of them as JSON.
+Every error and warning of `marvin` has a code that names the kind of mistake. The code is stable:
+the message of a kind may be reworded, the code stays. `marvin explain <code>` prints the entry
+below, and `marvin capabilities` prints all of them as JSON.
 
 ## The JSON form
 
-`alc check --json -W file.al` (and `build`, `run`, `test`, `fmt` with `--json`) writes one
+`marvin check --json -W file.marv` (and `build`, `run`, `test`, `fmt` with `--json`) writes one
 JSON array to standard output:
 
 ```json
-[{"file":"t.al","line":3,"col":11,
+[{"file":"t.marv","line":3,"col":11,
   "message":"unknown identifier `coutn` (did you mean `count`?)",
   "severity":"error","code":"E0301","end_line":3,"end_col":16,
   "fix":"write `count`"}]
@@ -74,7 +74,7 @@ A declaration stands where it is not allowed: `const`, `struct`, `enum`, `test` 
 
 ### E0206 nesting-too-deep
 
-Blocks, operators, calls or parentheses are nested deeper than the compiler's limit (see `limits` in `alc capabilities`).
+Blocks, operators, calls or parentheses are nested deeper than the compiler's limit (see `limits` in `marvin capabilities`).
 
 ### E0207 function-syntax
 
@@ -96,7 +96,7 @@ No function has this name (or none can be called as a method on this type). The 
 
 ### E0303 unknown-type
 
-No type has this name. The message suggests the AL name of types known from other languages (`int`, `string`, `float`).
+No type has this name. The message suggests the Marvin name of types known from other languages (`int`, `string`, `float`).
 
 ### E0304 unknown-module
 
@@ -130,7 +130,7 @@ A value has another type than the place it is used in expects. The message gives
 
 ### E0402 operand-types
 
-The operands of an operator have different types, or a type the operator does not work on. AL has no implicit conversions: convert one operand explicitly.
+The operands of an operator have different types, or a type the operator does not work on. Marvin has no implicit conversions: convert one operand explicitly.
 
 ### E0403 value-out-of-range
 
@@ -172,7 +172,7 @@ A name has several definitions and none accepts these arguments. The message lis
 
 ### E0503 argument-type
 
-An argument has another type than the parameter. The message gives both types; AL has no implicit conversions, so convert explicitly (`i64(x)`, `f32(x)`) or pass an address with `&`.
+An argument has another type than the parameter. The message gives both types; Marvin has no implicit conversions, so convert explicitly (`i64(x)`, `f32(x)`) or pass an address with `&`.
 
 ### E0504 function-as-value
 
@@ -240,7 +240,7 @@ A value or declaration cannot cross the boundary to C: a type C has no equivalen
 
 ### E0902 layout-mismatch
 
-A compile-time layout check failed: `offsetof`, `variant_count`, `std140_size`, `std430_size` or `hlsl_cbuffer_size` was given a type or field whose layout in AL differs from the one asked for.
+A compile-time layout check failed: `offsetof`, `variant_count`, `std140_size`, `std430_size` or `hlsl_cbuffer_size` was given a type or field whose layout in Marvin differs from the one asked for.
 
 ## The program and the command line
 
@@ -254,7 +254,7 @@ A mistake in the command line, or a file that cannot be read or written. These h
 
 ### E1003 format
 
-`alc fmt --check` found a file that is not in the canonical layout, or `alc fmt` could not format a file.
+`marvin fmt --check` found a file that is not in the canonical layout, or `marvin fmt` could not format a file.
 
 ## Other
 

@@ -1,11 +1,11 @@
 # std.image
 
 `use std.image`. 8-bit images in memory, PNG, BMP and JPEG loading and saving, and the pieces
-they are made of (inflate / deflate, zlib, CRC-32, Adler-32). Everything is written in AL: no
+they are made of (inflate / deflate, zlib, CRC-32, Adler-32). Everything is written in Marvin: no
 libpng, no zlib, no libjpeg, no libc, so programs using it stay static executables.
 
 ```
-// examples/image_demo.al
+// examples/image_demo.marv
 use std.image
 
 fn main() {
@@ -77,7 +77,7 @@ Functions returning an `Image` allocate its pixels from the arena; load inside a
 transparency, all five filters, Adam7 interlacing, any split of the data into IDAT chunks.
 The result has 1, 2, 3 or 4 channels according to the file. Chunk CRCs and the zlib
 checksum are verified; a malformed or truncated file returns `false` and never reads out of
-bounds (`tests/std/image_bad.al` feeds 73 corrupted or unsupported files).
+bounds (`tests/std/image_bad.marv` feeds 73 corrupted or unsupported files).
 
 **PNG encoding** writes 8-bit grey, grey + alpha, RGB or RGBA with a per-row choice of filter
 and a real deflate compressor (LZ77 with hash chains, dynamic Huffman codes).
@@ -97,7 +97,7 @@ subsampled chroma, the same fixed-point colour conversion), and its pixels are i
 libjpeg-turbo's for every test file. Rejected, returning `false`: arithmetic coding, lossless
 and hierarchical files, 12-bit samples, a height given only in a DNL marker, fractional
 subsampling, and anything malformed, including a file cut short or without its end marker
-(`tests/std/image_jpeg_bad.al` feeds 67 such files, every prefix of three valid ones, and 2800
+(`tests/std/image_jpeg_bad.marv` feeds 67 such files, every prefix of three valid ones, and 2800
 randomly damaged ones; none faults). The JFIF and Adobe markers decide the colour space as in
 libjpeg; EXIF orientation is not applied (PNG and BMP have no such notion either) and the
 other APPn segments are skipped. A 1920 x 1080 photo-like picture decodes in about the time
@@ -130,17 +130,17 @@ distributed as an executable: a game whose executable contains std.image's JPEG 
 
 ## Tests
 
-`tests/std/image_png.al` and `image_bmp.al` decode every fixture in `tests/std/data/` and
+`tests/std/image_png.marv` and `image_bmp.marv` decode every fixture in `tests/std/data/` and
 compare size and pixel CRC with values that `tests/gen/images.py` computed independently
-when it generated the fixtures. `image_bad.al` feeds corrupted files. `image_ops.al` covers
+when it generated the fixtures. `image_bad.marv` feeds corrupted files. `image_ops.marv` covers
 the encoders (round trips through the decoders), compression bounds and the pixel
 operations. Files written by `png_encode` were additionally checked with Python's zlib.
 
-`image_jpeg.al` decodes 22 JPEG files and compares every sample with libjpeg-turbo's decode
+`image_jpeg.marv` decodes 22 JPEG files and compares every sample with libjpeg-turbo's decode
 of the same file (`jpeg_*.png`). `tests/gen/jpegs.py` made them with libjpeg-turbo 2.1.5
 (through `tests/gen/jpeg_tj.c`; all subsamplings, progressive, restart intervals, optimised
 Huffman tables, YCCK, sizes 1 x 1 to 96 x 64) and Windows' own encoder (`jpeg_gdi.jpg`); the
 extended sequential file is a baseline one with its SOF0 marker changed to SOF1.
-`image_jpeg_bad.al` feeds the malformed files, `image_jpeg_enc.al` covers the encoder (every
+`image_jpeg_bad.marv` feeds the malformed files, `image_jpeg_enc.marv` covers the encoder (every
 channel count, sizes 1 to 131, qualities 10 to 100, through the decoder) and compares its
 output for five pictures with libjpeg-turbo's files of the same settings (`jpeg_enc_*`).

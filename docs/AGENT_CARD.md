@@ -1,8 +1,8 @@
-# AL in one screen
+# Marvin in one screen
 
-For a model that writes AL: load this instead of the 900-line [reference](LANGUAGE.md), and
+For a model that writes Marvin: load this instead of the 900-line [reference](LANGUAGE.md), and
 read the reference only where this card is not enough. Everything here is checked by the
-compiler, so when in doubt run `alc check --json -W file.al` and read the `code` and `fix` of
+compiler, so when in doubt run `marvin check --json -W file.marv` and read the `code` and `fix` of
 each diagnostic ([DIAGNOSTICS.md](DIAGNOSTICS.md)).
 
 ```
@@ -62,7 +62,7 @@ test "area" { assert area(Empty) == 0.0 }
   with `clone`. Nothing allocated after `mark()` may be used after `release(m)`
   ([MEMORY.md](MEMORY.md)).
 - **Visibility:** everything is visible to the whole program unless it is `priv` (its file
-  only). `use "other.al"` includes a file, `use std.os` a library module.
+  only). `use "other.marv"` includes a file, `use std.os` a library module.
 - **What is defined:** integers wrap, division truncates toward zero, an index out of range
   and a division by zero stop the program with `file:line` ([SEMANTICS.md](SEMANTICS.md)).
 
@@ -70,13 +70,13 @@ test "area" { assert area(Empty) == 0.0 }
 
 | Task | Command |
 |---|---|
-| Check, as JSON with codes and fixes | `alc check --json -W file.al` |
-| What a code means | `alc explain E0401` |
-| Build / run / test | `alc build file.al -o out`, `alc run file.al -- args`, `alc test --json file.al` |
-| Look up a library function | `alc sigs --std --json --pub --filter <name> file.al` |
-| Format | `alc fmt file.al` |
-| Everything the compiler accepts, as JSON | `alc capabilities` |
-| Find a bug in the use of memory | `ALC_CHECK_MEMORY=1 ./program` |
+| Check, as JSON with codes and fixes | `marvin check --json -W file.marv` |
+| What a code means | `marvin explain E0401` |
+| Build / run / test | `marvin build file.marv -o out`, `marvin run file.marv -- args`, `marvin test --json file.marv` |
+| Look up a library function | `marvin sigs --std --json --pub --filter <name> file.marv` |
+| Format | `marvin fmt file.marv` |
+| Everything the compiler accepts, as JSON | `marvin capabilities` |
+| Find a bug in the use of memory | `MARVIN_CHECK_MEMORY=1 ./program` |
 
-Do not guess a library function: `alc sigs` lists the real ones with their signatures and
+Do not guess a library function: `marvin sigs` lists the real ones with their signatures and
 comments.

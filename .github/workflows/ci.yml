@@ -16,15 +16,15 @@ jobs:
       - name: 3-stage self-hosted build and verification
         run: |
           ./build.sh
-          tests/run.sh ./build/alc
-      - name: Verify ALC_JOBS=1 determinism
+          tests/run.sh ./build/marvin
+      - name: Verify MARVIN_JOBS=1 determinism
         run: |
-          ALC_JOBS=1 ./build/alc build src/main.al -o /tmp/alc_j1
-          cmp -s build/alc /tmp/alc_j1
+          MARVIN_JOBS=1 ./build/marvin build src/main.marv -o /tmp/marvin_j1
+          cmp -s build/marvin /tmp/marvin_j1
       - name: Run structural checks (arm64 ELF & macOS Mach-O)
         run: |
-          ./build/alc run tests/arm64/check.al -o /tmp/a64chk -- ./build/alc
-          ./build/alc run tests/macho/check.al -o /tmp/machochk -- ./build/alc
+          ./build/marvin run tests/arm64/check.marv -o /tmp/a64chk -- ./build/marvin
+          ./build/marvin run tests/macho/check.marv -o /tmp/machochk -- ./build/marvin
       - name: Run parser/typechecker/formatter crash fuzzer
         run: python3 tests/gen/fuzz_crash.py --cases 200 --seed 42
       - name: Run editor integration tests (Emacs 29+ / Neovim 0.11+, if installed)

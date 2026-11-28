@@ -1,1 +1,1 @@
-panic: index out of bounds at tests/run/checkarms_trap.al:6
+panic: index out of bounds at tests/run/checkarms_trap.marv:6

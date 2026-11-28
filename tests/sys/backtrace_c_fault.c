@@ -1,4 +1,4 @@
-/* For backtrace_c_fault.al: C code that calls the program back and C code that faults, built
+/* For backtrace_c_fault.marv: C code that calls the program back and C code that faults, built
    without frame pointers (clang -O2 on Linux, MinGW -O2 on Windows). */
 typedef int (*item_fn)(int);
 

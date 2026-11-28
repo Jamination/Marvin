@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Writes an icon file (.ico) for the tests of `alc build --icon` and for examples/starter:
+"""Writes an icon file (.ico) for the tests of `marvin build --icon` and for examples/starter:
 the same picture at 16, 32 and 48 pixels (32-bit bitmaps) and at 256 pixels (a PNG).
 
   mkico.py out.ico [--zero-depth]   --zero-depth: the file's directory says 0 planes and 0 bits
-                                    per pixel for every image (some tools write that); alc
+                                    per pixel for every image (some tools write that); marvin
                                     then takes both from the images.
 """
 import struct

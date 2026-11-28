@@ -1,7 +1,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-/* bump arena (as AL's): 16-byte aligned allocation, reset to a mark */
+/* bump arena (as Marvin's): 16-byte aligned allocation, reset to a mark */
 static char *arena_cur, *arena_end;
 static inline void *arena_alloc(size_t n) {
     n = (n + 15) & ~(size_t)15;

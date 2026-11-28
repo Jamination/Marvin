@@ -1,1 +1,1 @@
-panic at tests/run/str_fail_replace.al:6: replace: empty substring
+panic at tests/run/str_fail_replace.marv:6: replace: empty substring

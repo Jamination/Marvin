@@ -1,4 +1,4 @@
-/* [library] strstr occurrence counting: see substr_lib.al */
+/* [library] strstr occurrence counting: see substr_lib.marv */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

@@ -1,4 +1,4 @@
-/* For thread_ccb.al: a C library whose own thread calls the program back. */
+/* For thread_ccb.marv: a C library whose own thread calls the program back. */
 #ifdef _WIN32
 #include <windows.h>
 typedef void (*cb)(int);

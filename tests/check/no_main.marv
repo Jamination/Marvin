@@ -1,0 +1,7 @@
+// `marvin check` of one file of a program, without `fn main`: its `use` is relative to this file
+// (and geom.marv's own `use "more.marv"` to geom.marv), as when another file includes it
+use "../run/lib/geom.marv"
+
+fn twice_around(c: Circle) -> f64 {
+    2.0 * circumference(c)
+}

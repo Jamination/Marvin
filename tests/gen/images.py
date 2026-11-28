@@ -8,7 +8,7 @@
                                             script's own reader; prints "name w h channels crc"
 
 Only the standard modules zlib and struct are used. The expected pixels are computed here from
-the image model (never by decoding), so the AL decoders are checked against an independent
+the image model (never by decoding), so the Marvin decoders are checked against an independent
 implementation. Each .out line is: file name, width, height, channels, CRC-32 of the pixels.
 """
 import os

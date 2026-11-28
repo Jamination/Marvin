@@ -1,8 +1,8 @@
 # mem: memory building blocks for games
 
-Always available (no `use`). Source: `std/mem.al`.
+Always available (no `use`). Source: `std/mem.marv`.
 
-AL has no `free` and no garbage collector. Dynamic memory comes from an arena: `alloc`/`new`
+Marvin has no `free` and no garbage collector. Dynamic memory comes from an arena: `alloc`/`new`
 bump a pointer, `m := mark()` remembers the position and `release(m)` gives back everything
 allocated since, in one step. A program starts in the *main arena*; a `Region` (language
 reference, "Memory") is a further arena that `enter`/`leave` put in use. Everything in this
@@ -66,7 +66,7 @@ zeroed when it is handed out again.
   is frame memory and is released by `frame_end()`, while the container still points at it
   (a chunk loaded during rendering, a cache filled on demand). Give it its room before
   `frame_begin()`, or keep it in a `Region` that the frame does not release. Run the program
-  with **`ALC_CHECK_MEMORY=1`** in the environment to find such bugs: such a growth stops the
+  with **`MARVIN_CHECK_MEMORY=1`** in the environment to find such bugs: such a growth stops the
   program at the push (`panic: a Vec or Map stored outside the innermost
   frame_begin()/frame_end() scope grew inside it`), and released memory is never reused but
   taken away, so a later access stops it with `panic: use of released memory: the memory was
@@ -294,7 +294,7 @@ Guidelines:
   others with `continue`. If profiling shows a hot loop over a sparse kind, keep the handles
   of that kind in a `Vec[Handle]` or a `SparseSet` and loop over that.
 
-`tests/std/mem_entities.al` runs this pattern at scale: 100 000 entities, three systems,
+`tests/std/mem_entities.marv` runs this pattern at scale: 100 000 entities, three systems,
 100 steps with entities dying and being replaced, in about 0.1 s.
 
 ## Ring

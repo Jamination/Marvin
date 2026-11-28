@@ -1,4 +1,4 @@
-// The DLL side of tests/winabi/frames.al: what a C caller expects of an AL function.
+// The DLL side of tests/winabi/frames.marv: what a C caller expects of a Marvin function.
 #include <stdint.h>
 #define EXPORT __declspec(dllexport)
 
@@ -70,12 +70,12 @@ EXPORT int32_t stack_aligned(void) {
     return (sp & 15) == 0;
 }
 
-// calls an AL function and returns its result
+// calls a Marvin function and returns its result
 EXPORT int32_t call_back(int32_t (*cb)(void)) {
     return cb() + 1000;
 }
 
-// walk_from(cb) calls cb (AL), which calls walk() through some AL frames: walk unwinds the
+// walk_from(cb) calls cb (Marvin), which calls walk() through some Marvin frames: walk unwinds the
 // stack with the unwind information of the executable (RtlLookupFunctionEntry,
 // RtlVirtualUnwind; a function without an entry is a leaf) until it is back in walk_from, and
 // returns the number of frames it passed (-1: it got lost). walk_from returns that number.

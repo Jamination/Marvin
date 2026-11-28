@@ -1,4 +1,4 @@
-/* [codegen] naive and BMH substring search: see substr.al */
+/* [codegen] naive and BMH substring search: see substr.marv */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

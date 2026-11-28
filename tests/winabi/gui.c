@@ -1,4 +1,4 @@
-/* Starts gui.exe (an AL program built with --gui) the ways a GUI program gets started and
+/* Starts gui.exe (a Marvin program built with --gui) the ways a GUI program gets started and
  * checks what it does; writes "ok <case>" or "FAIL <case>: ..." per case to gui_result.txt (our
  * standard output may be the console that the first case gives up).
  *   console  started from a console without redirection: the program attaches to it and its
@@ -107,7 +107,7 @@ int main(void) {
     read_all(re, ebuf, sizeof ebuf);
     if (code == (DWORD)-1) fail("panic", "timeout (a message box?)");
     else if (code != 1) fail("panic", "exit status");
-    else if (!strstr(ebuf, "panic at ") || !strstr(ebuf, "gui.al:13: boom")) { fail("panic", "message"); printf("%s", ebuf); }
+    else if (!strstr(ebuf, "panic at ") || !strstr(ebuf, "gui.marv:13: boom")) { fail("panic", "message"); printf("%s", ebuf); }
     else printf("ok panic\n");
     return failures != 0;
 }

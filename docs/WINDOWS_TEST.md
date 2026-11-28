@@ -1,4 +1,4 @@
-# Testing AL on a real Windows machine
+# Testing Marvin on a real Windows machine
 
 Everything Windows-specific was developed on Linux and tested under Wine 11.21. These are the
 checks Wine cannot prove. Run them on Windows 10 or 11 (x64) and note any that fail, with the
@@ -15,17 +15,17 @@ assumed Wine's fixed screen and window placement. Checks of sections 1 to 9 not 
 as done are still open.
 
 ## Setup
-1. Copy the repository, including `build/alc.exe` (built by `./build.sh` on Linux), or build it
-   on Linux with `./build/alc build --target windows src/main.al -o alc.exe`.
+1. Copy the repository, including `build/marvin.exe` (built by `./build.sh` on Linux), or build it
+   on Linux with `./build/marvin build --target windows src/main.marv -o marvin.exe`.
 2. In a terminal (cmd or PowerShell) at the repository root:
-   `alc.exe build examples\hello.al` then `hello.exe`: prints a greeting.
+   `marvin.exe build examples\hello.marv` then `hello.exe`: prints a greeting.
 
 ## 0. The test suite (run this first)
 The conformance tests run on Windows by themselves: `tests\run.bat` builds the runner
-(`tests\run.al`, an AL program) with `build\alc.exe` and starts it; it builds every test
+(`tests\run.marv`, a Marvin program) with `build\marvin.exe` and starts it; it builds every test
 program in three modes, runs it and compares output, exit status and error messages. Under
 Wine it reports `conformance: 796 passed, 0 failed, 24 skipped` (with MinGW: 811 and 19), the
-same result per test as the Linux runner with `--target windows --host-wine build/alc.exe`.
+same result per test as the Linux runner with `--target windows --host-wine build/marvin.exe`.
 What Wine cannot prove:
 1. `verify.bat` in cmd, from a fresh copy: `build.bat` rebuilds the compiler (stages 2 and 3
    identical: on Windows `fc /b` really compares them), the suite runs, the Linux programs are
@@ -47,7 +47,7 @@ What Wine cannot prove:
    `git status` is clean and the suite passes (`.gitattributes` keeps every file as committed;
    with CRLF in the `.out` files every test would fail with `stdout differs`).
 6. A user name or a repository path with a space (`C:\Users\Some Name\...`): the suite passes
-   (the temporary directory is `%TEMP%\altest.<pid>`); afterwards that directory is gone.
+   (the temporary directory is `%TEMP%\marvtest.<pid>`); afterwards that directory is gone.
 7. With MinGW-w64 on the `PATH` (`x86_64-w64-mingw32-gcc.exe` or `gcc.exe`): the five tests
    with a C library (`backtrace_c_callback`, `backtrace_c_fault`, `c_variadic`, `thread_ccb`,
    `thread_ccb_panic`) run instead of `SKIP ...: x86_64-w64-mingw32-gcc is not installed`.
@@ -55,13 +55,13 @@ What Wine cannot prove:
    `conformance: 809 passed, 0 failed, 26 skipped` (the skipped ones have a prerequisite that
    only Linux can check).
 9. Ctrl+C during a run: the runner and the tests stop; note what is left running (Task
-   Manager) and that `%TEMP%\altest.<pid>` stays (delete it by hand).
+   Manager) and that `%TEMP%\marvtest.<pid>` stays (delete it by hand).
 10. A test that hangs is ended after 60 seconds, together with what it started (a job
-    object; under Wine this works): to try it, add `tests\run\hang.al` with `fn main() {
-    sleep_ms(600000) }` and an empty `hang.out`, run `tests\run.bat build\alc.exe hang`.
+    object; under Wine this works): to try it, add `tests\run\hang.marv` with `fn main() {
+    sleep_ms(600000) }` and an empty `hang.out`, run `tests\run.bat build\marvin.exe hang`.
     Expect three lines `FAIL hang [...]: exit code 124, expected 0` after about three
     minutes, no `compile error` line, and no `bin.exe` left in Task Manager.
-11. `tests\run.bat build\alc.exe portable_launch`, fifty times: always `3 passed, 0
+11. `tests\run.bat build\marvin.exe portable_launch`, fifty times: always `3 passed, 0
     failed`. Under Wine this test fails now and then (about one run of the suite in fifty)
     with `threads: 1` in place of `threads: 0`: of the programs that its threads start at
     the same time (copies of the test itself), one in some thousands dies at its entry point
@@ -70,23 +70,23 @@ What Wine cannot prove:
     if it does, send the `FAIL` lines.
 
 ## 1. The compiler on Windows
-1. `alc.exe build src/main.al -o alc2.exe`, then `fc /b alc.exe alc2.exe`: no differences
+1. `marvin.exe build src/main.marv -o alc2.exe`, then `fc /b marvin.exe alc2.exe`: no differences
    (the compiler reproduces itself on Windows).
-2. `alc.exe build --target linux src/main.al -o alc-linux`: byte-identical to the Linux
-   `build/alc` built from the same sources.
-3. The compiler runs on a thread with a 1 GB stack: compiling `src/main.al` (above) already
+2. `marvin.exe build --target linux src/main.marv -o marvin-linux`: byte-identical to the Linux
+   `build/marvin` built from the same sources.
+3. The compiler runs on a thread with a 1 GB stack: compiling `src/main.marv` (above) already
    exercises deep recursion; a file with blocks nested 1,500 deep also compiles.
-4. `alc.exe run examples\hello.al` and `alc.exe test` on a unit test file: output and exit
-   codes as on Linux; `alc.exe run` of a program that exits with 300 reports 44, a panic 1.
-5. Paths with drive letters, backslashes, a network share (`\\server\share\x.al`) and long
+4. `marvin.exe run examples\hello.marv` and `marvin.exe test` on a unit test file: output and exit
+   codes as on Linux; `marvin.exe run` of a program that exits with 300 reports 44, a panic 1.
+5. Paths with drive letters, backslashes, a network share (`\\server\share\x.marv`) and long
    paths (over 260 characters) work.
 6. Antivirus: building and immediately running a fresh `.exe` repeatedly works (no "file in use"
-   failures); note if Windows Defender flags any AL executable.
+   failures); note if Windows Defender flags any Marvin executable.
 7. On the oldest Windows version you care about: `GetCurrentThreadStackLimits` and
    `GetActiveProcessorCount` exist (Windows 8+ / 7+); the compiler starts.
 
 ## 2. Executables (any program)
-1. Loading: AL executables are relocatable (ASLR, high entropy; preferred base 0x140000000).
+1. Loading: Marvin executables are relocatable (ASLR, high entropy; preferred base 0x140000000).
    They load with the "Mandatory ASLR" exploit-protection setting forced on as well as with
    the defaults; section 8 has the checks.
 2. Stack probes: a program with a large local array (e.g. `x: [1000000]u8` in a function,
@@ -99,7 +99,7 @@ What Wine cannot prove:
    "cannot write to standard output: broken pipe".
 
 ## 3. Window and input (`std.window`, `std.input`)
-Use `examples\starter\game.al` and `examples\win32_input.al` (prints every event).
+Use `examples\starter\game.marv` and `examples\win32_input.marv` (prints every event).
 1. Starter game: window 960x540, picture correct; arrows/WASD move, Space fires, Escape quits;
    `game.exe --headless` prints `frame c68cefcf6d917669`.
 2. Dragging the title bar and resizing the frame: the game keeps animating.
@@ -123,7 +123,7 @@ Use `examples\starter\game.al` and `examples\win32_input.al` (prints every event
     only with `xinput1_4`; unplugging is reported.
 
 ## 4. Audio (`std.audio`, WASAPI)
-Build `examples\audio_tone.al` and `tests\winaudio\tone.al`.
+Build `examples\audio_tone.marv` and `tests\winaudio\tone.marv`.
 1. `audio_tone.exe` plays the melody cleanly, panning left to right, `underruns: 0`.
 2. `tone.exe default 48000 2 pump`: 440 Hz left, 880 Hz right, 1000 Hz both. Repeat with
    `write` instead of `pump`.
@@ -144,8 +144,8 @@ Build `examples\audio_tone.al` and `tests\winaudio\tone.al`.
     documented message and the program keeps running.
 
 ## 5. Direct3D 12
-Build `tests\sys\dx12_offscreen.al` and `examples\dx12_triangle.al` (both include the examples'
-Direct3D 12 set-up code, `examples\gamekit\dx12_gpu.al`, by relative path: keep the folders as
+Build `tests\sys\dx12_offscreen.marv` and `examples\dx12_triangle.marv` (both include the examples'
+Direct3D 12 set-up code, `examples\gamekit\dx12_gpu.marv`, by relative path: keep the folders as
 they are in the repository).
 1. `dx12_offscreen.exe`: stdout equals `tests\sys\dx12_offscreen.out`, exit 0; stderr names the
    real GPU and then "Microsoft Basic Render Driver" (first test of real WARP).
@@ -163,7 +163,7 @@ they are in the repository).
 
 ## 6. The games (`--gui`)
 Build each with `--target windows --gui` (on Windows `--target windows` is the default):
-`examples\dx12_starter\game.al`, `examples\dx12_breakout\game.al`, `examples\dx12_crypt\game.al`, `examples\dx12_triangle.al`.
+`examples\dx12_starter\game.marv`, `examples\dx12_breakout\game.marv`, `examples\dx12_crypt\game.marv`, `examples\dx12_triangle.marv`.
 1. Double-click each from Explorer: no console window appears.
 2. Starter: move, shoot, M toggles music, die, fire to restart.
 3. Breakout: start, launch, steer with keys, D-pad and stick.
@@ -179,7 +179,7 @@ Build each with `--target windows --gui` (on Windows `--target windows` is the d
 11. Closing with the window's X exits cleanly.
 
 ## 7. Threads (`std.os`, atomics)
-Build and run each `tests\run\thread_*.al` (output must equal the matching `.out`; tests with a
+Build and run each `tests\run\thread_*.marv` (output must equal the matching `.out`; tests with a
 `.code` file exit with that status and print the `.err` lines).
 1. `thread_sum`, `thread_cas`, `thread_spin`, `thread_map`, `thread_cond`, `thread_alloc`,
    `thread_region`, `thread_nested`, `thread_print`: correct output; run each about 20 times
@@ -197,8 +197,8 @@ Build and run each `tests\run\thread_*.al` (output must equal the matching `.out
 ## 8. The executable file: ASLR, manifest, icon, version information
 Wine relocates images and applies the manifest (tests/pe/run.sh), and the file format is
 checked on Linux (tests/driver/pe.sh); what only Windows can show:
-Build `tests\pe\res.al` twice: plain as `res_plain.exe`, and as `res_full.exe` with
-`--icon examples\starter\game.ico --version-info "FileDescription=AL resource test"
+Build `tests\pe\res.marv` twice: plain as `res_plain.exe`, and as `res_full.exe` with
+`--icon examples\starter\game.ico --version-info "FileDescription=Marvin resource test"
 --version-info ProductName=Starter --version-info "CompanyName=Example Ltd"
 --version-info FileVersion=1.2.3 --version-info "LegalCopyright=(c) 2026 Example Ltd"`.
 1. `res_plain.exe` prints exactly `tests\pe\res_plain.out`, `res_full.exe`
@@ -209,7 +209,7 @@ Build `tests\pe\res.al` twice: plain as `res_plain.exe`, and as `res_full.exe` w
    repeat from run to run; it changes after a restart or when the file is rebuilt or copied.
 3. With "Force randomization for images (Mandatory ASLR)" switched on (Windows Security, App &
    browser control, Exploit protection, system settings; restart): `hello.exe`, the compiler
-   (`alc.exe build examples\hello.al`) and a game start and work.
+   (`marvin.exe build examples\hello.marv`) and a game start and work.
 4. Process Explorer (column "ASLR") or `Get-ProcessMitigation -Name res_plain.exe` /
    `dumpbin /headers`: the image has "Dynamic base", "High entropy VA" and "NX compatible".
 5. Explorer shows the icon of `res_full.exe` in every view (small list, large and extra
@@ -221,7 +221,7 @@ Build `tests\pe\res.al` twice: plain as `res_plain.exe`, and as `res_full.exe` w
    Manager shows the description as the process name.
 7. Manifest: `mt.exe -inputresource:res_plain.exe;#1 -out:m.xml` (or Resource Hacker)
    extracts well-formed XML; `sigcheck -m res_plain.exe` prints it. An executable named
-   `setup.exe` or `install.exe` built by `alc` starts without an elevation prompt.
+   `setup.exe` or `install.exe` built by `marvin` starts without an elevation prompt.
 8. Long paths: a program reads and writes a file whose full path is longer than 260
    characters without the `\\?\` prefix, with `LongPathsEnabled` 0 or 1 in
    `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem` (the library adds the prefix). Done with
@@ -232,12 +232,12 @@ Build `tests\pe\res.al` twice: plain as `res_plain.exe`, and as `res_full.exe` w
    `--gui` program is sharp, not blurred.
 10. A program that declares `extern "user32.dll" fn MessageBoxA(...)` and passes UTF-8 text
     with non-ASCII characters (`"Grüße, 世界"`) shows it correctly (Windows 10 1903+).
-11. Windows Defender and SmartScreen: note any warning for a fresh `alc` executable, with and
+11. Windows Defender and SmartScreen: note any warning for a fresh `marvin` executable, with and
     without `--icon` / `--version-info` (relocatable images with a manifest and version
     information look less unusual to scanners than the earlier fixed-base ones).
 
 ## 9. Mouse-look and the input path (raw input, IME)
-Use `examples\win32_input.al`: F3 locks / frees the pointer; while locked every frame with
+Use `examples\win32_input.marv`: F3 locks / frees the pointer; while locked every frame with
 motion prints `look dx dy  sum sx sy` (the frame's raw motion and its sum since the lock); F4
 switches text input. Under Wine raw input comes from Wine's own translation of X11 events or
 of `SendInput`: what a real mouse, Windows' raw input and a real IME do is checked here.
@@ -247,11 +247,11 @@ of `SendInput`: what a real mouse, Windows' raw input and a real IME do is check
 2. Units: locked, move the mouse along a ruler by 10 cm, once slowly and once fast: both sums
    are about the same (no acceleration) and about dpi x 3.94 (800 dpi: about 3150). Changing
    the pointer speed, "Enhance pointer precision" and the display scale changes nothing.
-3. The same mouse on Linux (`alc run examples/win32_input.al`, F3): about the same sum for
+3. The same mouse on Linux (`marvin run examples/win32_input.marv`, F3): about the same sum for
    the same distance.
 4. A mouse at 1000 Hz, and at 4000 or 8000 Hz if there is one: circle it fast for 10 seconds
    while locked: no `dropped N events` line, the `look` lines keep up (no motion arrives after
-   the mouse stopped), and a game (`examples\dx12_starter\game.al`) keeps its frame rate.
+   the mouse stopped), and a game (`examples\dx12_starter\game.marv`) keeps its frame rate.
 5. Alt+Tab while locked: the pointer is visible and free in the other window, the `look`
    lines stop; Alt+Tab back: locked again, and the first `look` line is small (no jump).
 6. The same with the Windows key, Win+D, Win+L (lock screen) and a UAC prompt: after each the
@@ -278,7 +278,7 @@ of `SendInput`: what a real mouse, Windows' raw input and a real IME do is check
 ## 10. Files and processes (`std.asset`, `std.os`)
 Under Wine the library tests run as on Linux; Wine's file system and process layer are not
 those of Windows. From the repository root (the tests work in directories under `tmp\`), for
-each test `T` below: `alc.exe build tests\std\T.al -o t.exe`, `t.exe a1 b2 > out.txt`, and
+each test `T` below: `marvin.exe build tests\std\T.marv -o t.exe`, `t.exe a1 b2 > out.txt`, and
 `out.txt` must equal `tests\std\T.out` byte for byte (the programs write `"\n"` line ends: if
 git converted the `.out` files to `"\r\n"`, compare ignoring line ends).
 1. The tests that run on both systems: `os_files`, `os_run`, `os_spawn`, `os_spawn_threads`,
@@ -286,7 +286,7 @@ git converted the `.out` files to `"\r\n"`, compare ignoring line ends).
    `audio_wav`, `time_huge`, and `portable_files` with `< tests\std\portable_files.in`. The
    lines about paths below a file (`not a directory`) and about `rename` between a file and a
    directory check error codes that Wine reports differently from Windows.
-2. `tests\sys\win_files.al` (output: `tests\sys\win_files.out`). Note the line it writes to
+2. `tests\sys\win_files.marv` (output: `tests\sys\win_files.out`). Note the line it writes to
    standard error: `long paths without \\?\: work` or `fail (...)`. It must say `work` whatever
    `LongPathsEnabled` is (the library hands long paths to Windows with `\\?\`); under Wine
    it says `work` too. The test runs as part of the suite (section 0).
@@ -308,7 +308,7 @@ git converted the `.out` files to `"\r\n"`, compare ignoring line ends).
 8. Antivirus: run `os_files` and `asset` 20 times in a row; a scanner that holds a fresh file
    for a moment can make `remove_file` or `rename` fail with `device or resource busy` or
    `permission denied`. Note how often.
-9. `tests\sys\win_process.al` (output: `tests\sys\win_process.out`): the first two lines compare
+9. `tests\sys\win_process.marv` (output: `tests\sys\win_process.out`): the first two lines compare
    `args()` with the argument splitting of the real `msvcrt.dll`; `a batch file` must print
    `-1 exec format error` four times; `through cmd` runs the batch file.
 10. A command line of more than 32767 characters (`run` with one argument of 40000
@@ -320,7 +320,7 @@ git converted the `.out` files to `"\r\n"`, compare ignoring line ends).
 
 ## 11. The C library (`std.libc`, `msvcrt.dll`)
 Wine's `msvcrt.dll` is a reimplementation: these check the real one. Build and run as in 10,
-with `tests\sys\T.al` and `tests\sys\T.out`; tests with `T.windows.err` must also print those
+with `tests\sys\T.marv` and `tests\sys\T.out`; tests with `T.windows.err` must also print those
 lines on standard error (run with `2> err.txt`) and exit with the status in `T.code`.
 1. `libc`: all lines equal. The line after the long `sprintf` line checks `%p`, the three-digit
    exponent of `%e`, the 32-bit `long` and `%I64d`; the next one `_snprintf` (no NUL, -1).
@@ -349,12 +349,12 @@ Code reaches the arena, the region stack and the output buffer through the TEB (
 then the index the loader wrote to the program's TLS directory), once per function where it
 is needed. Wine always gives the program index 0 and cannot show another loader's choices or
 real timings.
-1. `tests\run\thread_local_paths.al`, built normally and with `-O0`: the output equals
+1. `tests\run\thread_local_paths.marv`, built normally and with `-O0`: the output equals
    `thread_local_paths.out`; run each about 20 times.
-2. `tests\sys\thread_ccb.al` (needs `thread_ccb.dll`, built from `thread_ccb.c` with MinGW or
+2. `tests\sys\thread_ccb.marv` (needs `thread_ccb.dll`, built from `thread_ccb.c` with MinGW or
    MSVC, next to the program): the callbacks on a thread the DLL created print their lines.
-3. Speed: build `bench\binarytrees.al` with this `alc.exe` and with the one of 0.3.0, run each
+3. Speed: build `bench\binarytrees.marv` with this `marvin.exe` and with the one of 0.3.0, run each
    5 times and note the best times. Expected: the new one is not slower (Wine: 12 % fewer
    instructions; 1307 -> 1163 ms at best, 3 % at the median, and the time changes by up to
-   10 % from one start to the next with the place of the image). Do the same for `alc.exe
-   build src/main.al -o x.exe` (Wine: 1222 -> 1210 ms, inside the noise) and note both pairs.
+   10 % from one start to the next with the place of the image). Do the same for `marvin.exe
+   build src/main.marv -o x.exe` (Wine: 1222 -> 1210 ms, inside the noise) and note both pairs.

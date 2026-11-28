@@ -1,6 +1,6 @@
 # std.crypto
 
-`use std.crypto`. Pure-AL SHA-256, HMAC-SHA256, constant-time comparison, Hex and Base64 /
+`use std.crypto`. Pure-Marvin SHA-256, HMAC-SHA256, constant-time comparison, Hex and Base64 /
 Base64URL codecs, and operating-system cryptographic random bytes. Static and libc-free on Linux.
 
 ## SHA-256 & HMAC-SHA256

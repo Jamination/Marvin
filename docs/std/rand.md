@@ -1,6 +1,6 @@
 # rand: random numbers and noise
 
-Always available (no `use`). Source: `std/rand.al`.
+Always available (no `use`). Source: `std/rand.marv`.
 
 - `Rng`: a small, fast, seedable generator (xoshiro256**). The same seed gives the same
   sequence on every run, machine and build mode, which is what replays, tests and procedural

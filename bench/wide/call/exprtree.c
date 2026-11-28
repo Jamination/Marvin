@@ -12,7 +12,7 @@ typedef struct Expr {
     } u;
 } Expr;
 
-/* bump allocator: one big block, never freed (like AL's arena) */
+/* bump allocator: one big block, never freed (like Marvin's arena) */
 static char *arena_cur, *arena_end;
 static void *arena_alloc(size_t n) {
     if (arena_cur + n > arena_end) {

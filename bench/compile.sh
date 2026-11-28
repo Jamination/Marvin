@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Compile speed of the compiler on its own sources, best of N runs (default 5):
-#   -O0 throughput in lines per second (lines of src/**/*.al, run-time library included)
+#   -O0 throughput in lines per second (lines of src/**/*.marv, run-time library included)
 #   time of the default (optimised) self-compile
 # The compiler compiles on all threads of the machine, so the header's core and thread counts
 # belong to the numbers. How a run is judged (quiet check, noise band, history, exit status 3
@@ -16,19 +16,19 @@ for a in "$@"; do
     *) args+=("$a") ;;
   esac
 done
-ALC=${args[0]:-./build/alc}
+MARVIN=${args[0]:-./build/marvin}
 RUNS=${args[1]:-5}
 . bench/lib.sh
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT" "$BENCH_ROWS"' EXIT
 
-lines=$(cat src/*.al src/*/*.al | wc -l)
+lines=$(cat src/*.marv src/*/*.marv | wc -l)
 
 best() {
     local b=999999999 s e t
     for ((i = 0; i < RUNS; i++)); do
         s=$(date +%s%N)
-        "$ALC" build "$@" src/main.al -o "$OUT/alc" >/dev/null || exit 1
+        "$MARVIN" build "$@" src/main.marv -o "$OUT/marvin" >/dev/null || exit 1
         e=$(date +%s%N)
         t=$(( (e - s) / 1000 ))
         (( t < b )) && b=$t
@@ -36,7 +36,7 @@ best() {
     echo "$b"
 }
 
-bench_header compile "$ALC"
+bench_header compile "$MARVIN"
 bench_quiet_check before
 echo
 o0=$(best -O0)

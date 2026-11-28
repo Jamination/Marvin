@@ -2,11 +2,11 @@
 
 `use std.font`. TrueType and OpenType fonts with TrueType outlines: parsing, antialiased glyph
 rasterisation at any size, kerning, glyph atlases for a GPU or a software renderer, and text
-layout on UTF-8 strings. Everything is written in AL: no FreeType, no libc, so programs using
+layout on UTF-8 strings. Everything is written in Marvin: no FreeType, no libc, so programs using
 it stay static executables. Images are `std.image`'s `Image` (which `use std.font` includes).
 
 ```
-// examples/font_demo.al (shortened)
+// examples/font_demo.marv (shortened)
 use std.font
 
 fn main() {
@@ -16,7 +16,7 @@ fn main() {
         return
     }
     img := image_new(480, 200, 3)
-    lines := wrap_text(f, 22.0, "Fonts for games, in pure AL ...", 450.0)
+    lines := wrap_text(f, 22.0, "Fonts for games, in pure Marvin ...", 450.0)
     draw_text(&img, f, 22.0, 15.0, 10.0, join(lines, "\n"), vec4(1.0, 0.9, 0.6, 1.0))
     a, _ := atlas_build(f, 22.0, char_range(32, 126), 256, 4)    // for a sprite renderer
     draw_text(&img, a, 15.0, 140.0, "From the atlas: Hello, World!", vec4(0.6, 0.9, 1.0, 1.0))
@@ -149,16 +149,16 @@ For wrapped text: `draw_text(&img, f, px, x, y, join(wrap_text(f, px, text, w), 
 
 ## Tests
 
-`tests/gen/make_font.al` writes the two test fonts in `tests/std/data/`: 11 glyphs with holes,
+`tests/gen/make_font.marv` writes the two test fonts in `tests/std/data/`: 11 glyphs with holes,
 quadratic curves (one contour of off-curve points only), hinting instructions, composites
 (scaled, nested, placed by point matching), kerning pairs; one with cmap formats 4 and 12,
 long `loca` and GPOS kerning (a format 1 and a class-based format 2 subtable behind an
 extension), the other with format 4 only, short `loca`, a `kern` table and fewer advances than
-glyphs. `font_basic.al` checks indices, advances, kerning, outlines, bitmap placement and the
+glyphs. `font_basic.marv` checks indices, advances, kerning, outlines, bitmap placement and the
 covered area of every glyph against what Windows' DirectWrite reports for the same files.
-`font_text.al` covers UTF-8, layout, wrapping, atlases and drawing; `font_bad.al` feeds 35
+`font_text.marv` covers UTF-8, layout, wrapping, atlases and drawing; `font_bad.marv` feeds 35
 damaged fonts, every prefix of both files and 10,000 randomly damaged copies, using everything
-on those that parse. `font_system.al` renders a system font (Arial, Segoe UI, DejaVu Sans,
+on those that parse. `font_system.marv` renders a system font (Arial, Segoe UI, DejaVu Sans,
 Liberation Sans or Noto Sans where installed; skipped otherwise). Every font in
 `C:\Windows\Fonts` of a Windows 11 machine was parsed and all its glyphs rendered without a
 failure while the module was written.

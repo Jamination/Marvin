@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Differential fuzzer for the AL compiler.
+"""Differential fuzzer for the Marvin compiler.
 
-Generates random (but always in-bounds, terminating) AL programs and checks that the unoptimized
+Generates random (but always in-bounds, terminating) Marvin programs and checks that the unoptimized
 build, the optimized build and the unchecked build all print the same output.
 
 usage: tests/gen/fuzz.py [count] [first_seed] [--keep]
@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-ALC = os.path.join(os.path.dirname(__file__), "..", "..", "build", "alc")
+MARVIN = os.path.join(os.path.dirname(__file__), "..", "..", "build", "marvin")
 INT_TYPES = ["i64", "u64", "i32", "u32", "i16", "u16", "i8", "u8"]
 BITS = {"i64": 64, "u64": 64, "i32": 32, "u32": 32, "i16": 16, "u16": 16, "i8": 8, "u8": 8}
 
@@ -380,15 +380,15 @@ def main():
     bad = 0
     for seed in range(first, first + count):
         src = Gen(seed).program()
-        path = os.path.join(tmp, f"p{seed}.al")
+        path = os.path.join(tmp, f"p{seed}.marv")
         open(path, "w").write(src)
         outs = []
         failed = None
         for flags in (["-O0"], [], ["--unchecked"]):
             exe = os.path.join(tmp, "bin")
             # optimized builds also run the IR verifier after every pass
-            env = dict(os.environ, ALC_DEBUG="verify") if flags != ["-O0"] else None
-            code, _, err = run([ALC, "build", path, "-o", exe] + flags, env=env)
+            env = dict(os.environ, MARVIN_DEBUG="verify") if flags != ["-O0"] else None
+            code, _, err = run([MARVIN, "build", path, "-o", exe] + flags, env=env)
             if code != 0:
                 failed = f"compile {flags}: {err.decode(errors='replace')[:300]}"
                 break
@@ -401,7 +401,7 @@ def main():
                 failed = f"program failed with code {outs[0][0]}: {outs[0][2]}"
         if failed:
             bad += 1
-            dst = f"/tmp/alfuzz_fail_{seed}.al"
+            dst = f"/tmp/alfuzz_fail_{seed}.marv"
             open(dst, "w").write(src)
             print(f"seed {seed}: {failed}\n  saved {dst}")
             if bad >= 5:

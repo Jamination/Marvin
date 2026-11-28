@@ -1,3 +1,3 @@
-assertion failed at tests/run/lib_fmtf_negative.al:7: fmtf: negative number of digits
-assertion failed at tests/run/lib_fmtf_negative.al:8: fmtf: negative number of digits
-assertion failed at tests/run/lib_fmtf_negative.al:9: fmtf: negative number of digits
+assertion failed at tests/run/lib_fmtf_negative.marv:7: fmtf: negative number of digits
+assertion failed at tests/run/lib_fmtf_negative.marv:8: fmtf: negative number of digits
+assertion failed at tests/run/lib_fmtf_negative.marv:9: fmtf: negative number of digits

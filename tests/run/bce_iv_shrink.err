@@ -1,1 +1,1 @@
-panic: index out of bounds at tests/run/bce_iv_shrink.al:13
+panic: index out of bounds at tests/run/bce_iv_shrink.marv:13

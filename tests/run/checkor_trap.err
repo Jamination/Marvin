@@ -1,1 +1,1 @@
-panic: index out of bounds at tests/run/checkor_trap.al:10
+panic: index out of bounds at tests/run/checkor_trap.marv:10

@@ -1,44 +1,44 @@
-;;; sweep.el --- al-mode tests: indentation against alc fmt, and Eglot -*- lexical-binding: t; -*-
-;; Run by run.sh: emacs -Q --batch -L .. -l sweep.el -- <repo root> <alc> <scratch dir>
-(require 'al-mode)
+;;; sweep.el --- marvin-mode tests: indentation against marvin fmt, and Eglot -*- lexical-binding: t; -*-
+;; Run by run.sh: emacs -Q --batch -L .. -l sweep.el -- <repo root> <marvin> <scratch dir>
+(require 'marvin-mode)
 (require 'eglot)
 (require 'cl-lib)
 
-(defconst al-test-root (nth 1 command-line-args-left))
-(defconst al-test-alc (nth 2 command-line-args-left))
-(defconst al-test-tmp (nth 3 command-line-args-left))
+(defconst marvin-test-root (nth 1 command-line-args-left))
+(defconst marvin-test-marvin (nth 2 command-line-args-left))
+(defconst marvin-test-tmp (nth 3 command-line-args-left))
 (setq command-line-args-left nil)
 
-;; The one layout of alc fmt that `al-indent-line' does not reproduce: the patterns of a
-;; match arm wrapped after a comma (two lines of src/debug.al).
-(defconst al-test-allowed 2)
+;; The one layout of marvin fmt that `marvin-indent-line' does not reproduce: the patterns of a
+;; match arm wrapped after a comma (two lines of src/debug.marv).
+(defconst marvin-test-allowed 2)
 
-(defun al-test-indent ()
-  "Re-indent every line of src/ and std/: `alc fmt' laid them out, so nothing may move."
+(defun marvin-test-indent ()
+  "Re-indent every line of src/ and std/: `marvin fmt' laid them out, so nothing may move."
   (let ((lines 0) (bad 0))
     (dolist (dir '("src" "std"))
-      (dolist (f (directory-files (expand-file-name dir al-test-root) t "\\.al\\'"))
+      (dolist (f (directory-files (expand-file-name dir marvin-test-root) t "\\.marv\\'"))
         (with-temp-buffer
           (insert-file-contents f)
-          (al-mode)
+          (marvin-mode)
           (while (not (eobp))
             (unless (looking-at-p "[ \t]*$")
               (let ((want (current-indentation)))
-                (al-indent-line)
+                (marvin-indent-line)
                 (setq lines (1+ lines))
                 (unless (= want (current-indentation))
                   (setq bad (1+ bad))
-                  (message "%s:%d: indented to %d, alc fmt has %d"
+                  (message "%s:%d: indented to %d, marvin fmt has %d"
                            f (line-number-at-pos) (current-indentation) want)
                   (indent-line-to want))))
             (forward-line 1)))))
-    (message "indent: %d lines, %d differ from alc fmt (%d allowed)" lines bad al-test-allowed)
-    (<= bad al-test-allowed)))
+    (message "indent: %d lines, %d differ from marvin fmt (%d allowed)" lines bad marvin-test-allowed)
+    (<= bad marvin-test-allowed)))
 
-(defun al-test-lsp ()
-  "Start `alc lsp' through Eglot: a diagnostic, hover, and `al-fmt-buffer'."
-  (let ((file (expand-file-name "main.al" al-test-tmp))
-        (al-alc-command al-test-alc)
+(defun marvin-test-lsp ()
+  "Start `marvin lsp' through Eglot: a diagnostic, hover, and `marvin-fmt-buffer'."
+  (let ((file (expand-file-name "main.marv" marvin-test-tmp))
+        (marvin-marvin-command marvin-test-marvin)
         (eglot-sync-connect 10)
         (ok t))
     (with-temp-file file
@@ -68,15 +68,15 @@
             (message "lsp: hover is %s" hover)
             (setq ok nil)))
         (eglot-shutdown srv)))
-    (al-fmt-buffer)
+    (marvin-fmt-buffer)
     (unless (save-excursion (goto-char (point-min)) (search-forward "\n    return a + b\n" nil t))
-      (message "fmt: al-fmt-buffer left %S" (buffer-string))
+      (message "fmt: marvin-fmt-buffer left %S" (buffer-string))
       (setq ok nil))
     (set-buffer-modified-p nil)
     (message "lsp and fmt: %s" (if ok "ok" "FAILED"))
     ok))
 
-(let ((indent (al-test-indent))
-      (lsp (al-test-lsp)))
+(let ((indent (marvin-test-indent))
+      (lsp (marvin-test-lsp)))
   (kill-emacs (if (and indent lsp) 0 1)))
 ;;; sweep.el ends here

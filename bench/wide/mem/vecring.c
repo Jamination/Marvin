@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-/* bump arena as AL's: 16-byte aligned, reset to a mark; Vec grows exactly like AL's Vec
+/* bump arena as Marvin's: 16-byte aligned, reset to a mark; Vec grows exactly like Marvin's Vec
    (capacity max(2*cap, max(need, 8)), new buffer from the arena, memcpy of the live part) */
 static char *arena_cur, *arena_end;
 static inline void *arena_alloc(size_t n) {

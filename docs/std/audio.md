@@ -10,14 +10,14 @@
 - `AudioDevice`: playback fed from the game loop, through ALSA on Linux and WASAPI on Windows
   (`--target windows`), with the same functions and behaviour.
 
-Sounds, WAV, Ogg Vorbis and the mixer are pure AL: a program that uses only them stays a
+Sounds, WAV, Ogg Vorbis and the mixer are pure Marvin: a program that uses only them stays a
 static executable and its output is bit-for-bit reproducible, so game audio can be tested by
-checksumming the mix. The Vorbis decoder is in `std/audio_vorbis.al`, which `std/audio.al`
+checksumming the mix. The Vorbis decoder is in `std/audio_vorbis.marv`, which `std/audio.marv`
 loads on every target; a program that never calls it contains none of its code. Only the
 `audio_*` device functions use the system: on Linux ALSA
 (`libasound.so.2`, declared in `std.alsa`; using one of them makes the program dynamically
 linked), on Windows `ole32.dll` (COM) and the audio engine behind it. The device code is in the
-module's OS layers, `std/audio_linux.al` and `std/audio_windows.al`, which `std/audio.al`
+module's OS layers, `std/audio_linux.marv` and `std/audio_windows.marv`, which `std/audio.marv`
 includes for the target with `when TARGET_OS == ...`.
 
 ## Sound
@@ -271,7 +271,7 @@ Linux, `lost` stays false: a device that fails ends playback (`audio_pump` retur
 
 ### Pumping from the game loop
 
-There is no audio thread: a single-threaded loop keeps the game deterministic (AL code could
+There is no audio thread: a single-threaded loop keeps the game deterministic (Marvin code could
 run on a thread of a C library, see DETAILS.md "Threads", but std.audio has none). Instead the game tops up
 the device buffer once per frame:
 
@@ -362,7 +362,7 @@ loaded: true 96000 frames, 2 channels, 48000 Hz
 played 96000 frames
 ```
 
-[examples/audio_tone.al](../../examples/audio_tone.al) plays a melody on the default device the
+[examples/audio_tone.marv](../../examples/audio_tone.marv) plays a melody on the default device the
 way a game does (notes started from the frame loop, one `audio_pump` per frame), on both
 systems.
 
@@ -372,9 +372,9 @@ systems.
 (`sys/audio_nodevice`: the documented error; `sys/audio_null`). `tests/winaudio/run.sh`
 tests WASAPI end to end under Wine against a private PipeWire server whose only outputs are
 null sinks (stereo 48 kHz and 5.1 at 44.1 kHz; it checks that before playing anything): it
-records the sinks' monitors while `tests/winaudio/tone.al` plays a known signal through
+records the sinks' monitors while `tests/winaudio/tone.marv` plays a known signal through
 `audio_pump` and `audio_write` at several rates and channel counts, and checks frequency,
-amplitude, channel order, continuity and length (`check.al`), counts underruns of a stalling
+amplitude, channel order, continuity and length (`check.marv`), counts underruns of a stalling
 loop, and restarts the server under a playing program to check device loss. It needs
 `pipewire`, `pipewire-pulse` and Wine.
 

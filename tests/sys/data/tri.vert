@@ -1,5 +1,5 @@
 #version 450
-// Vertex shader of tests/sys/vk_triangle.al and examples/vk_triangle.al.
+// Vertex shader of tests/sys/vk_triangle.marv and examples/vk_triangle.marv.
 // Build: glslangValidator -V tri.vert -o tri.vert.spv
 layout(location = 0) in vec2 in_pos;
 layout(location = 1) in vec3 in_color;

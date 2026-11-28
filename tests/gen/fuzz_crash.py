@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Negative / crash fuzzer for alc check and alc fmt.
+"""Negative / crash fuzzer for marvin check and marvin fmt.
 
-Feeds malformed, mutated, truncated, deeply nested, and adversarial AL inputs
-to `alc check --json` and `alc fmt --check --json` and asserts that the compiler
+Feeds malformed, mutated, truncated, deeply nested, and adversarial Marvin inputs
+to `marvin check --json` and `marvin fmt --check --json` and asserts that the compiler
 NEVER panics, crashes (signal / exit >= 128), hangs, or emits invalid JSON.
 
 Usage:
-    python3 tests/gen/fuzz_crash.py [--cases N] [--seed S] [--alc PATH]
+    python3 tests/gen/fuzz_crash.py [--cases N] [--seed S] [--marvin PATH]
 """
 import argparse
 import json
@@ -68,14 +68,14 @@ def gen_mutated_corpus(rng: random.Random) -> str:
             s = "fn main() { x := " + op * depth + "1" + cl * max(0, depth - rng.randint(0, 3)) + " }\n"
         else:
             # unclosed string / raw string / bad escape
-            s += rng.choice(['"unterminated', "`unterminated", "'\\xZZ'", "// alc fmt: off\nfn x("])
+            s += rng.choice(['"unterminated', "`unterminated", "'\\xZZ'", "// marvin fmt: off\nfn x("])
     return s
 
 
-def check_cmd(alc: str, args: list, path: str, src: str, mode: str) -> str:
+def check_cmd(marvin: str, args: list, path: str, src: str, mode: str) -> str:
     try:
         p = subprocess.run(
-            [alc] + args + [path],
+            [marvin] + args + [path],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             timeout=10,
@@ -100,13 +100,13 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--cases", type=int, default=200)
     ap.add_argument("--seed", type=int, default=1)
-    ap.add_argument("--alc", default="./build/alc")
+    ap.add_argument("--marvin", default="./build/marvin")
     ns = ap.parse_args()
 
     rng = random.Random(ns.seed)
     failures = 0
-    with tempfile.TemporaryDirectory(prefix="alc_fuzz_crash_") as tmp:
-        path = os.path.join(tmp, "fuzz.al")
+    with tempfile.TemporaryDirectory(prefix="marvin_fuzz_crash_") as tmp:
+        path = os.path.join(tmp, "fuzz.marv")
         for i in range(ns.cases):
             src = gen_random_tokens(rng) if i % 2 == 0 else gen_mutated_corpus(rng)
             with open(path, "w", encoding="utf-8", errors="replace") as f:
@@ -115,7 +115,7 @@ def main() -> int:
                 ("check", ["check", "--json", "-W"]),
                 ("fmt", ["fmt", "--check", "--json"]),
             ]:
-                err = check_cmd(ns.alc, cmd_args, path, src, mode)
+                err = check_cmd(ns.marvin, cmd_args, path, src, mode)
                 if err:
                     print(f"FAIL case {i} ({err})\n--- source ---\n{src}\n--------------")
                     failures += 1

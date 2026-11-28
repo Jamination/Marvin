@@ -1,6 +1,6 @@
 # std.asset: files, paths, asset loading, config and JSON
 
-`use std.asset`. Source: `std/asset.al`. Everything goes through raw Linux system calls: a
+`use std.asset`. Source: `std/asset.marv`. Everything goes through raw Linux system calls: a
 program using this module stays a static, libc-free executable. Built with `--target windows`
 it calls kernel32.dll and also accepts Windows paths: see [Windows](#windows).
 

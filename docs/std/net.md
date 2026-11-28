@@ -1,6 +1,6 @@
 # std.net: TCP, UDP, polling, names, HTTP
 
-`use std.net`. Source: `std/net.al`, with `std/net_linux.al` and `std/net_windows.al`. Sockets
+`use std.net`. Source: `std/net.marv`, with `std/net_linux.marv` and `std/net_windows.marv`. Sockets
 for games and tools: TCP connections and servers, UDP datagrams, IPv4 and IPv6, a poll over
 several sockets for a game loop, blocking calls with time limits for tools, name resolution,
 and a small HTTP/1.1 client. Linux: raw system calls, no libc, so a program using this module

@@ -1,4 +1,4 @@
-# AL language details
+# Marvin language details
 
 Read on demand. [LANGUAGE.md](LANGUAGE.md) is the reference an agent reads in full; this file
 holds the fine print that only a minority of programs needs: the exact rules of name
@@ -10,7 +10,7 @@ Contents: [Overloading and builtin names](#overloading-and-builtin-names) ·
 [Enum variants](#enum-variants) · [Constants](#constants) · [Float literals](#float-literals) · [priv](#priv) ·
 [Labelled loops](#labelled-loops) · [Nested functions](#nested-functions) · [match](#match) ·
 [Method calls](#method-calls) · [when and -D](#when-and--d) · [Bounds checks](#bounds-checks) · [Stack traces](#stack-traces) · [Debug information](#debug-information) · [Regions](#regions) ·
-[clone](#clone) · [mulhi](#mulhi) · [C interop](#c-interop) · [Windows](#windows) · [Files of a program](#files-of-a-program) · [alc fmt](#alc-fmt) · [alc lsp](#alc-lsp) · [Grammar](#grammar)
+[clone](#clone) · [mulhi](#mulhi) · [C interop](#c-interop) · [Windows](#windows) · [Files of a program](#files-of-a-program) · [marvin fmt](#marvin-fmt) · [marvin lsp](#marvin-lsp) · [Grammar](#grammar)
 
 ## Overloading and builtin names
 
@@ -195,7 +195,7 @@ fn main() {
 visible only inside the file that contains it.
 
 ```
-// stack.al
+// stack.marv
 priv const LIMIT = 2                       // only this file sees LIMIT, Slot, slots, find
 priv struct Slot { key: str, val: i64 }
 priv slots: Vec[Slot]
@@ -221,8 +221,8 @@ fn stack_dump() { print(slots[..], find("a=b", "=")) }
 ```
 
 ```
-// main.al
-use "stack.al"
+// main.marv
+use "stack.marv"
 
 priv const LIMIT = "none"                  // another LIMIT: each file has its own
 priv fn find(xs: []i64, x: i64) -> bool {
@@ -272,8 +272,8 @@ fn main() {
 - **Not allowed.** `priv fn main`, `priv test`, `priv use`; `priv` inside a function, on a
   struct field or on an enum variant.
 - Diagnostics, `print`, `--emit-ir` / `--emit-asm` and the executable's symbol table show
-  private declarations under their written names. `alc sigs` marks them `priv` and
-  `alc sigs file.al -- std` omits the library's.
+  private declarations under their written names. `marvin sigs` marks them `priv` and
+  `marvin sigs file.marv -- std` omits the library's.
 - `priv` is a naming rule, not protection: a private global or function can still be reached
   through a pointer or function value that a public function hands out, and values of a private
   struct type can be returned to, stored by and printed in other files (they just cannot name
@@ -433,9 +433,9 @@ not read, and they leave no code or data in the executable.
   a constant of the program that hides a library constant of the same name, declared in a file
   that only a `when` includes, is reported if it would have changed a decision. The bundled
   modules decide theirs as soon as they are read (TARGET_OS is always known by then).
-- `alc sigs` lists the declarations of the taken branches only.
+- `marvin sigs` lists the declarations of the taken branches only.
 
-**`-D NAME=VALUE`** (`alc build`, `run`, `test`, `check`; also written `-DNAME=VALUE`) gives the
+**`-D NAME=VALUE`** (`marvin build`, `run`, `test`, `check`; also written `-DNAME=VALUE`) gives the
 program's constant `NAME` the value instead of the declared one, for `when` and for every other
 use. `-D NAME` alone is `-D NAME=true`, for a `bool` constant only.
 
@@ -458,13 +458,13 @@ the functions only it calls and the string literals and constant tables only it 
 in the executable. (In general the linker leaves out every read-only data item that no code in
 the executable refers to.)
 
-**`alc check --all-targets f.al`** type-checks the program once for every target (Linux,
+**`marvin check --all-targets f.marv`** type-checks the program once for every target (Linux,
 Windows), each with its own branches of `when`. An error that not every target reports ends in
 the targets that do: `(--target windows)`. `tests/run.sh` runs it for the examples, the
-bundled modules (`tests/check/std_targets.al`) and the tests that use `when`.
+bundled modules (`tests/check/std_targets.marv`) and the tests that use `when`.
 
 ```
-const DEMO = false                          // alc build -D DEMO game.al
+const DEMO = false                          // marvin build -D DEMO game.marv
 const LEVELS: i32 = 12
 
 when TARGET_OS == Windows {
@@ -498,7 +498,7 @@ fn main() {
   The length of a `Vec` lives in memory, so this holds only if the loop contains no call and no
   store that could reach it (a store of an `i64`/`u64`/8-bit element may); where that matters,
   take the slice once (`xs := v[..]`) or use `for x in v`.
-- `alc build --unchecked` removes index and division checks (out-of-range behaviour is then
+- `marvin build --unchecked` removes index and division checks (out-of-range behaviour is then
   undefined); `assert` and `panic` are kept.
 
 ## Stack traces
@@ -508,25 +508,25 @@ memory or arithmetic fault, stack overflow) writes the call stack to standard er
 message, which stays the first line:
 
 ```
-panic: index out of bounds at main.al:12
-  at main.al:12 in load_level
-  at main.al:40 in start
-  at main.al:55 in main
+panic: index out of bounds at main.marv:12
+  at main.marv:12 in load_level
+  at main.marv:40 in start
+  at main.marv:55 in main
 ```
 
 - **Format.** One line per frame, innermost first: two spaces, `at FILE:LINE in NAME`; the file
   as in diagnostics, the line of the call (innermost: of the failing operation). `at ? in NAME`
   where the line is unknown. Names as written: `outer.name` and `outer.fn@line:col` for nested
   and anonymous functions, `name[T]` for generic instances, `priv` names plain, `test "name"`
-  for a test block (`alc test` shows the trace of a failing test).
+  for a test block (`marvin test` shows the trace of a failing test).
 - **Library frames.** Frames of the always-loaded run-time library (files `<prelude>`, its OS
-  layer, the core modules `<std/math.al>`, `rand`, `time`, `mem`) before the first frame of the
+  layer, the core modules `<std/math.marv>`, `rand`, `time`, `mem`) before the first frame of the
   program are left out: the first line is the program's call, the line a caller-location
   message names (`pop`, `insert`, ...). So are the library frames after the program's last one
   (start-up, test runner). Library frames between frames of the program (`sort_by` calling a
   comparison) are shown; a run of more than 7 as its first 4 and last 3 around
   `  ... N more frames in the library`. Modules loaded with `use std.name` count as the
-  program: `  at <std/image.al>:1109 in image_new` shows where a call failed inside one.
+  program: `  at <std/image.marv>:1109 in image_new` shows where a call failed inside one.
 - **C code.** The trace goes on through frames of C libraries (a callback called by `qsort`
   that panics, a fault inside `strlen`), one line each: `  at LIBRARY SYMBOL`, the library's
   file name and the function (Linux: its dynamic symbol; Windows: its export), or
@@ -543,13 +543,13 @@ panic: index out of bounds at main.al:12
 - **Corrupted stacks.** Every step is checked (return address inside a function of the
   program or a C library, frame inside the stack and above the previous one, call frame data
   inside the library); the trace ends at the first step that fails.
-- **`ALC_BACKTRACE=0`** in the environment turns the trace off (the message stays). Nothing
+- **`MARVIN_BACKTRACE=0`** in the environment turns the trace off (the message stays). Nothing
   of it runs unless the program panics; its table costs about 1-2 KB in a small program and 5%
   of the compiler's executable.
 
 ## Debug information
 
-`alc build -g` (also `run` and `test`) adds debug information, so a program can be stepped in
+`marvin build -g` (also `run` and `test`) adds debug information, so a program can be stepped in
 a debugger and profiled with symbols:
 
 - **Linux**: DWARF 4 in the ELF file (`.debug_info`, `.debug_abbrev`, `.debug_line`,
@@ -585,13 +585,13 @@ their own) and the call frames (`.debug_frame`; the PE file also has its `.pdata
   `S_DEFRANGE_REGISTER` / `S_DEFRANGE_FRAMEPOINTER_REL`): per range of code, the register or
   spill slot that holds the variable's value, or (DWARF) its constant value; elsewhere the
   debugger says "optimized out" / "value unavailable". The ranges are worked out on the final
-  machine code (`src/debug.al`): a variable is shown at an instruction only where the value it
+  machine code (`src/debug.marv`): a variable is shown at an instruction only where the value it
   has at that source line is known and a register or slot provably holds that value (the
   latest one: a value from an earlier loop iteration never counts); when in doubt it is not
   shown. Not described: variables whose storage is only promoted to registers after inlining,
   structs split into their fields, the variables of inlined functions, and the lines of code
   that unrolling copied.
-- **AL types** as a debugger shows them (the language of the compile unit is C, the closest a
+- **Marvin types** as a debugger shows them (the language of the compile unit is C, the closest a
   debugger knows): integers, `f32` / `f64` and `bool` are base types (`u8` an unsigned char, so
   a `*u8` prints as text); `str` and `[]T` are a struct `{ptr, len}` (gdb prints the text of a
   string literal through `ptr`; others have no terminating zero); a tuple a struct `{_0, _1,
@@ -606,7 +606,7 @@ their own) and the call frames (`.debug_frame`; the PE file also has its `.pdata
   build (DWARF: the compile unit's directory; PDB: made absolute). The run-time library and the
   bundled modules are inside the compiler: their frames have lines (`<prelude>:62`), but there
   is no file a debugger could show.
-- **Frames.** AL code keeps no frame pointer. `.debug_frame` describes every prologue (the
+- **Frames.** Marvin code keeps no frame pointer. `.debug_frame` describes every prologue (the
   pushes, then one `sub rsp`; on Windows the probe loop of a frame of a page or more, whose
   CFA is an expression of r11), every epilogue and the entry stub of a Linux executable (the
   outermost frame). The frame base of a function is its CFA (Linux), or rsp plus the frame
@@ -626,9 +626,9 @@ have none: adding them would change the stack-trace tables of builds without `-g
 file checksums are the MD5 of each source file (not of the files inside the compiler), and its
 GUID is a hash of the code and data (the same program gives the same PDB).
 
-The implementation: `src/debug.al` (what lowering and the back end record), `src/dwarf.al`,
-`src/pdb.al`. Tests: `tests/run/debug_info.al` reads the DWARF of its own executable (ELF or
-PE), `tests/sys/win_pdb.al` its own PDB, both with parsers written in AL.
+The implementation: `src/debug.marv` (what lowering and the back end record), `src/dwarf.marv`,
+`src/pdb.marv`. Tests: `tests/run/debug_info.marv` reads the DWARF of its own executable (ELF or
+PE), `tests/sys/win_pdb.marv` its own PDB, both with parsers written in Marvin.
 
 ## Regions
 
@@ -731,7 +731,7 @@ extern "libc.so.6" optind: i32                 // a C variable of the library
 fn main() {
     home := from_cstr(getenv(ptr("HOME")))     // string literals are NUL-terminated in memory
     p := cstr("some/path")                     // NUL-terminated copy of any str
-    optind = 1                                 // read and written like an AL global
+    optind = 1                                 // read and written like a Marvin global
     q: *i32 = &optind
     print(len(home) > 0, p != nil, cosf(0.0), *q)  // true true 1.0 1
 }
@@ -744,14 +744,14 @@ fn main() {
   "libc.so.6" }` (std.libc and std.vk do this). Another kind of constant, or a name that is
   no constant, is a compile error.
 - Parameters and results must be integers, `bool`, `f32`/`f64`, pointers or function values;
-  C structs are passed by pointer (AL structs have C layout: natural alignment). C `int` is
+  C structs are passed by pointer (Marvin structs have C layout: natural alignment). C `int` is
   `i32`, `long`/`size_t` are `i64`/`u64`, `char*` is `*u8`, opaque handles are `*u8`.
-- An AL enum without data is exactly a C `int` (4 bytes, the variant number): it may stand for a C
+- A Marvin enum without data is exactly a C `int` (4 bytes, the variant number): it may stand for a C
   enum numbered 0, 1, 2, ...; other C enums are bound as integer constants (`VK_FORMAT_...: i32`).
 - `cstr(s: str) -> *u8` is a NUL-terminated copy of `s`; `from_cstr(p: *u8) -> str` is the text
   of a C string (not copied; `""` for `nil`). String literals are NUL-terminated already:
   `ptr("literal")` can be passed directly.
-- A plain AL function (also a nested or anonymous one) can be passed where C expects a callback
+- A plain Marvin function (also a nested or anonymous one) can be passed where C expects a callback
   (`fn(*u8, *u8) -> i32`), as long as its parameters are scalars. It may also be called on a
   thread that the C library created: see [Threads](#threads).
 - **Variadic C functions.** The parameter list of an `extern` function may end in `...` after
@@ -770,14 +770,14 @@ fn main() {
   Structs, tuples, arrays, slices (`str` too: pass `ptr(s)`, which is NUL-terminated for
   literals, or `cstr(s)`), vectors and matrices, enums with data and `()` are errors that name
   the argument and its type. A variadic `extern` function cannot be used as a function value,
-  and `...` stands nowhere else: an AL function, nested or anonymous function or function type
-  takes a slice (`xs: []T`) instead. Defining a variadic function in AL (one that C calls,
+  and `...` stands nowhere else: a Marvin function, nested or anonymous function or function type
+  takes a slice (`xs: []T`) instead. Defining a variadic function in Marvin (one that C calls,
   reading its arguments with `va_list`) is not supported. Linux: `al` holds the number of
   vector registers used, as the System V convention asks of every call of a variadic function.
 - `extern "lib" name: T` declares a global variable (or constant) `name` of the C library,
-  with the C type written as `T` (a C struct as an AL struct of the same layout: `extern
+  with the C type written as `T` (a C struct as a Marvin struct of the same layout: `extern
   "libwayland-client.so.0" wl_surface_interface: WlInterface`). It is read, assigned and
-  addressed like an AL global; `&name` is its address in the library. The program refers to
+  addressed like a Marvin global; `&name` is its address in the library. The program refers to
   it through an import slot that the loader fills with its address (R_X86_64_GLOB_DAT; the
   variable is not copied into the program), so the library's own code and the program see
   the same variable. It has no initializer, cannot be `priv` and stands at top level. Writing
@@ -812,7 +812,7 @@ procedure call standard (AAPCS64), as GCC and Clang call them there:
   an empty struct and a vector type cannot cross the C boundary. A C function that takes or
   returns a struct cannot be used as a function value: call it directly.
 - Variadic arguments are passed like named ones (no `al`, unlike x86-64).
-- Callbacks: any AL function with scalar parameters (integers, floats, pointers, function
+- Callbacks: any Marvin function with scalar parameters (integers, floats, pointers, function
   values) and a scalar result can be called by C, on any thread, as on x86-64.
 - The program is dynamically linked against `/lib/ld-linux-aarch64.so.1` (glibc's loader; on
   musl a link of that name is needed), its threads are the C library's (`pthread_create`).
@@ -828,16 +828,16 @@ Libraries are dylibs or frameworks by path: `extern "/usr/lib/libobjc.A.dylib" f
 
 **Windows** (`--target windows`):
 
-- `alc build --target windows f.al` writes `f.exe` (`f.test.exe` for `alc test`), a Windows x86-64
-  console executable (`--gui`: a GUI one, see [Windows](#windows)). On Linux, `alc run` / `alc test` run it under Wine when `ALC_WINE=1` and
+- `marvin build --target windows f.marv` writes `f.exe` (`f.test.exe` for `marvin test`), a Windows x86-64
+  console executable (`--gui`: a GUI one, see [Windows](#windows)). On Linux, `marvin run` / `marvin test` run it under Wine when `MARVIN_WINE=1` and
   `WINEPREFIX` are set (no display: no window can open); otherwise they only build it.
 - Functions and variables are imported from DLLs (`extern "kernel32.dll" fn GetStdHandle(n: u32) ->
   *u8`, `extern "abi.dll" counter: i32`), through the executable's import address table: the
   slot of each holds the address of the function or variable (a variable is not copied). The
   library name is taken as written; a Linux library name (`libc.so.6`) is a build error.
-- Every function, AL or C, uses the Microsoft x64 calling convention: the first four
+- Every function, Marvin or C, uses the Microsoft x64 calling convention: the first four
   arguments by position in rcx, rdx, r8, r9 or xmm0-xmm3, the rest on the stack above 32 bytes
-  of shadow space. So an AL function is a C callback whatever its parameters are.
+  of shadow space. So a Marvin function is a C callback whatever its parameters are.
 - `extern` functions may also take and return structs (and tuples, enums with data) by value,
   as C does there: one of 1, 2, 4 or 8 bytes travels as an integer of that size, any other is
   passed as a pointer to a copy the caller makes and returned through a hidden pointer. Vector
@@ -890,7 +890,7 @@ The API (`thread_spawn`, `thread_join`, `thread_id`, `cpu_count`, `Mutex`, `Cond
 - **Panics** in any thread end the process with status 1 (the C `abort` / Rust panic-abort
   behaviour) after the message and the stack trace of the thread that panicked. The main
   thread's messages are unchanged; another thread's name it: `panic in thread 3: index out of
-  bounds at f.al:7`, `panic in thread 3 at f.al:9: msg`, `assertion failed in thread 3 at
+  bounds at f.marv:7`, `panic in thread 3 at f.marv:9: msg`, `assertion failed in thread 3 at
   ...`. Memory faults (nil dereference, stack overflow on the thread's guard page) are reported
   the same way. Only the first thread that panics reports; others that panic meanwhile wait
   for the end.
@@ -902,7 +902,7 @@ The API (`thread_spawn`, `thread_join`, `thread_id`, `cpu_count`, `Mutex`, `Cond
   with a mutex the thread does not hold; `lock` of a mutex the thread holds already. Not checked:
   data races, memory of a region used by another thread after its reset, a `Mutex`, `Cond` or
   `Region` copied while in use.
-- **Threads that C libraries create** (a callback from a driver or audio thread) run AL code too:
+- **Threads that C libraries create** (a callback from a driver or audio thread) run Marvin code too:
   on first use the thread gets an id (the next number), a base arena (never freed), an output
   buffer (line by line); panics and stack traces work. Output of the main thread that is still
   in its buffer when such a thread first prints may come after that thread's lines (`flush()`
@@ -916,9 +916,9 @@ The API (`thread_spawn`, `thread_join`, `thread_id`, `cpu_count`, `Mutex`, `Cond
 
 ## Windows
 
-`alc build --target windows f.al` writes `f.exe`, a Windows x86-64 console program (PE32+);
+`marvin build --target windows f.marv` writes `f.exe`, a Windows x86-64 console program (PE32+);
 with `--gui` a GUI program (below).
-The run-time library (`src/prelude_windows.al`) calls only `kernel32.dll`; there is no C
+The run-time library (`src/prelude_windows.marv`) calls only `kernel32.dll`; there is no C
 run-time library. The same program prints the same output and ends with the same status on
 both systems, except where this section says otherwise.
 
@@ -949,8 +949,8 @@ both systems, except where this section says otherwise.
   in a DLL only if the DLL does not handle the exception itself (unhandled exception filter). Standard
   output that cannot be written (a closed pipe) stops the program with `panic: cannot write
   to standard output: broken pipe` (Linux: the program ends silently through SIGPIPE).
-- **`alc test`.** Each `test` block runs in a process of its own, as with `fork` on Linux:
-  the test runner starts itself again (`AL_TEST_ONE=k`) for every block.
+- **`marvin test`.** Each `test` block runs in a process of its own, as with `fork` on Linux:
+  the test runner starts itself again (`MARVIN_TEST_ONE=k`) for every block.
 - **Memory.** Arenas reserve the same address space (64 GiB, 16 GiB per region) and commit it
   in steps as it is used; committed memory counts against the system's commit limit.
 - **Not available** for `--target windows` (a compile error that names the module):
@@ -961,13 +961,13 @@ both systems, except where this section says otherwise.
   ([std/shaderc.md](std/shaderc.md)). In
   std.os, signals do not exist (`kill` with any signal but 0 ends the process; see
   [std/os.md](std/os.md)).
-- **`alc run` / `alc test`** of a Windows program on Linux build it and stop, unless
-  `ALC_WINE=1` (with `WINEPREFIX`) runs it under Wine.
-- **GUI programs (`--gui`).** `alc build --target windows --gui f.al` gives the executable the
+- **`marvin run` / `marvin test`** of a Windows program on Linux build it and stop, unless
+  `MARVIN_WINE=1` (with `WINEPREFIX`) runs it under Wine.
+- **GUI programs (`--gui`).** `marvin build --target windows --gui f.marv` gives the executable the
   GUI subsystem instead of the console one (the only difference in the file), so a game started
   from Explorer gets no console window. `--gui` for a Linux target (`--target linux`, or no
   `--target` on Linux) is a usage error; on Windows, where `--target windows` is the default,
-  `alc build --gui f.al` is enough. `--icon` and `--version-info` follow the same rule.
+  `marvin build --gui f.marv` is enough. `--icon` and `--version-info` follow the same rule.
   At run time such a program (it reads the subsystem from its own image header):
   - started from a console (cmd, PowerShell, a terminal) attaches to it
     (`AttachConsole(ATTACH_PARENT_PROCESS)`), so `print` and panics show there; the shell does
@@ -990,7 +990,7 @@ both systems, except where this section says otherwise.
   - sizes and positions are physical pixels and Windows scales nothing, also for windows a
     program makes with its own `user32.dll` calls (std.window asks for the same at run time);
   - from Windows 10 1903 the `A` functions of Windows (`MessageBoxA`, `CreateFileA`) and of C
-    libraries a program declares (`fopen`) take and return UTF-8, as AL strings are; on
+    libraries a program declares (`fopen`) take and return UTF-8, as Marvin strings are; on
     older versions they use the system's code page, so declare the `W` functions for text that
     is not ASCII. The run-time library uses `W` functions only and behaves the same everywhere.
 - **Icon and version information.** `--icon app.ico` puts the images of an icon file into the
@@ -1003,40 +1003,40 @@ both systems, except where this section says otherwise.
   below 65536 (`1.2.3`); `ProductVersion` is `FileVersion` unless given. Values are UTF-8.
   A file that cannot be read or is not an icon is an error (status 1); a bad or repeated
   name, and either option without `--target windows`, is a usage error (status 2), like
-  `--gui`. `alc build --target windows --gui --icon game.ico --version-info "FileDescription=My
-  Game" --version-info FileVersion=1.0.2 game.al`.
-- **The compiler on Windows.** `alc build --target windows src/main.al -o alc.exe` (or
-  `build/alc.exe` of `./build.sh`) is the compiler for Windows. It writes the same executables
-  as the Linux compiler, for both targets; its default `--target` is `windows`. `alc run` /
-  `alc test` run the program directly (a `--target linux` executable is only built); paths may
+  `--gui`. `marvin build --target windows --gui --icon game.ico --version-info "FileDescription=My
+  Game" --version-info FileVersion=1.0.2 game.marv`.
+- **The compiler on Windows.** `marvin build --target windows src/main.marv -o marvin.exe` (or
+  `build/marvin.exe` of `./build.sh`) is the compiler for Windows. It writes the same executables
+  as the Linux compiler, for both targets; its default `--target` is `windows`. `marvin run` /
+  `marvin test` run the program directly (a `--target linux` executable is only built); paths may
   use `\` and drive or UNC roots, and appear in diagnostics as written. It runs on a thread
   with a 1 GiB stack and compiles functions in parallel worker threads as on Linux
-  (`ALC_JOBS=n` sets the number); see [BOOTSTRAP.md](BOOTSTRAP.md#the-compiler-on-windows).
+  (`MARVIN_JOBS=n` sets the number); see [BOOTSTRAP.md](BOOTSTRAP.md#the-compiler-on-windows).
 
 ## Files of a program
 
-A program is the file given to `alc` and the files it includes with `use`, in one namespace
+A program is the file given to `marvin` and the files it includes with `use`, in one namespace
 (except `priv` declarations). A path in `use "path"` is relative to the file that contains it,
-so a file includes the same files whether it is given to `alc` or included by another one.
+so a file includes the same files whether it is given to `marvin` or included by another one.
 
-`alc build` and `alc run` need `fn main()`; `alc check` and `alc test` do not (they build no
-program that starts there). So `alc check part.al` type-checks one file of a program alone,
+`marvin build` and `marvin run` need `fn main()`; `marvin check` and `marvin test` do not (they build no
+program that starts there). So `marvin check part.marv` type-checks one file of a program alone,
 with the files it includes, while the program is written file by file. Names that only the
 including file declares are unknown then: a file that includes what it uses checks alone.
 
 Every command type-checks every function of the program's own files, called or not. The
 bundled modules (`use std.name`, and the core modules every program has) are type-checked in
-full by `alc check`; `alc build` / `run` / `test` compile only what the program reaches of
+full by `marvin check`; `marvin build` / `run` / `test` compile only what the program reaches of
 them (checking the rest would make building a program on std.window 40-70% slower). The
 repository's tests check every module for every target, so this never hides an error, except
-in a module being written: one read from `ALC_STD_DIR` is checked in full by every command.
+in a module being written: one read from `MARVIN_STD_DIR` is checked in full by every command.
 
-## alc lsp
+## marvin lsp
 
-`alc lsp` runs a Language Server Protocol (LSP 3.17) server over standard input and output
+`marvin lsp` runs a Language Server Protocol (LSP 3.17) server over standard input and output
 (`Content-Length` JSON-RPC framing). It invokes the compiler's own lexer, parser, `when`
 evaluator, type checker, and formatter directly with in-memory document overlays so editor
-feedback stays identical to `alc`.
+feedback stays identical to `marvin`.
 
 Supported requests and notifications:
 - **Diagnostics** (`textDocument/publishDiagnostics` on `didOpen`, `didChange`, `didSave`, cleared on `didClose`), including `-W` warnings and multi-file unsaved buffer overlays
@@ -1046,32 +1046,32 @@ Supported requests and notifications:
 - **Completions** (`textDocument/completion`, trigger characters `.` and `:`): struct fields, UFCS methods, `.len`, enum variants, `use std.` modules, enclosing locals, visible declarations, builtins, and keywords
 - **Signature Help** (`textDocument/signatureHelp`, trigger characters `(` and `,`): overload signatures, parameter labels, and active parameter tracking
 - **Document Symbols** (`textDocument/documentSymbol`): functions, structs (with field children), enums (with variant children), constants, globals, and `test` blocks
-- **Formatting** (`textDocument/formatting`): in-process `alc fmt`
+- **Formatting** (`textDocument/formatting`): in-process `marvin fmt`
 
-For shell-only agents without an LSP client, `alc query <hover|def|refs|complete|symbols> <file.al[:line:col]>`
+For shell-only agents without an LSP client, `marvin query <hover|def|refs|complete|symbols> <file.marv[:line:col]>`
 exposes the same semantic engine as one-shot JSON commands on stdout (1-based `line:col`).
 
-## alc fmt
+## marvin fmt
 
-`alc fmt` gives source files the one layout of the repository's own sources, so that two
+`marvin fmt` gives source files the one layout of the repository's own sources, so that two
 agents who write the same code write the same text and diffs show only real changes.
 
 ```
-alc fmt game.al src/            rewrite the files in place (a directory: every .al file in it)
-alc fmt --check src/            change nothing; print the files that would change, status 1 if any
-alc fmt --stdout game.al        print the result instead of writing it
-alc fmt - < game.al             standard input to standard output (for editors and filters)
-alc fmt --check --json src/     diagnostics as one JSON array on standard output (as alc check --json)
+marvin fmt game.marv src/            rewrite the files in place (a directory: every .marv file in it)
+marvin fmt --check src/            change nothing; print the files that would change, status 1 if any
+marvin fmt --stdout game.marv        print the result instead of writing it
+marvin fmt - < game.marv             standard input to standard output (for editors and filters)
+marvin fmt --check --json src/     diagnostics as one JSON array on standard output (as marvin check --json)
 ```
 
 The status is 0 when everything was formatted (`--check`: nothing would change), 1 when a file
 would change (`--check`) or has an error, 2 for a usage error. A file with a syntax error is not
-changed: its diagnostics are printed as `alc check` prints them, and the other files are still
+changed: its diagnostics are printed as `marvin check` prints them, and the other files are still
 formatted (`--stdout` / `-` print such a file as it is). With `--json` (not with `--stdout` or
 `-`) the diagnostics of all files are one array, nothing when there are none; with `--check` a
 file that would change is an entry too, at its first line that would change, instead of its name.
 
-**Leaving a file alone.** A comment `// alc fmt: off` (alone on its line or after code; more text
+**Leaving a file alone.** A comment `// marvin fmt: off` (alone on its line or after code; more text
 may follow it) leaves its line and every line after it as written; the lines above it are
 formatted. Put it on the first line to keep the whole file, for a test whose layout is what it
 tests (trailing spaces, columns in expected diagnostics). There is no `on`: move such code to the
@@ -1102,15 +1102,15 @@ Comments keep their text and their line.
   file whose first line ends in CRLF gets CRLF everywhere, otherwise LF; a byte order mark stays;
   raw strings keep their bytes as they are.
 
-**Checked every time.** Before a result is written, `alc fmt` lexes and parses it again: it
+**Checked every time.** Before a result is written, `marvin fmt` lexes and parses it again: it
 must give the same tokens (the newlines that end statements included) and the same comments,
 and formatting it once more must not change it. If not (a bug of the formatter), the file is
-left as it is with an `internal error of alc fmt` diagnostic. The test `fmt/tree` of
-`tests/run.al` formats copies of every `.al` file of the repository, checks that the result does
+left as it is with an `internal error of marvin fmt` diagnostic. The test `fmt/tree` of
+`tests/run.marv` formats copies of every `.marv` file of the repository, checks that the result does
 not change again, that the compiler built from the formatted sources reproduces itself and
-compiles `src/main.al` to the same executable, and that scrambling the layout of every file
+compiles `src/main.marv` to the same executable, and that scrambling the layout of every file
 (indentation, spaces, blank lines, line ends) formats back to the same text. A file marked
-`alc fmt: off` must keep the marked lines byte for byte and is not scrambled.
+`marvin fmt: off` must keep the marked lines byte for byte and is not scrambled.
 
 ## Grammar
 

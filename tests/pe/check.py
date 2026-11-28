@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Checks of the Windows executables alc writes (src/pe.al, src/rsrc.al), without Windows.
+"""Checks of the Windows executables marvin writes (src/pe.marv, src/rsrc.marv), without Windows.
 
   check.py reloc A.exe B.exe   A and B are the same program built for two image bases
-                               (ALC_PE_BASE). Applies the base relocation table of A for the
+                               (MARVIN_PE_BASE). Applies the base relocation table of A for the
                                base of B: the result must be B byte for byte, so the table
                                lists every absolute address of the image (one it missed would
                                still hold A's base) and nothing else. Also: the table is well

@@ -1,5 +1,5 @@
 #!/bin/bash
-# The WASAPI back end of std.audio (std/audio_windows.al) under Wine, end to end, without ever
+# The WASAPI back end of std.audio (std/audio_windows.marv) under Wine, end to end, without ever
 # reaching this machine's sound hardware:
 #
 # - a PRIVATE sound server: pipewire (pw-null.conf: two null sinks and nothing else) and
@@ -9,15 +9,15 @@
 #   $WINEPREFIX) is limited to its PulseAudio driver, and ALSA gets an empty configuration;
 # - before anything plays, the server is checked: its sinks must be exactly the two null sinks,
 #   with no device objects and no other nodes; otherwise the test stops;
-# - tone.al plays a known signal through audio_open / audio_pump / audio_write; pw-record
-#   records the null sink's monitor and check.al verifies frequency, amplitude, channel
-#   order, continuity and length; loss.al checks device loss (the server goes away and comes
+# - tone.marv plays a known signal through audio_open / audio_pump / audio_write; pw-record
+#   records the null sink's monitor and check.marv verifies frequency, amplitude, channel
+#   order, continuity and length; loss.marv checks device loss (the server goes away and comes
 #   back); a run without a server checks the documented error.
 #
-# Usage: tests/winaudio/run.sh [path/to/alc]       (exit status 0: everything passed)
+# Usage: tests/winaudio/run.sh [path/to/marvin]       (exit status 0: everything passed)
 set -u
 cd "$(dirname "$0")/../.." || exit 2
-ALC=$(realpath "${1:-./build/alc}") || exit 2
+MARVIN=$(realpath "${1:-./build/marvin}") || exit 2
 D=$PWD/tests/winaudio
 for t in wine wineserver pipewire pw-record pw-link pw-cli pactl; do
   command -v $t >/dev/null || { echo "winaudio: needs $t"; exit 2; }
@@ -69,9 +69,9 @@ link_to() { # sink
 }
 
 # ---- build ----
-"$ALC" build --target windows "$D/tone.al" -o "$W/tone.exe" || exit 1
-"$ALC" build --target windows "$D/loss.al" -o "$W/loss.exe" || exit 1
-"$ALC" build "$D/check.al" -o "$W/check" || exit 1
+"$MARVIN" build --target windows "$D/tone.marv" -o "$W/tone.exe" || exit 1
+"$MARVIN" build --target windows "$D/loss.marv" -o "$W/loss.exe" || exit 1
+"$MARVIN" build "$D/check.marv" -o "$W/check" || exit 1
 
 # ---- Wine prefix: PulseAudio is the only audio driver ----
 if [[ ! -d $PREFIX ]]; then
@@ -143,8 +143,8 @@ play al-null-sink default 48000 2 pump
 play al-null-sink default 48000 2 write
 play al-null-sink default 44100 2 pump
 play al-null-sink default 22050 1 write
-play al-null-51 "Speakers (AL null 5.1)" 48000 2 write
-play al-null-51 "Speakers (AL null 5.1)" 32000 1 pump
+play al-null-51 "Speakers (Marvin null 5.1)" 48000 2 write
+play al-null-51 "Speakers (Marvin null 5.1)" 32000 1 pump
 play al-null-sink default 48000 2 stall
 
 # ---- device loss: the server goes away and comes back ----

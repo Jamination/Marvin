@@ -1,4 +1,4 @@
-// Variadic C functions for c_variadic.al: they read their arguments with va_arg and report
+// Variadic C functions for c_variadic.marv: they read their arguments with va_arg and report
 // what they got as text. Built by clang for Linux and by MinGW for Windows (see tests/run.sh);
 // no C library formatting is used, so both report the same text.
 #include <stdarg.h>

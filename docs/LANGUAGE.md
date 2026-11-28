@@ -1,13 +1,13 @@
-# AL language reference
+# Marvin language reference
 
-AL is a small, statically typed, compiled language designed to be written by AI agents.
-`alc` compiles a whole program (`alc build main.al`, no build system) directly to a static
+Marvin is a small, statically typed, compiled language designed to be written by AI agents.
+`marvin` compiles a whole program (`marvin build main.marv`, no build system) directly to a static
 x86-64 Linux executable. The compiler reports all syntax errors at once, then (if there are none)
 all other errors, also in functions never called (generic ones: see [Generics](#generics)).
 
 - Integers wrap; division by zero and out-of-bounds indexing stop the program with a `file:line` message. There are no implicit conversions, no constructors or destructors, no exceptions.
 - Memory is bump-allocated from arenas and reclaimed in bulk (`mark` / `release`, regions); there is no `free` and no garbage collector.
-- **AL does not have**: closures (a nested function sees no local of its surroundings), methods
+- **Marvin does not have**: closures (a nested function sees no local of its surroundings), methods
   or `impl` blocks (`x.f(a)` calls the ordinary function `f(x, a)`), interfaces or constraints on
   type parameters, `<` on strings (use `cmp`), error propagation syntax (see [Errors](#errors)).
 
@@ -56,7 +56,7 @@ test "areas" {
 }
 ```
 
-`alc run tour.al` builds and runs it, `alc test tour.al` runs the test blocks.
+`marvin run tour.marv` builds and runs it, `marvin test tour.marv` runs the test blocks.
 
 ## Lexical structure
 
@@ -133,8 +133,8 @@ const MASK: u32 = 0xFF00
 const TABLE = [4]i64{1, 2, 4, 8}           // aggregate constant, stored once in read-only memory
 counter: i64                               // global variable, zero-initialized
 table := [4]i64{1, 2, 4, 8}                // global with a constant initializer
-test "name" { ... }                        // unit test, run by `alc test`
-use "other.al"                             // include another file (path relative to this file)
+test "name" { ... }                        // unit test, run by `marvin test`
+use "other.marv"                             // include another file (path relative to this file)
 use std.window                             // a module bundled with the compiler (see STDLIB.md)
 extern "libc.so.6" fn getpid() -> i32      // a C function (see C interop)
 priv fn helper(x: i64) -> i64 { ... }      // `priv`: visible only inside this file
@@ -229,7 +229,7 @@ condition holds; the others are parsed but not type-checked and leave nothing in
 executable. At top level the branches hold declarations (also `use`), in a function
 statements; neither form opens a scope. A condition is made of literals, `==`, `!=`, `&&`,
 `||`, `!` and constants declared outside `when`: `TARGET_OS` (`Linux`, `Windows`, `MacOS`),
-`TARGET_ARCH` (`X86_64`, `Arm64`) and the program's; anything else is an error. `alc build -D N=V`
+`TARGET_ARCH` (`X86_64`, `Arm64`) and the program's; anything else is an error. `marvin build -D N=V`
 (also run, test, check; `-D N` alone: `true`) sets the program's constant `N`. An `if` on constants
 compiles only its taken branch (both type-checked), as uncalled functions are left out. [DETAILS.md](DETAILS.md#when-and--d)
 
@@ -659,7 +659,7 @@ fn main() {
 - **A `Vec` or `Map` that grows while a region is in use moves its storage into that region,
   even if it was created elsewhere, and is invalid after the reset.** Containers that must
   survive are grown outside the region, or cloned out. The same holds between `mark()` and
-  `release(m)`, and in `frame_begin()` / `frame_end()`. `ALC_CHECK_MEMORY=1` in the environment
+  `release(m)`, and in `frame_begin()` / `frame_end()`. `MARVIN_CHECK_MEMORY=1` in the environment
   stops a program at such a growth or a use of released memory: [std/mem.md](std/mem.md).
 
 ### Threads
@@ -685,7 +685,7 @@ These stop the program with exit status 1, a message on standard error (buffered
 | `last` of an empty `Vec`; `insert` / `remove` / `swap_remove` / `truncate` / `resize` out of range | `assertion failed at file:line: last of an empty Vec` (the line of the call) |
 | non-positive run-time `by` step; `Color(i)` with no such variant; arena exhausted; misuse of `enter` / `leave`; a library function called wrongly (empty `sub` in `count`, base 1) | `panic: loop step must be positive at file:line`, `panic: not a variant at file:line: Color(7): ...`, `panic: out of memory`, `panic: leave without enter`, `panic at file:line: count: empty substring` (the line of the call), ... |
 
-Signed overflow wraps; `MIN / -1` yields `MIN`. `alc build --unchecked` removes index and division checks (out-of-range behaviour is then undefined); `assert` and `panic` are kept.
+Signed overflow wraps; `MIN / -1` yields `MIN`. `marvin build --unchecked` removes index and division checks (out-of-range behaviour is then undefined); `assert` and `panic` are kept.
 
 ## Builtin functions
 
@@ -698,7 +698,7 @@ Signed overflow wraps; `MIN / -1` yields `MIN`. `alc build --unchecked` removes 
 | `hash(x) -> u64` | hash of any value that supports `==`; the same on every run and target |
 | `clone(x) -> T` | independent deep copy (see [`clone`](#clonex)) |
 | `sizeof[T]() -> i64`, `offsetof[T](field) -> i64` | size of `T` in bytes; offset of a field of the struct `T`, also nested and in an array with a constant index: `offsetof[V](uv)`, `offsetof[Ubo](lights[2].dir)`. Constants, like the two below |
-| `std140_size[T]()`, `std430_size[T]()`, `hlsl_cbuffer_size[T]()` | size (`i64`) of the struct (or array) `T` in a GLSL buffer block laid out by std140 / std430, or in an HLSL constant buffer (rounded up to 16); a compile error naming the field if the AL layout of `T` differs (a `vec3` before a scalar-aligned field, an array of `f32`, a `vec2` across 16 bytes in HLSL, ...). Constant: `const UBO_SIZE = std140_size[Ubo]()` checks where it is declared |
+| `std140_size[T]()`, `std430_size[T]()`, `hlsl_cbuffer_size[T]()` | size (`i64`) of the struct (or array) `T` in a GLSL buffer block laid out by std140 / std430, or in an HLSL constant buffer (rounded up to 16); a compile error naming the field if the Marvin layout of `T` differs (a `vec3` before a scalar-aligned field, an array of `f32`, a `vec2` across 16 bytes in HLSL, ...). Constant: `const UBO_SIZE = std140_size[Ubo]()` checks where it is declared |
 | `sqrt(x)`, `fabs(x)`, `fmin(a, b)`, `fmax(a, b)` | on `f64`, `f32` and vectors |
 | `popcnt(x) ctz(x) clz(x) bswap(x)`, `rotl(x, n)`, `rotr(x, n)`, `mulhi(a, b)` | integers: bit counting, byte swap, rotation, high half of the double-width product |
 | `panic(msg: str) -> never` | stop with a message |
@@ -720,7 +720,7 @@ hexadecimal addresses. Print a `Vec` as `v[..]` (`print(v)` shows the struct wit
 ## Standard library
 
 Always available, no `use`. Every function below can also be called as a method on its first
-argument (`v.push(x)`, `s.trim()`). `alc sigs file.al -- std` prints every library signature,
+argument (`v.push(x)`, `s.trim()`). `marvin sigs file.marv -- std` prints every library signature,
 including the math, random and time functions described in [STDLIB.md](STDLIB.md).
 
 ```
@@ -800,11 +800,11 @@ write_file(path: str, data: str) -> bool   // creates or replaces the file; fals
 read_all(fd: i64) -> str                   // everything up to end of input; read_all(0) reads standard input
 io_error() -> i64                          // Linux error number (on Windows too) of the last read_file / write_file / read_all; 0 after success
 error_text(e: i64) -> str                  // "no such file or directory" (2), "permission denied" (13), "is a directory" (21), "file exists" (17), ...; "no error" for 0; "os error N" for other numbers
-args() -> []str                            // args()[0] is the program's path; `alc run f.al -- a "b c"` gives ["./f", "a", "b c"]; started with an empty argv (execve): [""] (Linux supplies an empty argv[0]; before 5.18: [])
+args() -> []str                            // args()[0] is the program's path; `marvin run f.marv -- a "b c"` gives ["./f", "a", "b c"]; started with an empty argv (execve): [""] (Linux supplies an empty argv[0]; before 5.18: [])
 env_get(name: str) -> (str, bool)          // an environment variable; ("", false) if it is not set
 ```
 
-| C `printf` | AL | C `printf` | AL |
+| C `printf` | Marvin | C `printf` | Marvin |
 |------------|----|------------|----|
 | `%d`, `%s`, `%g` | `fmt(x)` | `%x`, `%08x`, `%X` | `hex(x)`, `hex(x, 8)`, `to_upper(hex(x))` |
 | `%5d`, `%05d` | `fmti(x, 5, ' ')`, `fmti(x, 5, '0')` | `%10s`, `%-10s` | `pad_left(s, 10, ' ')`, `pad_right(s, 10, ' ')` |
@@ -842,18 +842,18 @@ fn main() {
 ## Tooling
 
 ```
-alc build file.al [-o out]     compile; the executable is the source path without `.al`
-alc run file.al [-- args...]   compile (writing the executable as build does) and run; exit status of the program
-alc test file.al               run each `test` block in its own process (`main` need not exist): its output, `ok   name` / `FAIL name`; status 1 if any failed (`--filter <pat>`, `--json`)
-alc check file.al              type-check only; `main` need not exist (check one file of a program alone); `--all-targets`: once per target; `-W` / `--deny-warnings`
-alc sigs file.al [--std]       one line per declaration: `file:line: signature  // first line of its comment`; `--std` (or `-- std`) adds the library's; `--pub`, `--filter <pat>`, `--json`
-alc fmt [--check] file.al dir/ rewrite in the one canonical layout (white space only; `// alc fmt: off` .. `// alc fmt: on`); `--check`: list files that would change
-options: -o path (build, run, test: e.g. `-o build/game` keeps executables out of the source folder)  -D NAME=VALUE (a constant: see `when`)  -W / --warn  --deny-warnings  --unchecked  -O0  --json  --emit-ir  --emit-asm  --help  --target windows (a Windows executable `file.exe`; run/test use Wine if ALC_WINE=1)  for a Windows target (the default on Windows): --gui (no console window)  --icon app.ico  --version-info NAME=VALUE: DETAILS.md#windows
+marvin build file.marv [-o out]     compile; the executable is the source path without `.marv`
+marvin run file.marv [-- args...]   compile (writing the executable as build does) and run; exit status of the program
+marvin test file.marv               run each `test` block in its own process (`main` need not exist): its output, `ok   name` / `FAIL name`; status 1 if any failed (`--filter <pat>`, `--json`)
+marvin check file.marv              type-check only; `main` need not exist (check one file of a program alone); `--all-targets`: once per target; `-W` / `--deny-warnings`
+marvin sigs file.marv [--std]       one line per declaration: `file:line: signature  // first line of its comment`; `--std` (or `-- std`) adds the library's; `--pub`, `--filter <pat>`, `--json`
+marvin fmt [--check] file.marv dir/ rewrite in the one canonical layout (white space only; `// marvin fmt: off` .. `// marvin fmt: on`); `--check`: list files that would change
+options: -o path (build, run, test: e.g. `-o build/game` keeps executables out of the source folder)  -D NAME=VALUE (a constant: see `when`)  -W / --warn  --deny-warnings  --unchecked  -O0  --json  --emit-ir  --emit-asm  --help  --target windows (a Windows executable `file.exe`; run/test use Wine if MARVIN_WINE=1)  for a Windows target (the default on Windows): --gui (no console window)  --icon app.ico  --version-info NAME=VALUE: DETAILS.md#windows
 ```
 
 Diagnostics list every error (and with `-W`, warning) found, sorted by position: `file:line:col: error: message` (`col`
-counts bytes from 1). With `--json` they are printed to standard output as `[{"file":"f.al",
-"line":3,"col":7,"message":"...","severity":"error","code":"E0301","end_line":3,"end_col":12,"fix":"..."}]` (`[]` on a clean `alc check --json`); errors without a position (unreadable file) have line 0. `code` names the kind of mistake (`alc explain E0301`), `fix` is the advice of the message alone and is absent if there is none: [DIAGNOSTICS.md](DIAGNOSTICS.md). `alc capabilities` prints the whole language surface (keywords, types, modules, limits, codes) as one JSON object.
+counts bytes from 1). With `--json` they are printed to standard output as `[{"file":"f.marv",
+"line":3,"col":7,"message":"...","severity":"error","code":"E0301","end_line":3,"end_col":12,"fix":"..."}]` (`[]` on a clean `marvin check --json`); errors without a position (unreadable file) have line 0. `code` names the kind of mistake (`marvin explain E0301`), `fix` is the advice of the message alone and is absent if there is none: [DIAGNOSTICS.md](DIAGNOSTICS.md). `marvin capabilities` prints the whole language surface (keywords, types, modules, limits, codes) as one JSON object.
 
 ## Unsafe corners
 

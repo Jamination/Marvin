@@ -1,9 +1,9 @@
 {
-  "al": {
-    "command": "alc",
+  "marvin": {
+    "command": "marvin",
     "args": ["lsp"],
     "extensionToLanguage": {
-      ".al": "al"
+      ".marv": "marvin"
     }
   }
 }

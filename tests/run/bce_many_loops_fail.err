@@ -1,1 +1,1 @@
-panic: index out of bounds at tests/run/bce_many_loops_fail.al:270
+panic: index out of bounds at tests/run/bce_many_loops_fail.marv:270

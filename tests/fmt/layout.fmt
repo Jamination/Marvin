@@ -1,4 +1,4 @@
-// the layout rules of `alc fmt`: this file is written badly on purpose, layout.fmt is the result
+// the layout rules of `marvin fmt`: this file is written badly on purpose, layout.fmt is the result
 use std.math
 priv const LIMIT = 3      // trailing comments keep their column
 const GRID = [2][3]u8{[3]u8{1, 2, 3}, [3]u8{4, 5, 6}}

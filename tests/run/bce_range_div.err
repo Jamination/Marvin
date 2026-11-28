@@ -1,1 +1,1 @@
-panic: division by zero at tests/run/bce_range_div.al:10
+panic: division by zero at tests/run/bce_range_div.marv:10

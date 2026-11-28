@@ -1,6 +1,6 @@
 # time: clocks, sleeping and frame timing
 
-Always available (no `use`). Source: `std/time.al`.
+Always available (no `use`). Source: `std/time.marv`.
 
 Times are `f64` seconds unless the name ends in `_ns` or `_ms`. Nothing here allocates, and
 everything goes through raw system calls (`clock_gettime`, `nanosleep`; with `--target windows`

@@ -1,4 +1,4 @@
-/* [codegen] byte scanning: see bytescan.al */
+/* [codegen] byte scanning: see bytescan.marv */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

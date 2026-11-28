@@ -8,6 +8,24 @@ can break a program is listed under **Breaking**. A patch version never breaks o
 
 ## [Unreleased]
 
+### Breaking
+- **The language is now called Marvin** (it was AL, and the repository AgentLang). Everything
+  that carried the old name changes with it:
+  - the compiler is `marvin` (was `alc`): `marvin build`, `marvin run`, `marvin check`, ...;
+    `build/marvin`, `build/marvin.exe`, the seeds `bootstrap/marvin` and `bootstrap/marvin.exe`
+  - source files end in `.marv` (were `.al`); rename them: the compiler looks for
+    `<name>.marv` in a `MARVIN_STD_DIR`, `marvin fmt dir/` formats the `.marv` files of a
+    directory, and `marvin build game.marv` writes `game`
+  - the environment variables start with `MARVIN_` (were `ALC_`): `MARVIN_CHECK_MEMORY`,
+    `MARVIN_JOBS`, `MARVIN_DISABLE`, `MARVIN_STD_DIR`, `MARVIN_BACKTRACE`, `MARVIN_SEED`, ...
+  - the formatter's markers are `// marvin fmt: off` and `// marvin fmt: on`
+  - `marvin capabilities` says `"language":"Marvin"`, the LSP server calls itself `marvin`,
+    std.net sends `User-Agent: Marvin-std.net`
+  - the editor support is `editors/emacs/marvin-mode.el` (`marvin-mode`) and the Neovim
+    filetype `marvin`
+  - the repository is github.com/Jamination/Marvin (the old address redirects)
+  The sections below this one describe the releases as they were, under the old names.
+
 ### Changed
 - **Faster code for state machines.** A loop around `match state { ... }` whose arms set the
   state to a constant jumps from each arm straight to the next one instead of through the
@@ -684,12 +702,12 @@ The first release. An overview of what a project starting on 0.1.0 gets:
   C boundary; the compiler compiles sequentially there (no parallel back end).
 - No package manager: code outside `std` is included by path.
 
-[Unreleased]: https://github.com/Jamination/AgentLang/compare/v0.6.0...HEAD
-[0.6.0]: https://github.com/Jamination/AgentLang/compare/v0.5.0...v0.6.0
-[0.5.0]: https://github.com/Jamination/AgentLang/compare/v0.4.0...v0.5.0
-[0.4.0]: https://github.com/Jamination/AgentLang/compare/v0.3.0...v0.4.0
-[0.3.0]: https://github.com/Jamination/AgentLang/compare/v0.2.2...v0.3.0
-[0.2.2]: https://github.com/Jamination/AgentLang/compare/v0.2.1...v0.2.2
-[0.2.1]: https://github.com/Jamination/AgentLang/compare/v0.2.0...v0.2.1
-[0.2.0]: https://github.com/Jamination/AgentLang/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/Jamination/AgentLang/releases/tag/v0.1.0
+[Unreleased]: https://github.com/Jamination/Marvin/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/Jamination/Marvin/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/Jamination/Marvin/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/Jamination/Marvin/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/Jamination/Marvin/compare/v0.2.2...v0.3.0
+[0.2.2]: https://github.com/Jamination/Marvin/compare/v0.2.1...v0.2.2
+[0.2.1]: https://github.com/Jamination/Marvin/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/Jamination/Marvin/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/Jamination/Marvin/releases/tag/v0.1.0

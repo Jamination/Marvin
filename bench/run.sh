@@ -1,7 +1,7 @@
 #!/bin/bash
-# The ten classic benchmarks: AL against C (clang -O2, gcc -O2), C++ (g++ -O2) and Rust
+# The ten classic benchmarks: Marvin against C (clang -O2, gcc -O2), C++ (g++ -O2) and Rust
 # (rustc -O). Every program of a row must print the same output; then all are timed.
-# usage: bench/run.sh [-r runs] [-f "alc flags"] [--force] [--no-save] [names...]
+# usage: bench/run.sh [-r runs] [-f "marvin flags"] [--force] [--no-save] [names...]
 #   -r runs     runs per program (default 3); the best one counts
 #   --force     write a disturbed run to the history anyway (marked as not quiet)
 #   --no-save   do not write the history
@@ -21,7 +21,7 @@ set -- "${args[@]}"
 while getopts "r:f:" o; do case $o in r) RUNS=$OPTARG;; f) FLAGS=$OPTARG;; *) exit 2;; esac; done
 shift $((OPTIND-1))
 NAMES=${*:-nbody spectralnorm fannkuch mandelbrot binarytrees sha256 matmul quicksort sieve hashmap}
-ALC=${ALC:-./build/alc}; BIN=bench/bin; mkdir -p $BIN
+MARVIN=${MARVIN:-./build/marvin}; BIN=bench/bin; mkdir -p $BIN
 . bench/lib.sh
 
 # the baselines: name, source extension, build command (the output path and the source follow)
@@ -34,7 +34,7 @@ add_base rust rs rustc -O -o
 [[ ${#BASES[@]} -gt 0 ]] || { echo "no baseline compiler found (clang, gcc, g++, rustc)"; exit 2; }
 hdr=()
 for b in "${BASES[@]}"; do hdr+=("$b: ${VER[$b]} (${CMD[$b]% -o})"); done
-bench_header "classic${FLAGS:+ $FLAGS}" "$ALC" "${hdr[@]}"
+bench_header "classic${FLAGS:+ $FLAGS}" "$MARVIN" "${hdr[@]}"
 bench_quiet_check before
 echo
 
@@ -56,11 +56,11 @@ declare -A LOG CNT BUILD
 failed=0
 for n in $NAMES; do
   # shellcheck disable=SC2086
-  t=$(build_time $ALC build bench/$n.al $FLAGS -o $BIN/$n.al.bin)
-  [[ -n $t ]] || { echo "$n: alc failed: $(head -3 $BIN/build.err)"; failed=1; continue; }
+  t=$(build_time $MARVIN build bench/$n.marv $FLAGS -o $BIN/$n.marv.bin)
+  [[ -n $t ]] || { echo "$n: marvin failed: $(head -3 $BIN/build.err)"; failed=1; continue; }
   BUILD[al]=$(( ${BUILD[al]:-0} + t ))
-  timeout 120 $BIN/$n.al.bin >$BIN/$n.al.out 2>$BIN/$n.al.stderr; code=$?
-  [[ $code == 0 ]] || { printf "%-13s FAILED  EXIT=%s %s\n" "$n" "$code" "$(head -c 100 $BIN/$n.al.stderr)"; failed=1; continue; }
+  timeout 120 $BIN/$n.marv.bin >$BIN/$n.marv.out 2>$BIN/$n.marv.stderr; code=$?
+  [[ $code == 0 ]] || { printf "%-13s FAILED  EXIT=%s %s\n" "$n" "$code" "$(head -c 100 $BIN/$n.marv.stderr)"; failed=1; continue; }
   have=()
   for b in "${BASES[@]}"; do
     src=bench/$n.${EXT[$b]}
@@ -70,7 +70,7 @@ for n in $NAMES; do
     [[ -n $t ]] || { echo "$n: $b failed: $(head -3 $BIN/build.err)"; failed=1; continue; }
     BUILD[$b]=$(( ${BUILD[$b]:-0} + t ))
     $BIN/$n.$b.bin >$BIN/$n.$b.out 2>/dev/null
-    cmp -s $BIN/$n.$b.out $BIN/$n.al.out || { printf "%-13s FAILED  the output of %s differs from AL's\n" "$n" "$b"; failed=1; continue; }
+    cmp -s $BIN/$n.$b.out $BIN/$n.marv.out || { printf "%-13s FAILED  the output of %s differs from Marvin's\n" "$n" "$b"; failed=1; continue; }
     have+=("$b")
   done
   # the programs of the row in turn, RUNS times: a disturbance hits all of them alike
@@ -105,10 +105,10 @@ done
 echo
 echo
 echo "time to compile these programs (best of 3 builds each, summed):"
-printf "  %-6s %7.3f s\n" alc "$(awk -v t="${BUILD[al]:-0}" 'BEGIN { print t / 1e9 }')"
+printf "  %-6s %7.3f s\n" marvin "$(awk -v t="${BUILD[al]:-0}" 'BEGIN { print t / 1e9 }')"
 for b in "${BASES[@]}"; do
   [[ -n ${BUILD[$b]:-} ]] || continue
-  printf "  %-6s %7.3f s   %5.1f times alc\n" "$b" "$(awk -v t="${BUILD[$b]}" 'BEGIN { print t / 1e9 }')" "$(awk -v t="${BUILD[$b]}" -v a="${BUILD[al]}" 'BEGIN { print t / a }')"
+  printf "  %-6s %7.3f s   %5.1f times marvin\n" "$b" "$(awk -v t="${BUILD[$b]}" 'BEGIN { print t / 1e9 }')" "$(awk -v t="${BUILD[$b]}" -v a="${BUILD[al]}" 'BEGIN { print t / a }')"
 done
 echo
 bench_finish; st=$?
