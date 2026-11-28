@@ -11,8 +11,10 @@
 // - every word of the code decodes (by the tables of this file, written from the Arm
 //   architecture reference, not from the compiler's encoder) as an instruction of the set the
 //   back end emits; x18 (the platform register) is never touched;
-// - every branch stays inside its function, every BL goes to the start of a function, every
-//   ADRP / ADD pair addresses a byte of the image;
+// - every branch stays inside its function or is a sibling call (an unconditional branch to
+//   the start of a function, with the stack pointer where it was at the entry), every BL goes
+//   to the start of a function, every ADRP / ADD pair addresses a byte of the image; the words
+//   of a jump table after the code are offsets to instructions of the function;
 // - the stack pointer: along every path of a function its offset from the entry is the same
 //   at each instruction (whichever path reaches it), it is 0 at RET, a multiple of 16 at each
 //   call, it moves by multiples of 16 only, and nothing is stored below it;
@@ -983,6 +985,42 @@ priv fn check_func(name: str, b: str, text_off: i64, text_addr: i64, fn_: Func, 
     t.funcs += 1
     t.words += n
     base := text_off + (fn_.addr - text_addr)
+    // The jump tables of the function follow its code (src/arm64/emit.marv, JmpTab):
+    //     adr x16, table ; ldrsw x17, [x16, xN, lsl #2] ; add x16, x16, x17 ; br x16
+    // An entry is the distance in bytes from the table to a block of the function. The words
+    // from the first table on are data, and the BR goes to the blocks its table names.
+    n_all := n
+    tabs := vec[(i64, i64)]() // (the BR, the first word of its table)
+    for k in 0..n_all - 3 {
+        w0 := u32_at(b, base + 4 * k)
+        if w0 & 0x9F00001F == 0x10000010 && u32_at(b, base + 4 * (k + 3)) == 0xD61F0200 {
+            ts := k + sx(((w0 >> 5) & 0x7FFFF) << 2 | (w0 >> 29) & 3, 21) / 4
+            if ts > k + 3 && ts < n_all {
+                tabs.push((k + 3, ts))
+                n = min(n, ts)
+            }
+        }
+    }
+    jumps := map[i64, Vec[i64]]()
+    bad_entry := -1
+    for tb in tabs {
+        end := n_all
+        for other in tabs {
+            if other.1 > tb.1 {
+                end = min(end, other.1)
+            }
+        }
+        targets := vec[i64]()
+        for e in tb.1..end {
+            tk := tb.1 + sx(u32_at(b, base + 4 * e), 32) / 4
+            if tk < 0 || tk >= n {
+                bad_entry = e
+            } else if !contains(&targets, tk) {
+                targets.push(tk)
+            }
+        }
+        jumps.set(tb.0, targets)
+    }
     ins := vec[Ins]()
     for k in 0..n {
         ins.push(decode(u32(u32_at(b, base + 4 * k))))
@@ -1001,6 +1039,9 @@ priv fn check_func(name: str, b: str, text_off: i64, text_addr: i64, fn_: Func, 
     for k in 0..n {
         w.push(u32_at(b, base + 4 * k))
     }
+    if bad_entry >= 0 {
+        say(p, &errs, fmt(where(name, fn_, bad_entry), ": a jump table entry that is not in the function"))
+    }
     // decoding, branches, addresses
     for k in 0..n {
         i := &ins[k]
@@ -1017,7 +1058,9 @@ priv fn check_func(name: str, b: str, text_off: i64, text_addr: i64, fn_: Func, 
         match i.kind {
             K_B, K_BCOND => {
                 tk := k + i.target
-                if tk < 0 || tk >= n {
+                // (an unconditional branch to the start of a function is a sibling call: the
+                // function has left its frame, see the check of sp below)
+                if (tk < 0 || tk >= n) && !(i.kind == K_B && starts.has(fn_.addr + 4 * tk)) {
                     say(p, &errs, fmt(where(name, fn_, k), ": a branch out of the function"))
                 }
             }
@@ -1107,7 +1150,13 @@ priv fn check_func(name: str, b: str, text_off: i64, text_addr: i64, fn_: Func, 
                 succ.push(k + i.target)
                 succ.push(k + 1)
             }
-            K_RET, K_BR, K_BRK => {}
+            K_BR => {
+                tg, has := jumps.get(k)
+                if has {
+                    succ.extend(tg.items())
+                }
+            }
+            K_RET, K_BRK => {}
             _ => succ.push(k + 1)
         }
         for s in succ {
@@ -1182,6 +1231,9 @@ priv fn check_func(name: str, b: str, text_off: i64, text_addr: i64, fn_: Func, 
                         if mg != 0 { fmt("x", ctz(mg)) } else { fmt("v", ctz(mf)) }, " on every path"))
                 }
             }
+        }
+        if i.kind == K_B && (k + i.target < 0 || k + i.target >= n) && in_sp[k] != 0 {
+            say(p, &errs, fmt(where(name, fn_, k), ": a sibling call with sp at entry ", in_sp[k]))
         }
         if i.kind == K_RET && in_sp[k] != 0 {
             say(p, &errs, fmt(where(name, fn_, k), ": RET with sp at entry ", in_sp[k]))

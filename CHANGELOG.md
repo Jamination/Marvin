@@ -8,6 +8,14 @@ can break a program is listed under **Breaking**. A patch version never breaks o
 
 ## [Unreleased]
 
+### Fixed
+- tests/arm64/check.marv (the structural check of `--target linux-arm64` executables that CI
+  runs) reported the jump tables and sibling calls of the arm64 back end as problems: it now
+  reads the tables after a function's code as data whose entries must be blocks of the
+  function, follows a table's branch to those blocks, and accepts an unconditional branch to
+  the start of a function when the stack pointer is where it was at the entry. verify.sh runs
+  this check and the Mach-O one.
+
 ## [0.7.0] - 2026-11-28
 
 ### Breaking

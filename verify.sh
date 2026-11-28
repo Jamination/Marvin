@@ -122,6 +122,15 @@ else
   echo "no test was skipped"
 fi
 
+echo "== structural checks of the targets no machine here runs (as CI does) =="
+for chk in arm64 macho; do
+  if out=$($MARVIN run tests/$chk/check.marv -o tmp/verify_$chk -- $MARVIN 2>&1); then
+    echo "ok   $(echo "$out" | tail -1)"
+  else
+    echo "$out" | tail -5; echo "FAIL: tests/$chk/check.marv"; fail=1
+  fi
+done
+
 echo "== benchmarks =="
 mkdir -p $BIN
 t_min() { # best wall time of $RUNS runs, in seconds
