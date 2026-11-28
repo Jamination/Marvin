@@ -57,17 +57,18 @@ fn main() {
 Download the compiler from the [latest release](https://github.com/Jamination/Marvin/releases/latest).
 It is one executable with the standard library inside it; there is nothing else to install.
 
-The latest release, 0.6.0, was published under the project's earlier name: the language was
-called AL, the compiler `alc` and source files ended in `.al`. The first release as Marvin
-(`marvin`, `.marv`) follows; until then, build from source as below to get what this
-repository describes.
+```
+curl -L -o marvin https://github.com/Jamination/Marvin/releases/download/v0.7.0/marvin-0.7.0-linux-x86_64
+chmod +x marvin
+echo 'fn main() { print("hello") }' > hello.marv
+./marvin run hello.marv
+```
 
-```
-curl -L -o alc https://github.com/Jamination/Marvin/releases/download/v0.6.0/alc-0.6.0-linux-x86_64
-chmod +x alc
-echo 'fn main() { print("hello") }' > hello.al
-./alc run hello.al
-```
+On Windows, download `marvin-0.7.0-windows-x86_64.exe`, rename it to `marvin.exe` and run
+`marvin.exe run hello.marv`. `SHA256SUMS` in the release lists the checksums of both.
+
+Releases up to 0.6.0 were published under the project's earlier name: the language was called
+AL, the compiler `alc` and source files ended in `.al`.
 
 ### Building from source
 
@@ -125,14 +126,14 @@ each one changes. A project pins the compiler it is written for:
 
 ```
 git clone https://github.com/Jamination/Marvin && cd Marvin
-git checkout v0.6.0 && ./build.sh
+git checkout v0.7.0 && ./build.sh
 cp build/marvin build/marvin.exe ~/game/tools/       # or install on the PATH, below
 ```
 
 On a machine shared by several projects, install each release beside the others and let
-`marvin` point at the default: `cp build/marvin ~/.local/bin/marvin-0.6.0 && ln -sfn marvin-0.6.0
+`marvin` point at the default: `cp build/marvin ~/.local/bin/marvin-0.7.0 && ln -sfn marvin-0.7.0
 ~/.local/bin/marvin`. A project that must not change with a new release can call the versioned
-name (`marvin-0.6.0`); the [AGENTS.md template](docs/AGENTS_TEMPLATE.md) calls plain `marvin`.
+name (`marvin-0.7.0`); the [AGENTS.md template](docs/AGENTS_TEMPLATE.md) calls plain `marvin`.
 
 The standard library ships inside the compiler, so one executable is the whole toolchain;
 `marvin --version` names it. While the version is 0.x, a new minor version (0.2) may break
@@ -174,7 +175,7 @@ between the two versions, then rebuild and run the project's tests with the new 
 
 The same algorithms and sizes in Marvin, C, C++ and Rust; all must print identical output. Marvin runs
 with bounds and division checks enabled, Rust with its bounds checks. Each column is Marvin's time
-divided by the other compiler's, so above 1 means Marvin is slower. Measured with Marvin 0.6.0 and the optimisations listed under Unreleased in the changelog, on Linux
+divided by the other compiler's, so above 1 means Marvin is slower. Measured with Marvin 0.7.0 on Linux
 x86-64 (Ryzen 5 3600: 6 cores, 12 threads, nothing pinned), best of 7 runs
 (`bash bench/run.sh -r 7`).
 

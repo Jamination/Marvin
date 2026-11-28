@@ -8,6 +8,8 @@ can break a program is listed under **Breaking**. A patch version never breaks o
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-28
+
 ### Breaking
 - **The language is now called Marvin** (it was AL, and the repository AgentLang). Everything
   that carried the old name changes with it:
@@ -702,7 +704,8 @@ The first release. An overview of what a project starting on 0.1.0 gets:
   C boundary; the compiler compiles sequentially there (no parallel back end).
 - No package manager: code outside `std` is included by path.
 
-[Unreleased]: https://github.com/Jamination/Marvin/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/Jamination/Marvin/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/Jamination/Marvin/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Jamination/Marvin/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Jamination/Marvin/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Jamination/Marvin/compare/v0.3.0...v0.4.0
