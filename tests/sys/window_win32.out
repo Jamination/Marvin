@@ -1,5 +1,5 @@
 open: true
-title: [65, 76, 32, 233, 116, 233, 32, 55357, 56832]
+title: [77, 97, 114, 118, 105, 110, 32, 233, 116, 233, 32, 55357, 56832]
 client: [0, 0, 320, 200] size: (320, 200) resizable: false per-monitor dpi: true
 first poll
   EventFocus 0 0

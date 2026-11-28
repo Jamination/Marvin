@@ -9,6 +9,10 @@ can break a program is listed under **Breaking**. A patch version never breaks o
 ## [Unreleased]
 
 ### Fixed
+- **Windows: every program built by 0.7.0, the compiler itself included, stopped at its start**
+  with `panic: index out of bounds at <prelude_windows>:241`. The run-time library read
+  `MARVIN_BACKTRACE` and `MARVIN_CHECK_MEMORY` into buffers sized for the shorter names they had
+  before the rename. Linux programs were not affected.
 - tests/arm64/check.marv (the structural check of `--target linux-arm64` executables that CI
   runs) reported the jump tables and sibling calls of the arm64 back end as problems: it now
   reads the tables after a function's code as data whose entries must be blocks of the

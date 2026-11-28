@@ -122,6 +122,14 @@ else
   echo "no test was skipped"
 fi
 
+echo "== the compiler for Windows runs (under Wine, if it is installed) =="
+# (a run-time library that stops every Windows program at its start passes everything above)
+if command -v wine >/dev/null 2>&1; then
+  if out=$(./build.sh --windows-check 2>&1); then echo "ok   $(echo "$out" | tail -1)"; else echo "$out" | tail -5; echo "FAIL: build/marvin.exe under Wine"; fail=1; fi
+else
+  echo "SKIP: wine is not installed (CI runs the Windows build)"
+fi
+
 echo "== structural checks of the targets no machine here runs (as CI does) =="
 for chk in arm64 macho; do
   if out=$($MARVIN run tests/$chk/check.marv -o tmp/verify_$chk -- $MARVIN 2>&1); then

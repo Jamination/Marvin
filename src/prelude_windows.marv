@@ -236,7 +236,7 @@ fn __rt_init(sp: i64) {
     AddVectoredExceptionHandler(1, on_exception)
     SetUnhandledExceptionFilter(on_unhandled)
     // MARVIN_BACKTRACE=0: read now, a panic after a stack overflow may lack the stack for it (Wine)
-    name: [14]u16
+    name: [17]u16
     for i, c in "MARVIN_BACKTRACE" {
         name[i] = u16(c)
     }
@@ -268,7 +268,7 @@ fn __os_backtrace_off() -> bool {
 
 // MARVIN_CHECK_MEMORY is set and not "0" (see __released in prelude.marv)
 fn __os_check_memory() -> bool {
-    name: [17]u16
+    name: [20]u16
     for i, c in "MARVIN_CHECK_MEMORY" {
         name[i] = u16(c)
     }
