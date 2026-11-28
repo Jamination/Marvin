@@ -8,6 +8,8 @@ can break a program is listed under **Breaking**. A patch version never breaks o
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-11-28
+
 ### Fixed
 - **Windows: every program built by 0.7.0, the compiler itself included, stopped at its start**
   with `panic: index out of bounds at <prelude_windows>:241`. The run-time library read
@@ -716,7 +718,8 @@ The first release. An overview of what a project starting on 0.1.0 gets:
   C boundary; the compiler compiles sequentially there (no parallel back end).
 - No package manager: code outside `std` is included by path.
 
-[Unreleased]: https://github.com/Jamination/Marvin/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/Jamination/Marvin/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/Jamination/Marvin/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/Jamination/Marvin/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Jamination/Marvin/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Jamination/Marvin/compare/v0.4.0...v0.5.0

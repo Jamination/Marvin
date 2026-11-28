@@ -58,13 +58,13 @@ Download the compiler from the [latest release](https://github.com/Jamination/Ma
 It is one executable with the standard library inside it; there is nothing else to install.
 
 ```
-curl -L -o marvin https://github.com/Jamination/Marvin/releases/download/v0.7.0/marvin-0.7.0-linux-x86_64
+curl -L -o marvin https://github.com/Jamination/Marvin/releases/download/v0.7.1/marvin-0.7.1-linux-x86_64
 chmod +x marvin
 echo 'fn main() { print("hello") }' > hello.marv
 ./marvin run hello.marv
 ```
 
-On Windows, download `marvin-0.7.0-windows-x86_64.exe`, rename it to `marvin.exe` and run
+On Windows, download `marvin-0.7.1-windows-x86_64.exe`, rename it to `marvin.exe` and run
 `marvin.exe run hello.marv`. `SHA256SUMS` in the release lists the checksums of both.
 
 Releases up to 0.6.0 were published under the project's earlier name: the language was called
@@ -126,14 +126,14 @@ each one changes. A project pins the compiler it is written for:
 
 ```
 git clone https://github.com/Jamination/Marvin && cd Marvin
-git checkout v0.7.0 && ./build.sh
+git checkout v0.7.1 && ./build.sh
 cp build/marvin build/marvin.exe ~/game/tools/       # or install on the PATH, below
 ```
 
 On a machine shared by several projects, install each release beside the others and let
-`marvin` point at the default: `cp build/marvin ~/.local/bin/marvin-0.7.0 && ln -sfn marvin-0.7.0
+`marvin` point at the default: `cp build/marvin ~/.local/bin/marvin-0.7.1 && ln -sfn marvin-0.7.1
 ~/.local/bin/marvin`. A project that must not change with a new release can call the versioned
-name (`marvin-0.7.0`); the [AGENTS.md template](docs/AGENTS_TEMPLATE.md) calls plain `marvin`.
+name (`marvin-0.7.1`); the [AGENTS.md template](docs/AGENTS_TEMPLATE.md) calls plain `marvin`.
 
 The standard library ships inside the compiler, so one executable is the whole toolchain;
 `marvin --version` names it. While the version is 0.x, a new minor version (0.2) may break
