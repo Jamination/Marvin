@@ -36,8 +36,9 @@ fn main() {
     print(back)
     remove_file(path)
     report("read removed", can_read(path))
-    // read_all on a bad descriptor
-    junk := read_all(987)
+    // read_all on a bad descriptor (far above any that is open: on Windows a small number
+    // can be a handle of the process, and reading it is "permission denied")
+    junk := read_all(999999999)
     print(len(junk), io_error(), error_text(io_error()))
     for e in ([]i64{0, 1, 2, 5, 9, 12, 13, 17, 20, 21, 22, 24, 28, 30, 36, 39, 40, 77, 4095, -3}) {
         print(e, error_text(e))
