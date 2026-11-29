@@ -137,6 +137,7 @@ priv const STD_MODULES = [_](str, str){
     ("net_windows", embed("../std/net_windows.marv")),
     ("crypto", embed("../std/crypto.marv")),
     ("cli", embed("../std/cli.marv")),
+    ("rudp", embed("../std/rudp.marv")),
 }
 
 // modules that are loaded into every program

@@ -1,0 +1,2979 @@
+// std.rudp: reliable UDP for real-time games (in the manner of ENet). `use std.rudp`.
+// docs/std/rudp.md describes the API, the wire format and the guarantees.
+//
+// A host owns one UDP socket (or a place in an in-memory network for tests) and up to
+// max_peers connections. Everything happens inside the calls of the program: rudp_service
+// reads what has arrived, sends what is due and returns one event; there are no threads and no
+// timers of its own. All memory of a host lives in a Region of its own (rudp_host_destroy gives
+// it back); in steady state nothing is allocated per packet: message data sits in fixed-size
+// blocks that are reused through a free list.
+//
+// Protocol decisions, in brief (the docs have the byte layout):
+// - Handshake with a stateless cookie (HMAC-SHA256 of the client's address and salt under a
+//   secret that rotates), so a spoofed source address cannot make a server allocate anything,
+//   and no reply before the address is verified is larger than the request that caused it.
+// - Every datagram after the handshake carries the 64-bit random connection id, a 32-bit packet
+//   number and the acknowledgement of the newest packet numbers received (32-bit bit field).
+//   Packet numbers are never reused (a resent message goes into a new packet), so every RTT
+//   sample is unambiguous (Karn's rule holds by construction), and loss is measured for all
+//   traffic, also unreliable. The congestion window and the loss estimate work on packets.
+// - Reliable messages are cut into fragments numbered per channel (16 bits); the receiver acks
+//   them per channel, cumulatively plus a selective bit field over a window of 256 fragments.
+//   Unacked fragments are resent after a retransmission timeout that backs off, or at once
+//   when three later fragments of the channel have been acked (fast retransmit).
+// - Each channel orders only its own reliable messages: a loss on one channel does not hold
+//   up another. Sequenced messages are numbered per channel; an older one than the newest
+//   delivered is dropped. Unreliable messages are delivered at most once (the packet numbers
+//   reject duplicated and replayed datagrams).
+// - Every datagram is checked completely before anything in it is used; a malformed one is
+//   dropped as a whole. Memory held for a peer and for the host has hard limits.
+
+use std.net
+use std.crypto
+
+// ---------- public constants ----------
+// delivery of a message (the `flags` of rudp_send; exactly one)
+const RUDP_RELIABLE = 1     // arrives, once, in order with the other reliable messages of its channel
+const RUDP_UNRELIABLE = 2   // may be lost; never duplicated; not ordered
+const RUDP_SEQUENCED = 4    // may be lost; never duplicated; an older one than the newest delivered is dropped
+
+const RUDP_PROTOCOL_ID = 0x4D525544   // "MRUD", the first bytes after the type of a handshake datagram
+const RUDP_VERSION = 1                // protocol version; hosts of different versions refuse each other
+const RUDP_MAX_CHANNELS = 64
+
+// the code of a RudpDisconnect event with reason RudpRejected
+const RUDP_REJECT_FULL = 1      // the server has no free peer slot
+const RUDP_REJECT_VERSION = 2   // the server speaks another protocol version
+const RUDP_REJECT_CONFIG = 3    // the request was unusable (channels, MTU)
+
+enum RudpEventKind { RudpNone, RudpConnect, RudpDisconnect, RudpReceive }
+
+// why a connection ended (RudpEvent.reason of a RudpDisconnect)
+enum RudpReason {
+    RudpNoReason
+    RudpRemote          // the other side disconnected (code: the data it gave rudp_disconnect)
+    RudpLocal           // our rudp_disconnect completed (the other side acknowledged, or gave no answer)
+    RudpTimeout         // nothing heard for timeout_ms, data unacknowledged for that long, or no answer to a connect
+    RudpRejected        // the server refused the connection (code: RUDP_REJECT_*)
+    RudpViolation       // the other side broke the protocol (inconsistent fragments)
+}
+
+enum RudpState { RudpFree, RudpConnecting, RudpConnected, RudpDisconnecting, RudpZombie }
+
+// ---------- configuration ----------
+// The link simulator: applied to every datagram the host sends (handshake included),
+// deterministic from `seed`. Works with real sockets and with the in-memory network.
+struct RudpSim {
+    enabled: bool
+    loss_pct: f64           // chance in percent that a datagram is lost
+    dup_pct: f64            // chance in percent that it is sent twice
+    reorder_pct: f64        // chance in percent that it is held back reorder_ms longer
+    reorder_ms: i64
+    latency_ms: i64         // one-way delay
+    jitter_ms: i64          // plus a uniform 0..=jitter_ms
+    bandwidth: i64          // bytes per second through the link, 0: unlimited
+    queue_ms: i64           // the longest backlog behind the bandwidth limit before datagrams are dropped (0: 1000)
+    seed: u64
+}
+
+// Limits and timing of a host. rudp_config() gives the defaults; a field that is 0 (or less)
+// also means its default, so RudpConfig{} works too.
+struct RudpConfig {
+    mtu: i64                // largest datagram (UDP payload) sent, 256..=65507; default 1200
+    max_message: i64        // largest reliable message, default 1 MiB
+    max_unreliable: i64     // largest unreliable / sequenced message (fragmented above the MTU), default 16 KiB
+    max_send_queue: i64     // bytes of buffers queued and unacknowledged per peer before rudp_send refuses, default 4 MiB
+    max_recv_buffer: i64    // bytes of buffers held for one peer's incoming data, default 4 MiB
+    max_memory: i64         // bytes of message buffers of the whole host, default 256 MiB
+    max_cwnd: i64           // largest congestion window in bytes, default 1 MiB
+    bandwidth: i64          // bytes per second sent to one peer, 0: no limit of its own
+    timeout_ms: i64         // a peer silent (or with data unacknowledged) this long is gone, default 10000
+    connect_timeout_ms: i64 // rudp_connect gives up after this long, default 5000
+    ping_ms: i64            // keep-alive: a ping after this long without other data, default 500
+    min_rto_ms: i64         // retransmission timeout bounds, default 30 and 2000
+    max_rto_ms: i64
+    cookie_ms: i64          // the cookie secret rotates this often, default 30000
+    refuse_incoming: bool   // a client: take no connections, only make them
+    seed: u64               // 0: secrets and ids from the system's random numbers; else from this seed (tests)
+    start_seq: i64          // first packet and message numbers (tests of wraparound), default 0
+    clock: *i64             // nil: the system clock; else the time in nanoseconds is read from here (tests)
+    net: *RudpNet           // nil: a UDP socket; else a place in this in-memory network (tests)
+    sim: RudpSim
+}
+
+// counters of one connection (gauges are updated by each service / flush)
+struct RudpPeerStats {
+    rtt_ms: f64             // smoothed round-trip time (0 until measured)
+    rtt_var_ms: f64         // its mean deviation
+    loss: f64               // smoothed fraction of packets lost (0..1)
+    bytes_sent: i64
+    bytes_received: i64
+    packets_sent: i64
+    packets_received: i64
+    packets_lost: i64
+    messages_sent: i64
+    messages_received: i64
+    resent: i64             // reliable fragments sent again
+    dropped: i64            // unreliable / sequenced messages dropped before sending (window or bandwidth)
+    send_queue: i64         // bytes of buffers queued or waiting for acknowledgement
+    recv_buffered: i64      // bytes of buffers held for incoming data
+    in_flight: i64          // bytes of packets sent and not yet acknowledged or lost
+    cwnd: i64               // congestion window in bytes
+}
+
+struct RudpHostStats {
+    peers: i64              // connected peers
+    bytes_sent: i64
+    bytes_received: i64
+    packets_sent: i64
+    packets_received: i64
+    invalid: i64            // datagrams dropped as malformed, unknown or unexpected
+    duplicates: i64         // datagrams dropped as already received (or too old)
+    challenges: i64         // cookie challenges sent
+    rejected: i64           // connections refused
+    no_memory: i64          // data dropped because a memory limit was reached
+    sim_dropped: i64        // datagrams the link simulator dropped
+    memory: i64             // bytes of message buffers allocated (reused, never more than max_memory)
+}
+
+// One event of rudp_service.
+struct RudpEvent {
+    kind: RudpEventKind
+    peer: *RudpPeer
+    channel: i64
+    flags: i64              // RudpReceive: RUDP_RELIABLE / RUDP_UNRELIABLE / RUDP_SEQUENCED
+    data: []u8              // RudpReceive: the message, valid until the next rudp_service of the host
+    code: u32               // RudpConnect (server): the client's data; RudpDisconnect: see RudpReason
+    reason: RudpReason
+}
+
+// ---------- wire constants ----------
+priv const RWIN = 256           // reliable window per channel and direction (fragments)
+priv const HDR = 23             // DATA header: type, conn id, packet number, ack, ack bits, ack delay
+priv const HS_SIZE = 64         // CONNECT and RESPONSE are padded to this; no unverified reply is larger
+priv const FRAG_HDR = 14        // the largest data frame header (a fragment)
+priv const SINGLE_HDR = 6       // the header of an unfragmented reliable / sequenced frame
+priv const MIN_MTU = 256
+priv const MAX_FRAGS_UNREL = 64
+priv const ACK_EVERY = 16       // ack at once after this many ack-eliciting datagrams
+priv const SENT = 1024           // packets remembered for acks and loss (and the most in flight)
+priv const RXW = 1024            // packet numbers remembered against duplicates and replays
+
+priv const T_DATA = 0x10        // DATA, ack fields not valid (nothing received yet)
+priv const T_DATA_ACK = 0x11    // DATA with ack fields
+priv const T_CONNECT = 0x80
+priv const T_CHALLENGE = 0x81
+priv const T_RESPONSE = 0x82
+priv const T_ACCEPT = 0x83
+priv const T_REJECT = 0x84
+
+priv const F_PING = 1
+priv const F_ACK = 2
+priv const F_REL = 3
+priv const F_REL_FRAG = 4
+priv const F_UNREL = 5
+priv const F_UNREL_FRAG = 6
+priv const F_SEQ = 7
+priv const F_SEQ_FRAG = 8
+priv const F_DISCONNECT = 9
+
+priv const MS = 1_000_000
+priv const CHUNK = 64           // blocks allocated at once when the pool grows
+
+// ---------- internal state ----------
+// one buffer block of the pool, with what is known about the fragment it holds
+priv struct Blk {
+    next: i64               // the next block of a list, -1
+    len: i64                // payload bytes
+    kind: i64               // RUDP_RELIABLE / RUDP_UNRELIABLE / RUDP_SEQUENCED
+    ch: i64
+    seq: i64                // reliable fragment number, sequenced number or unreliable message id
+    index: i64              // fragment index and count, total message length
+    count: i64
+    total: i64
+    owner: i64              // peer index the block is charged to, -1
+    gen: i64                // that peer's generation
+    rx: bool                // charged as received data (else as data to send)
+    first_sent: i64
+    last_sent: i64
+    sends: i64
+    fast: bool              // due for a fast retransmit
+}
+
+// reassembly of one fragmented unreliable or sequenced message
+priv struct Slot {
+    active: bool
+    seq: i64
+    count: i64
+    total: i64
+    got: i64
+    sum: i64
+    bits: u64
+    head: i64
+}
+
+// one channel of a peer, both directions
+priv struct Chan {
+    r_next: i64             // sending: next reliable fragment number to assign
+    r_una: i64              // oldest not acknowledged
+    r_send: i64             // next to send for the first time
+    q_head: i64             // fragments not yet in the window (list of blocks)
+    q_tail: i64
+    win: [256]i64           // fragments in flight, by number % RWIN (-1: none)
+    s_next: i64             // next sequenced number
+    u_next: i64             // next unreliable message id
+    r_expect: i64           // receiving: next reliable fragment expected
+    rwin: [256]i64          // fragments received out of order, by number % RWIN
+    rwin_count: i64
+    io_head: i64            // fragments in order of the message being assembled
+    io_tail: i64
+    io_next: i64            // the fragment index expected next (0: a new message)
+    io_count: i64
+    io_total: i64
+    io_sum: i64
+    ack_pending: bool
+    s_have: bool            // a sequenced message has been delivered
+    s_newest: i64
+    fu: Slot                // unreliable reassembly
+    fs: Slot                // sequenced reassembly
+}
+
+priv struct SentSlot {
+    seq: i64
+    time: i64
+    bytes: i64
+    inflight: bool
+    disc: bool              // carried a DISCONNECT frame
+    limited: bool           // the window was at least half used when it was sent
+    lost: bool              // declared lost (an ack may still prove it was only late)
+    missed: bool            // an ack covered it and three later packets, without it
+}
+
+priv struct Ev {
+    kind: RudpEventKind
+    peer: i64
+    ch: i64
+    flags: i64
+    head: i64               // the message's blocks (-1: none)
+    count: i64
+    total: i64
+    ordered: bool           // the blocks are in fragment order
+    code: u32
+    reason: RudpReason
+    dead: bool
+}
+
+priv struct InItem {
+    blk: i64
+    len: i64
+    from: Addr
+}
+
+priv struct SimItem {
+    at: i64
+    order: i64
+    blk: i64
+    len: i64
+    to: Addr
+}
+
+// A connection. The fields above the line may be read (and `user` set) by the program.
+struct RudpPeer {
+    user: i64               // free for the program (an index, or a pointer as i64)
+    addr: Addr
+    state: RudpState
+    conn_id: u64
+    channels: i64           // channels usable on this connection (the smaller count of both sides)
+    mtu: i64                // datagram size used (the smaller MTU of both sides)
+    index: i64              // place in host.peers
+    host: *RudpHost
+    stats: RudpPeerStats
+    // ---- internal ----
+    gen: i64
+    incoming: bool
+    salt: u64
+    cookie: [16]u8
+    have_cookie: bool
+    hs_start: i64
+    hs_next: i64
+    hs_sends: i64
+    hs_sent: i64
+    hs_resp_sends: i64
+    connect_data: u32
+    peer_max_msg: i64
+    peer_max_unrel: i64
+    peer_start: i64
+    in_addr: bool
+    in_id: bool
+    ch: []Chan
+    rr: i64
+    u_head: i64
+    u_tail: i64
+    tx_bytes: i64
+    rx_bytes: i64
+    tx_seq: i64
+    sent_any: bool
+    sent: [SENT]SentSlot
+    sent_lo: i64
+    in_flight: i64
+    largest_acked: i64
+    acked_any: bool
+    rx_any: bool
+    rx_max: i64
+    rx_bits: [RXW / 64]u64
+    rx_max_time: i64
+    need_ack: bool
+    elicit_count: i64
+    last_recv: i64
+    last_elicit: i64
+    srtt: i64
+    rttvar: i64
+    have_rtt: bool
+    ack_delay: i64
+    reo_extra: i64          // added to the reordering window after packets were taken for lost wrongly
+    cwnd: i64
+    ssthresh: i64
+    recovery: i64
+    tokens: i64
+    tok_time: i64
+    disc_data: u32
+    disc_sends: i64
+    disc_next: i64
+    disc_acked: bool
+    violation: bool
+}
+
+// A host: a socket (or a place in a RudpNet) and its peers. `peers`, `stats`, `addr`,
+// `channels` and `cfg` may be read.
+struct RudpHost {
+    peers: []RudpPeer
+    stats: RudpHostStats
+    addr: Addr              // the bound address (port chosen by the system if 0 was asked)
+    channels: i64
+    cfg: RudpConfig         // with the defaults filled in
+    // ---- internal ----
+    mem: Region
+    inside: bool
+    destroyed: bool
+    sock: Socket
+    net: *RudpNet
+    clock: *i64
+    now: i64
+    blk_size: i64
+    chunks: Vec[[]u8]
+    meta: Vec[Blk]
+    free: Vec[i64]
+    by_addr: []i64
+    by_id: []i64
+    evs: []Ev
+    ev_head: i64
+    ev_len: i64
+    inbox: []InItem
+    in_head: i64
+    in_len: i64
+    pend_chain: i64
+    pend_peer: i64
+    dbuf: []u8
+    out: []u8
+    out_len: i64
+    out_elicit: bool
+    out_disc: bool
+    inbuf: []u8
+    secret: [32]u8
+    old_secret: [32]u8
+    have_old: bool
+    secret_time: i64
+    seeded: bool
+    rng: Rng
+    sim_rng: Rng
+    sim_heap: Vec[SimItem]
+    sim_order: i64
+    link_free: i64
+    next_due: i64
+}
+
+// An in-memory network for tests: hosts created with `cfg.net` exchange datagrams through it
+// instead of sockets, in one thread, with the time `now` (nanoseconds) that the test advances.
+struct RudpNet {
+    now: i64
+    delivered: i64          // datagrams handed to a host
+    dropped: i64            // datagrams to no host, too large, or refused for lack of memory
+    keep: bool              // keep datagrams to addresses without a host for rudp_net_recv
+    hosts: []*RudpHost
+    table: []i64
+    next_port: i64
+    kept: [NET_KEEP]Kept
+    kept_head: i64
+    kept_len: i64
+}
+
+priv const NET_KEEP = 64
+priv const NET_KEEP_BYTES = 2048
+
+priv struct Kept {
+    data: []u8
+    len: i64
+    from: Addr
+    to: Addr
+}
+
+// ---------- configuration ----------
+// The default configuration.
+fn rudp_config() -> RudpConfig {
+    return normalize(RudpConfig{})
+}
+
+priv fn normalize(c: RudpConfig) -> RudpConfig {
+    if c.mtu <= 0 {
+        c.mtu = 1200
+    }
+    if c.max_message <= 0 {
+        c.max_message = 1 << 20
+    }
+    if c.max_unreliable <= 0 {
+        c.max_unreliable = 16 << 10
+    }
+    if c.max_send_queue <= 0 {
+        c.max_send_queue = 4 << 20
+    }
+    if c.max_recv_buffer <= 0 {
+        c.max_recv_buffer = 4 << 20
+    }
+    if c.max_memory <= 0 {
+        c.max_memory = 256 << 20
+    }
+    if c.max_cwnd <= 0 {
+        c.max_cwnd = 1 << 20
+    }
+    if c.bandwidth < 0 {
+        c.bandwidth = 0
+    }
+    if c.timeout_ms <= 0 {
+        c.timeout_ms = 10000
+    }
+    if c.connect_timeout_ms <= 0 {
+        c.connect_timeout_ms = 5000
+    }
+    if c.ping_ms <= 0 {
+        c.ping_ms = 500
+    }
+    if c.min_rto_ms <= 0 {
+        c.min_rto_ms = 30
+    }
+    if c.max_rto_ms <= 0 {
+        c.max_rto_ms = 2000
+    }
+    c.max_rto_ms = max(c.max_rto_ms, c.min_rto_ms)
+    if c.cookie_ms <= 0 {
+        c.cookie_ms = 30000
+    }
+    if c.sim.queue_ms <= 0 {
+        c.sim.queue_ms = 1000
+    }
+    if c.mtu >= MIN_MTU && c.mtu <= 65507 {
+        capf := c.mtu - HDR - FRAG_HDR
+        c.max_message = min(c.max_message, min(65535 * capf, 1 << 30))
+        c.max_unreliable = max(min(c.max_unreliable, MAX_FRAGS_UNREL * capf), c.mtu)
+        c.max_cwnd = max(c.max_cwnd, 4 * c.mtu)
+        c.max_recv_buffer = max(c.max_recv_buffer, 4 * c.mtu)
+    }
+    return c
+}
+
+// ---------- small helpers ----------
+priv fn rd16(d: []u8, at: i64) -> i64 { (i64(d[at]) << 8) | i64(d[at + 1]) }
+priv fn rd32(d: []u8, at: i64) -> i64 { (rd16(d, at) << 16) | rd16(d, at + 2) }
+priv fn rd64(d: []u8, at: i64) -> u64 { (u64(rd32(d, at)) << 32) | u64(rd32(d, at + 4)) }
+
+priv fn wr16(d: []u8, at: i64, v: i64) {
+    d[at] = u8(v >> 8)
+    d[at + 1] = u8(v)
+}
+
+priv fn wr32(d: []u8, at: i64, v: i64) {
+    wr16(d, at, v >> 16)
+    wr16(d, at + 2, v)
+}
+
+priv fn wr64(d: []u8, at: i64, v: u64) {
+    wr32(d, at, i64(v >> 32))
+    wr32(d, at + 4, i64(v))
+}
+
+// wraparound-safe differences of 16- and 32-bit sequence numbers: a - b in -2^(n-1) .. 2^(n-1)-1
+priv fn d16(a: i64, b: i64) -> i64 { ((a - b + 0x8000) & 0xFFFF) - 0x8000 }
+priv fn d32(a: i64, b: i64) -> i64 { ((a - b + 0x8000_0000) & 0xFFFF_FFFF) - 0x8000_0000 }
+priv fn m16(a: i64) -> i64 { a & 0xFFFF }
+priv fn m32(a: i64) -> i64 { a & 0xFFFF_FFFF }
+
+priv fn clock_of(h: *RudpHost) -> i64 {
+    if h.clock != nil {
+        return *h.clock
+    }
+    return clock_ns()
+}
+
+// enters the host's region unless it is entered already (true: it was entered here)
+priv fn hold(h: *RudpHost) -> bool {
+    if h.inside {
+        return false
+    }
+    enter(&h.mem)
+    h.inside = true
+    return true
+}
+
+priv fn unhold(h: *RudpHost, took: bool) {
+    if took {
+        h.inside = false
+        leave()
+    }
+}
+
+priv fn rand64(h: *RudpHost) -> u64 {
+    if !h.seeded {
+        v, ok := random_u64()
+        if ok {
+            return v
+        }
+    }
+    return next_u64(&h.rng)
+}
+
+priv fn new_secret(h: *RudpHost, out: *[32]u8) {
+    if h.seeded || !random_bytes(out[..]) {
+        for i in 0..4 {
+            wr64(out[..], i * 8, next_u64(&h.rng))
+        }
+    }
+}
+
+// ---------- buffer pool ----------
+priv fn blk_alloc(h: *RudpHost) -> i64 {
+    if h.free.len == 0 {
+        if h.stats.memory + CHUNK * h.blk_size > h.cfg.max_memory {
+            h.stats.no_memory += 1
+            return -1
+        }
+        base := h.meta.len
+        h.chunks.push(alloc[u8](CHUNK * h.blk_size))
+        h.meta.reserve(base + CHUNK)
+        h.free.reserve(base + CHUNK)
+        for _ in 0..CHUNK {
+            h.meta.push(Blk{next: -1, owner: -1})
+        }
+        for i in CHUNK - 1..=0 by -1 {
+            h.free.push(base + i)
+        }
+        h.stats.memory += CHUNK * h.blk_size
+    }
+    b := h.free.pop()
+    h.meta[b] = Blk{next: -1, owner: -1}
+    return b
+}
+
+priv fn blk_data(h: *RudpHost, b: i64) -> []u8 {
+    o := (b % CHUNK) * h.blk_size
+    return h.chunks[b / CHUNK][o..o + h.blk_size]
+}
+
+// charges block b to peer p (received data, or data to send)
+priv fn blk_own(h: *RudpHost, b: i64, p: *RudpPeer, rx: bool) {
+    m := &h.meta[b]
+    m.owner = p.index
+    m.gen = p.gen
+    m.rx = rx
+    if rx {
+        p.rx_bytes += h.blk_size
+    } else {
+        p.tx_bytes += h.blk_size
+    }
+}
+
+priv fn blk_free(h: *RudpHost, b: i64) {
+    m := &h.meta[b]
+    if m.owner >= 0 {
+        p := &h.peers[m.owner]
+        if p.gen == m.gen {
+            if m.rx {
+                p.rx_bytes -= h.blk_size
+            } else {
+                p.tx_bytes -= h.blk_size
+            }
+        }
+    }
+    m.owner = -1
+    m.next = -1
+    h.free.push(b)
+}
+
+priv fn chain_free(h: *RudpHost, head: i64) {
+    b := head
+    while b >= 0 {
+        n := h.meta[b].next
+        blk_free(h, b)
+        b = n
+    }
+}
+
+// appends block b to the list (head, tail)
+priv fn list_push(h: *RudpHost, head: *i64, tail: *i64, b: i64) {
+    h.meta[b].next = -1
+    if *tail >= 0 {
+        h.meta[*tail].next = b
+    } else {
+        *head = b
+    }
+    *tail = b
+}
+
+// ---------- hash tables (open addressing, linear probing, values are indices) ----------
+priv fn addr_find(h: *RudpHost, a: Addr) -> i64 {
+    mask := len(h.by_addr) - 1
+    i := i64(hash(a) & u64(mask))
+    loop {
+        v := h.by_addr[i]
+        if v < 0 {
+            return -1
+        }
+        if h.peers[v].addr == a {
+            return v
+        }
+        i = (i + 1) & mask
+    }
+}
+
+priv fn id_hash(id: u64) -> u64 { hash(id) }
+
+priv fn id_find(h: *RudpHost, id: u64) -> i64 {
+    if id == 0 {
+        return -1
+    }
+    mask := len(h.by_id) - 1
+    i := i64(id_hash(id) & u64(mask))
+    loop {
+        v := h.by_id[i]
+        if v < 0 {
+            return -1
+        }
+        if h.peers[v].conn_id == id {
+            return v
+        }
+        i = (i + 1) & mask
+    }
+}
+
+priv fn tbl_insert(t: []i64, key_hash: u64, v: i64) {
+    mask := len(t) - 1
+    i := i64(key_hash & u64(mask))
+    while t[i] >= 0 {
+        i = (i + 1) & mask
+    }
+    t[i] = v
+}
+
+// removes value v (whose key hashes to key_hash); hf gives the key hash of another value
+priv fn tbl_remove[C](t: []i64, key_hash: u64, v: i64, ctx: C, hf: fn(C, i64) -> u64) {
+    mask := len(t) - 1
+    i := i64(key_hash & u64(mask))
+    loop {
+        if t[i] < 0 {
+            return              // not there
+        }
+        if t[i] == v {
+            break
+        }
+        i = (i + 1) & mask
+    }
+    // backward-shift deletion: no tombstones, so the table never fills with them
+    loop {
+        t[i] = -1
+        k := i
+        moved := false
+        loop {
+            k = (k + 1) & mask
+            w := t[k]
+            if w < 0 {
+                return
+            }
+            home := i64(hf(ctx, w) & u64(mask))
+            stays := if i <= k { home > i && home <= k } else { home > i || home <= k }
+            if !stays {
+                t[i] = w
+                i = k
+                moved = true
+                break
+            }
+        }
+        if !moved {
+            return
+        }
+    }
+}
+
+priv fn peer_addr_hash(h: *RudpHost, v: i64) -> u64 { hash(h.peers[v].addr) }
+priv fn peer_id_hash(h: *RudpHost, v: i64) -> u64 { id_hash(h.peers[v].conn_id) }
+
+priv fn index_addr(h: *RudpHost, p: *RudpPeer) {
+    tbl_insert(h.by_addr, hash(p.addr), p.index)
+    p.in_addr = true
+}
+
+priv fn unindex(h: *RudpHost, p: *RudpPeer) {
+    if p.in_addr {
+        tbl_remove(h.by_addr, hash(p.addr), p.index, h, peer_addr_hash)
+        p.in_addr = false
+    }
+    if p.in_id {
+        tbl_remove(h.by_id, id_hash(p.conn_id), p.index, h, peer_id_hash)
+        p.in_id = false
+    }
+}
+
+priv fn table_size(n: i64) -> i64 {
+    s := 16
+    while s < 2 * n {
+        s *= 2
+    }
+    return s
+}
+
+// ---------- events ----------
+priv fn ev_push(h: *RudpHost, e: Ev) {
+    if h.ev_len == len(h.evs) {
+        n := max(64, 2 * len(h.evs))
+        bigger := alloc[Ev](n)
+        for i in 0..h.ev_len {
+            bigger[i] = h.evs[(h.ev_head + i) % len(h.evs)]
+        }
+        h.evs = bigger
+        h.ev_head = 0
+    }
+    h.evs[(h.ev_head + h.ev_len) % len(h.evs)] = e
+    h.ev_len += 1
+}
+
+// the events of a peer that is removed at once are dropped with their data
+priv fn ev_kill_peer(h: *RudpHost, pi: i64) {
+    for i in 0..h.ev_len {
+        e := &h.evs[(h.ev_head + i) % len(h.evs)]
+        if e.peer == pi && !e.dead {
+            e.dead = true
+            chain_free(h, e.head)
+            e.head = -1
+        }
+    }
+}
+
+// fills `ev` from the next queued event
+priv fn next_event(h: *RudpHost, ev: *RudpEvent) -> bool {
+    while h.ev_len > 0 {
+        e := h.evs[h.ev_head]
+        h.ev_head = (h.ev_head + 1) % len(h.evs)
+        h.ev_len -= 1
+        if e.dead {
+            continue
+        }
+        p := &h.peers[e.peer]
+        *ev = RudpEvent{kind: e.kind, peer: p, channel: e.ch, flags: e.flags, code: e.code, reason: e.reason}
+        match e.kind {
+            RudpReceive => {
+                p.stats.messages_received += 1
+                if e.count == 1 {
+                    ev.data = blk_data(h, e.head)[..h.meta[e.head].len]
+                    h.pend_chain = e.head
+                } else {
+                    if len(h.dbuf) < e.total {
+                        n := max(4096, len(h.dbuf))
+                        while n < e.total {
+                            n *= 2
+                        }
+                        h.dbuf = alloc[u8](n)
+                    }
+                    if e.ordered {
+                        at := 0
+                        b := e.head
+                        while b >= 0 {
+                            m := h.meta[b]
+                            copy(h.dbuf[at..at + m.len], blk_data(h, b)[..m.len])
+                            at += m.len
+                            b = m.next
+                        }
+                    } else {
+                        // fragments of an unreliable / sequenced message, in arrival order
+                        b := e.head
+                        while b >= 0 {
+                            m := h.meta[b]
+                            at := frag_offset(h, e.head, m.index)
+                            copy(h.dbuf[at..at + m.len], blk_data(h, b)[..m.len])
+                            b = m.next
+                        }
+                    }
+                    chain_free(h, e.head)
+                    ev.data = h.dbuf[..e.total]
+                }
+            }
+            RudpDisconnect => {
+                h.pend_peer = e.peer
+            }
+            _ => {}
+        }
+        return true
+    }
+    return false
+}
+
+// where fragment `index` starts: the sum of the lengths of the fragments before it
+priv fn frag_offset(h: *RudpHost, head: i64, index: i64) -> i64 {
+    at := 0
+    b := head
+    while b >= 0 {
+        m := h.meta[b]
+        if m.index < index {
+            at += m.len
+        }
+        b = m.next
+    }
+    return at
+}
+
+// what the previous event kept alive until this call
+priv fn release_pending(h: *RudpHost) {
+    if h.pend_chain >= 0 {
+        chain_free(h, h.pend_chain)
+        h.pend_chain = -1
+    }
+    if h.pend_peer >= 0 {
+        p := &h.peers[h.pend_peer]
+        if p.state == RudpZombie {
+            p.state = RudpFree
+            p.gen += 1
+        }
+        h.pend_peer = -1
+    }
+}
+
+// ---------- peers ----------
+priv fn chan_reset(c: *Chan, start: i64, peer_start: i64) {
+    *c = Chan{}
+    fill(c.win[..], -1)
+    fill(c.rwin[..], -1)
+    c.q_head = -1
+    c.q_tail = -1
+    c.io_head = -1
+    c.io_tail = -1
+    c.fu.head = -1
+    c.fs.head = -1
+    c.r_next = m16(start)
+    c.r_una = c.r_next
+    c.r_send = c.r_next
+    c.s_next = m16(start)
+    c.u_next = m16(start)
+    c.r_expect = m16(peer_start)
+}
+
+priv fn free_slot(h: *RudpHost) -> i64 {
+    for i in 0..len(h.peers) {
+        if h.peers[i].state == RudpFree {
+            return i
+        }
+    }
+    return -1
+}
+
+// a fresh peer in slot i (its channels are set up by peer_ready once the other side is known)
+priv fn peer_init(h: *RudpHost, i: i64, a: Addr) -> *RudpPeer {
+    p := &h.peers[i]
+    chans := p.ch
+    gen := p.gen + 1
+    *p = RudpPeer{}
+    p.ch = chans
+    p.gen = gen
+    p.index = i
+    p.host = h
+    p.addr = a
+    p.u_head = -1
+    p.u_tail = -1
+    p.tx_seq = m32(h.cfg.start_seq)
+    p.sent_lo = p.tx_seq
+    p.mtu = h.cfg.mtu
+    p.channels = h.channels
+    p.cwnd = min(10 * h.cfg.mtu, h.cfg.max_cwnd)
+    p.ssthresh = h.cfg.max_cwnd
+    p.last_recv = h.now
+    p.last_elicit = h.now
+    p.tok_time = h.now
+    p.tokens = max(h.cfg.bandwidth / 10, 2 * h.cfg.mtu)
+    p.recovery = h.now
+    return p
+}
+
+// the connection is made: channels numbered from both sides' starts
+priv fn peer_ready(h: *RudpHost, p: *RudpPeer) {
+    for c in 0..len(p.ch) {
+        chan_reset(&p.ch[c], h.cfg.start_seq, p.peer_start)
+    }
+    p.state = RudpConnected
+    p.last_recv = h.now
+    p.last_elicit = h.now
+    h.stats.peers += 1
+}
+
+// every buffer the peer holds goes back to the pool
+priv fn peer_release(h: *RudpHost, p: *RudpPeer) {
+    for ci in 0..len(p.ch) {
+        c := &p.ch[ci]
+        for i in 0..RWIN {
+            if c.win[i] >= 0 {
+                blk_free(h, c.win[i])
+                c.win[i] = -1
+            }
+            if c.rwin[i] >= 0 {
+                blk_free(h, c.rwin[i])
+                c.rwin[i] = -1
+            }
+        }
+        chain_free(h, c.q_head)
+        chain_free(h, c.io_head)
+        chain_free(h, c.fu.head)
+        chain_free(h, c.fs.head)
+        c.q_head = -1
+        c.q_tail = -1
+        c.io_head = -1
+        c.io_tail = -1
+        c.fu = Slot{head: -1}
+        c.fs = Slot{head: -1}
+    }
+    chain_free(h, p.u_head)
+    p.u_head = -1
+    p.u_tail = -1
+}
+
+// the connection ends: buffers freed, the peer stays readable until its RudpDisconnect event
+// has been returned (its slot is reused after that)
+priv fn zombify(h: *RudpHost, p: *RudpPeer, reason: RudpReason, code: u32) {
+    if p.state == RudpFree || p.state == RudpZombie {
+        return
+    }
+    if p.state == RudpConnected || p.state == RudpDisconnecting {
+        h.stats.peers -= 1
+    }
+    peer_release(h, p)
+    unindex(h, p)
+    p.state = RudpZombie
+    ev_push(h, Ev{kind: RudpDisconnect, peer: p.index, head: -1, code: code, reason: reason})
+}
+
+// removes the peer at once, without an event
+priv fn drop_peer(h: *RudpHost, p: *RudpPeer) {
+    if p.state == RudpConnected || p.state == RudpDisconnecting {
+        h.stats.peers -= 1
+    }
+    peer_release(h, p)
+    unindex(h, p)
+    ev_kill_peer(h, p.index)
+    if h.pend_peer == p.index {
+        h.pend_peer = -1
+    }
+    p.state = RudpFree
+    p.gen += 1
+}
+
+// ---------- RTT, congestion ----------
+priv fn rtt_sample(h: *RudpHost, p: *RudpPeer, r: i64) {
+    if r < 0 {
+        r = 0
+    }
+    if !p.have_rtt {
+        p.srtt = r
+        p.rttvar = r / 2
+        p.have_rtt = true
+    } else {
+        p.rttvar = (3 * p.rttvar + abs(p.srtt - r)) / 4
+        p.srtt = (7 * p.srtt + r) / 8
+    }
+    p.stats.rtt_ms = f64(p.srtt) / 1e6
+    p.stats.rtt_var_ms = f64(p.rttvar) / 1e6
+}
+
+// retransmission timeout (RFC 6298 with the peer's usual ack delay added)
+priv fn rto(h: *RudpHost, p: *RudpPeer) -> i64 {
+    r := 250 * MS
+    if p.have_rtt {
+        r = p.srtt + max(4 * p.rttvar, MS) + p.ack_delay
+    }
+    return min(max(r, h.cfg.min_rto_ms * MS), h.cfg.max_rto_ms * MS)
+}
+
+// the timeout of a fragment sent `sends` times: doubled per retransmission, at most max_rto
+priv fn backoff(h: *RudpHost, p: *RudpPeer, sends: i64) -> i64 {
+    r := rto(h, p) << min(max(sends - 1, 0), 6)
+    return min(r, h.cfg.max_rto_ms * MS)
+}
+
+priv fn loss_sample(p: *RudpPeer, lost: bool) {
+    p.stats.loss = p.stats.loss * (63.0 / 64.0) + (if lost { 1.0 / 64.0 } else { 0.0 })
+}
+
+priv fn packet_acked(h: *RudpHost, p: *RudpPeer, sl: *SentSlot) {
+    sl.inflight = false
+    p.in_flight -= sl.bytes
+    if sl.disc {
+        p.disc_acked = true
+    }
+    loss_sample(p, false)
+    if sl.limited {
+        // slow start below ssthresh, then about one datagram per window (AIMD)
+        if p.cwnd < p.ssthresh {
+            p.cwnd += sl.bytes
+        } else {
+            p.cwnd += max(p.mtu * sl.bytes / p.cwnd, 1)
+        }
+        p.cwnd = min(p.cwnd, h.cfg.max_cwnd)
+    }
+}
+
+priv fn packet_lost(h: *RudpHost, p: *RudpPeer, sl: *SentSlot) {
+    sl.inflight = false
+    sl.lost = true
+    p.in_flight -= sl.bytes
+    p.stats.packets_lost += 1
+    loss_sample(p, true)
+    // one reduction per round trip: only for packets sent after the last one
+    // (to 70% as CUBIC does rather than half: games see random loss that is not congestion)
+    if sl.time > p.recovery {
+        p.ssthresh = max(p.cwnd * 7 / 10, 4 * p.mtu)
+        p.cwnd = p.ssthresh
+        p.recovery = h.now
+    }
+}
+
+// the other side has received packet `ack` and those of the bit field (bit i: ack - 1 - i)
+priv fn on_packet_ack(h: *RudpHost, p: *RudpPeer, ack: i64, bits: i64, delay: i64) {
+    // packets older than what the field covers leave the window: lost if an earlier ack
+    // already reported them missing, else (never covered: too many packets between two acks)
+    // of unknown fate
+    lo := m32(ack - 32)
+    while d32(p.sent_lo, lo) < 0 && d32(p.sent_lo, p.tx_seq) < 0 {
+        sl := &p.sent[p.sent_lo & (SENT - 1)]
+        if sl.seq == p.sent_lo && sl.inflight {
+            if sl.missed {
+                packet_lost(h, p, sl)
+            } else {
+                sl.inflight = false
+                p.in_flight -= sl.bytes
+            }
+        }
+        p.sent_lo = m32(p.sent_lo + 1)
+    }
+    newest := !p.acked_any || d32(ack, p.largest_acked) > 0
+    for i in 0..33 {
+        s := m32(ack - i)
+        sl := &p.sent[s & (SENT - 1)]
+        got := i == 0 || (bits >> (i - 1)) & 1 != 0
+        if sl.seq != s || !sl.inflight {
+            if sl.seq == s && sl.lost && got {
+                // it was only late: not a loss after all, and the reordering window grows
+                sl.lost = false
+                p.stats.packets_lost -= 1
+                p.stats.loss = max(p.stats.loss - 1.0 / 64.0, 0.0)
+                p.reo_extra = min(p.reo_extra + max(p.srtt / 4, MS), p.srtt)
+            }
+            continue
+        }
+        if got {
+            if i == 0 && newest {
+                d := delay * 100_000
+                raw := h.now - sl.time
+                rtt_sample(h, p, if d < raw { raw - d } else { raw })
+                p.ack_delay = (7 * p.ack_delay + min(d, raw)) / 8
+            }
+            packet_acked(h, p, sl)
+        } else if i >= 3 {
+            // three later packets arrived: lost once it is overdue by a quarter round trip (so
+            // reordering by jitter is not taken for loss), or when the field moves past it
+            age := h.now - sl.time
+            if age > p.srtt + max(p.srtt / 8, MS) {
+                sl.missed = true            // later than the others would be, already
+            }
+            if age > reorder_window(p) {
+                packet_lost(h, p, sl)
+            }
+        }
+    }
+    if newest {
+        p.largest_acked = ack
+        p.acked_any = true
+    }
+}
+
+// how long after it was sent a packet that later ones overtook may still arrive
+priv fn reorder_window(p: *RudpPeer) -> i64 {
+    if !p.have_rtt {
+        return 0
+    }
+    return p.srtt + max(p.srtt / 4, MS) + p.reo_extra
+}
+
+// packets unacknowledged for two retransmission timeouts count as lost
+priv fn expire_packets(h: *RudpHost, p: *RudpPeer) {
+    limit := 2 * rto(h, p)
+    while d32(p.sent_lo, p.tx_seq) < 0 {
+        sl := &p.sent[p.sent_lo & (SENT - 1)]
+        if sl.seq == p.sent_lo && sl.inflight {
+            if h.now - sl.time < limit {
+                return
+            }
+            packet_lost(h, p, sl)
+        }
+        p.sent_lo = m32(p.sent_lo + 1)
+    }
+}
+
+// ---------- the packet-number window (duplicates, replays) ----------
+priv fn rx_bit(p: *RudpPeer, k: i64) -> bool { (p.rx_bits[k >> 6] >> u64(k & 63)) & 1 != 0 }
+
+priv fn rx_set(p: *RudpPeer, k: i64) {
+    p.rx_bits[k >> 6] |= u64(1) << u64(k & 63)
+}
+
+priv fn rx_shift(p: *RudpPeer, d: i64) {
+    if d >= RXW {
+        p.rx_bits = [RXW / 64]u64{}
+        return
+    }
+    ws := d >> 6
+    bs := d & 63
+    for w in RXW / 64 - 1..=0 by -1 {
+        v: u64 = 0
+        src := w - ws
+        if src >= 0 {
+            v = p.rx_bits[src] << u64(bs)
+            if bs > 0 && src >= 1 {
+                v |= p.rx_bits[src - 1] >> u64(64 - bs)
+            }
+        }
+        p.rx_bits[w] = v
+    }
+}
+
+// packet number s is new: newer than the newest, or among the RXW before it and not seen
+priv fn rx_fresh(p: *RudpPeer, s: i64) -> bool {
+    if !p.rx_any {
+        return true
+    }
+    d := d32(s, p.rx_max)
+    if d > 0 {
+        return true
+    }
+    return -d < RXW && !rx_bit(p, -d)
+}
+
+priv fn rx_commit(h: *RudpHost, p: *RudpPeer, s: i64) {
+    if !p.rx_any {
+        p.rx_any = true
+        p.rx_max = s
+        p.rx_bits = [RXW / 64]u64{}
+        rx_set(p, 0)
+        p.rx_max_time = h.now
+        return
+    }
+    d := d32(s, p.rx_max)
+    if d > 0 {
+        rx_shift(p, d)
+        p.rx_max = s
+        rx_set(p, 0)
+        p.rx_max_time = h.now
+    } else {
+        rx_set(p, -d)
+    }
+}
+
+// ---------- sending datagrams ----------
+// raw_send: to the socket or the in-memory network
+priv fn raw_send(h: *RudpHost, to: Addr, d: []u8) {
+    h.stats.packets_sent += 1
+    h.stats.bytes_sent += len(d)
+    if h.net != nil {
+        net_deliver(h.net, h.addr, to, d)
+    } else {
+        send_to(h.sock, d, to)          // a full socket buffer loses it, as the network may
+    }
+}
+
+// transmit: through the link simulator if it is enabled
+priv fn transmit(h: *RudpHost, to: Addr, d: []u8) {
+    s := &h.cfg.sim
+    if !s.enabled {
+        raw_send(h, to, d)
+        return
+    }
+    if s.loss_pct > 0.0 && next_f64(&h.sim_rng) * 100.0 < s.loss_pct {
+        h.stats.sim_dropped += 1
+        return
+    }
+    copies := if s.dup_pct > 0.0 && next_f64(&h.sim_rng) * 100.0 < s.dup_pct { 2 } else { 1 }
+    for _ in 0..copies {
+        delay := s.latency_ms * MS
+        if s.jitter_ms > 0 {
+            delay += range(&h.sim_rng, 0, s.jitter_ms * MS + 1)
+        }
+        if s.reorder_pct > 0.0 && next_f64(&h.sim_rng) * 100.0 < s.reorder_pct {
+            delay += s.reorder_ms * MS
+        }
+        depart := h.now
+        if s.bandwidth > 0 {
+            start := max(h.now, h.link_free)
+            end := start + len(d) * 1_000_000_000 / s.bandwidth
+            if end - h.now > s.queue_ms * MS {
+                h.stats.sim_dropped += 1    // the link's queue is full
+                continue
+            }
+            h.link_free = end
+            depart = end
+        }
+        b := blk_alloc(h)
+        if b < 0 {
+            h.stats.sim_dropped += 1
+            continue
+        }
+        copy(blk_data(h, b), d)
+        sim_push(h, SimItem{at: depart + delay, order: h.sim_order, blk: b, len: len(d), to: to})
+        h.sim_order += 1
+    }
+}
+
+priv fn sim_before(a: SimItem, b: SimItem) -> bool {
+    return a.at < b.at || (a.at == b.at && a.order < b.order)
+}
+
+priv fn sim_push(h: *RudpHost, it: SimItem) {
+    hp := &h.sim_heap
+    hp.push(it)
+    i := hp.len - 1
+    while i > 0 {
+        up := (i - 1) / 2
+        if !sim_before(hp[i], hp[up]) {
+            break
+        }
+        swap(&hp[i], &hp[up])
+        i = up
+    }
+}
+
+priv fn sim_pop(h: *RudpHost) -> SimItem {
+    hp := &h.sim_heap
+    top := hp[0]
+    last := hp.pop()
+    if hp.len > 0 {
+        hp[0] = last
+        i := 0
+        loop {
+            l := 2 * i + 1
+            if l >= hp.len {
+                break
+            }
+            c := l
+            if l + 1 < hp.len && sim_before(hp[l + 1], hp[l]) {
+                c = l + 1
+            }
+            if !sim_before(hp[c], hp[i]) {
+                break
+            }
+            swap(&hp[c], &hp[i])
+            i = c
+        }
+    }
+    return top
+}
+
+// sends the simulated datagrams whose time has come
+priv fn sim_pump(h: *RudpHost) {
+    while h.sim_heap.len > 0 && h.sim_heap[0].at <= h.now {
+        it := sim_pop(h)
+        raw_send(h, it.to, blk_data(h, it.blk)[..it.len])
+        blk_free(h, it.blk)
+    }
+}
+
+// ---------- building DATA datagrams ----------
+priv fn begin(h: *RudpHost) {
+    h.out_len = HDR
+    h.out_elicit = false
+    h.out_disc = false
+}
+
+// ends the datagram being built and sends it (if it has frames or an ack is owed)
+priv fn finish(h: *RudpHost, p: *RudpPeer) {
+    if h.out_len == HDR && !p.need_ack {
+        return
+    }
+    d := h.out[..h.out_len]
+    seq := p.tx_seq
+    d[0] = u8(if p.rx_any { T_DATA_ACK } else { T_DATA })
+    wr64(d, 1, p.conn_id)
+    wr32(d, 9, seq)
+    if p.rx_any {
+        bits := 0
+        for i in 0..32 {
+            if rx_bit(p, i + 1) {
+                bits |= 1 << i
+            }
+        }
+        wr32(d, 13, p.rx_max)
+        wr32(d, 17, bits)
+        wr16(d, 21, min((h.now - p.rx_max_time) / 100_000, 0xFFFF))
+    } else {
+        wr32(d, 13, 0)
+        wr32(d, 17, 0)
+        wr16(d, 21, 0)
+    }
+    sl := &p.sent[seq & (SENT - 1)]
+    if sl.inflight {
+        sl.inflight = false             // SENT packets later still unanswered: fate unknown
+        p.in_flight -= sl.bytes
+    }
+    if h.out_elicit {
+        p.in_flight += h.out_len
+        p.last_elicit = h.now
+    }
+    *sl = SentSlot{seq: seq, time: h.now, bytes: h.out_len, inflight: h.out_elicit, disc: h.out_disc,
+        limited: p.in_flight * 2 >= p.cwnd}
+    if !p.sent_any {
+        p.sent_any = true
+        p.sent_lo = seq
+    }
+    p.tx_seq = m32(seq + 1)
+    if d32(p.sent_lo, m32(p.tx_seq - SENT)) < 0 {
+        p.sent_lo = m32(p.tx_seq - SENT)
+    }
+    p.need_ack = false
+    p.elicit_count = 0
+    if h.cfg.bandwidth > 0 {
+        p.tokens -= h.out_len
+    }
+    p.stats.packets_sent += 1
+    p.stats.bytes_sent += h.out_len
+    transmit(h, p.addr, d)
+    begin(h)
+}
+
+// makes room for a frame of n bytes (sending the datagram if it is full)
+priv fn room(h: *RudpHost, p: *RudpPeer, n: i64) {
+    if h.out_len + n > p.mtu {
+        finish(h, p)
+    }
+}
+
+// may an ack-eliciting frame of n bytes go out now (congestion window, bandwidth)? New
+// reliable data (bulk) may fill only 3/4 of the window: the rest stays for unreliable and
+// sequenced messages, which are dropped when they cannot go out at once.
+priv fn data_ok(h: *RudpHost, p: *RudpPeer, n: i64, bulk: bool) -> bool {
+    room(h, p, n)
+    if h.out_elicit {
+        return true                     // the datagram was already admitted
+    }
+    wnd := if bulk { p.cwnd - p.cwnd / 4 } else { p.cwnd }
+    if p.in_flight > 0 && (p.in_flight + HDR + n > wnd || d32(p.tx_seq, p.sent_lo) >= SENT - 64) {
+        return false                    // (the second: more packets in flight than can be told apart)
+    }
+    if h.cfg.bandwidth > 0 && p.tokens <= 0 {
+        return false
+    }
+    return true
+}
+
+priv fn put_ack(h: *RudpHost, p: *RudpPeer, ci: i64) {
+    c := &p.ch[ci]
+    hi := -1
+    if c.rwin_count > 0 {
+        for i in 0..RWIN - 1 {
+            if c.rwin[(c.r_expect + 1 + i) & (RWIN - 1)] >= 0 {
+                hi = i
+            }
+        }
+    }
+    n := (hi + 8) / 8
+    room(h, p, 5 + n)
+    d := h.out
+    at := h.out_len
+    d[at] = u8(F_ACK)
+    d[at + 1] = u8(ci)
+    wr16(d, at + 2, c.r_expect)
+    d[at + 4] = u8(n)
+    for k in 0..n {
+        d[at + 5 + k] = 0
+    }
+    for i in 0..hi + 1 {
+        if c.rwin[(c.r_expect + 1 + i) & (RWIN - 1)] >= 0 {
+            d[at + 5 + i / 8] |= u8(1 << (i % 8))
+        }
+    }
+    h.out_len = at + 5 + n
+    c.ack_pending = false
+}
+
+// the size of the frame that carries block b
+priv fn frame_size(h: *RudpHost, b: i64) -> i64 {
+    m := h.meta[b]
+    if m.count > 1 {
+        return FRAG_HDR + m.len
+    }
+    if m.kind == RUDP_UNRELIABLE {
+        return 4 + m.len
+    }
+    return SINGLE_HDR + m.len
+}
+
+// writes the frame of block b (room and admission were checked)
+priv fn put_data(h: *RudpHost, b: i64) {
+    m := h.meta[b]
+    d := h.out
+    at := h.out_len
+    frag := m.count > 1
+    t := match m.kind {
+        RUDP_RELIABLE => if frag { F_REL_FRAG } else { F_REL }
+        RUDP_SEQUENCED => if frag { F_SEQ_FRAG } else { F_SEQ }
+        _ => if frag { F_UNREL_FRAG } else { F_UNREL }
+    }
+    d[at] = u8(t)
+    d[at + 1] = u8(m.ch)
+    at += 2
+    if t != F_UNREL {
+        wr16(d, at, m.seq)
+        at += 2
+    }
+    if frag {
+        wr16(d, at, m.index)
+        wr16(d, at + 2, m.count)
+        wr32(d, at + 4, m.total)
+        at += 8
+    }
+    wr16(d, at, m.len)
+    at += 2
+    copy(d[at..at + m.len], blk_data(h, b)[..m.len])
+    h.out_len = at + m.len
+    h.out_elicit = true
+}
+
+// sends the acks the peer is owed now (during receiving: keeps the sender's window moving)
+priv fn send_acks(h: *RudpHost, p: *RudpPeer) {
+    begin(h)
+    for ci in 0..p.channels {
+        if p.ch[ci].ack_pending {
+            put_ack(h, p, ci)
+        }
+    }
+    p.need_ack = true
+    finish(h, p)
+}
+
+priv fn all_sent(p: *RudpPeer) -> bool {
+    if p.u_head >= 0 {
+        return false
+    }
+    for ci in 0..p.channels {
+        c := &p.ch[ci]
+        if c.q_head >= 0 || c.r_una != c.r_send {
+            return false
+        }
+    }
+    return true
+}
+
+// everything due for one peer: handshake, timeouts, acks, data, pings
+priv fn flush_peer(h: *RudpHost, p: *RudpPeer) {
+    now := h.now
+    if p.state == RudpConnecting {
+        hs_tick(h, p)
+        return
+    }
+    if p.state != RudpConnected && p.state != RudpDisconnecting {
+        return
+    }
+    if now - p.last_recv > h.cfg.timeout_ms * MS {
+        zombify(h, p, RudpTimeout, 0)
+        return
+    }
+    due(h, p.last_recv + h.cfg.timeout_ms * MS + 1)
+    expire_packets(h, p)
+    if h.cfg.bandwidth > 0 {
+        burst := max(h.cfg.bandwidth / 10, 2 * p.mtu)
+        p.tokens = min(p.tokens + (now - p.tok_time) * h.cfg.bandwidth / 1_000_000_000, burst)
+        p.tok_time = now
+        if p.tokens <= 0 {
+            due(h, now + (1 - p.tokens) * 1_000_000_000 / h.cfg.bandwidth + 1)
+        }
+    }
+    begin(h)
+    // 1. acks
+    for ci in 0..p.channels {
+        if p.ch[ci].ack_pending {
+            put_ack(h, p, ci)
+        }
+    }
+    // 2. unreliable and sequenced messages: now or never. The fragments of a message go out
+    // all or none: the window admits the first, the others follow it.
+    whole := 0                          // 1: sending the rest of a message, 2: dropping it
+    w_ch := -1
+    w_seq := -1
+    while p.u_head >= 0 {
+        b := p.u_head
+        p.u_head = h.meta[b].next
+        if p.u_head < 0 {
+            p.u_tail = -1
+        }
+        m := h.meta[b]
+        rest := m.index > 0 && whole != 0 && m.ch == w_ch && m.seq == w_seq
+        send := if rest { whole == 1 } else { data_ok(h, p, frame_size(h, b), false) }
+        if send {
+            room(h, p, frame_size(h, b))
+            put_data(h, b)
+        } else if !rest {
+            p.stats.dropped += 1
+        }
+        if !rest {
+            whole = if send { 1 } else { 2 }
+            w_ch = m.ch
+            w_seq = m.seq
+        }
+        blk_free(h, b)
+    }
+    // 3. reliable fragments due again
+    for ci in 0..p.channels {
+        c := &p.ch[ci]
+        s := c.r_una
+        while s != c.r_send {
+            b := c.win[s & (RWIN - 1)]
+            if b >= 0 {
+                m := &h.meta[b]
+                if now - m.first_sent > h.cfg.timeout_ms * MS {
+                    zombify(h, p, RudpTimeout, 0)
+                    return
+                }
+                at := m.last_sent + backoff(h, p, m.sends)
+                if m.fast || now >= at {
+                    if !data_ok(h, p, frame_size(h, b), false) {
+                        break
+                    }
+                    m = &h.meta[b]
+                    m.last_sent = now
+                    m.sends += 1
+                    m.fast = false
+                    p.stats.resent += 1
+                    put_data(h, b)
+                    due(h, now + backoff(h, p, h.meta[b].sends))
+                } else {
+                    due(h, at)
+                }
+            }
+            s = m16(s + 1)
+        }
+    }
+    // 4. new reliable fragments, one per channel in turn
+    {
+        loop {
+            progress := false
+            for k in 0..p.channels {
+                ci := (p.rr + k) % p.channels
+                c := &p.ch[ci]
+                b := c.q_head
+                if b < 0 || d16(h.meta[b].seq, c.r_una) >= RWIN {
+                    continue
+                }
+                if !data_ok(h, p, frame_size(h, b), true) {
+                    break
+                }
+                c.q_head = h.meta[b].next
+                if c.q_head < 0 {
+                    c.q_tail = -1
+                }
+                m := &h.meta[b]
+                m.next = -1
+                m.first_sent = now
+                m.last_sent = now
+                m.sends = 1
+                c.win[m.seq & (RWIN - 1)] = b
+                c.r_send = m16(m.seq + 1)
+                put_data(h, b)
+                due(h, now + backoff(h, p, 1))
+                progress = true
+            }
+            if !progress {
+                break
+            }
+        }
+        p.rr = (p.rr + 1) % p.channels
+    }
+    // 5. a graceful disconnect, once everything else is acknowledged
+    if p.state == RudpDisconnecting && all_sent(p) {
+        if p.disc_acked || (p.disc_sends >= 5 && now >= p.disc_next) {
+            finish(h, p)
+            zombify(h, p, RudpLocal, 0)
+            return
+        }
+        if p.disc_sends == 0 || now >= p.disc_next {
+            room(h, p, 5)
+            d := h.out
+            d[h.out_len] = u8(F_DISCONNECT)
+            wr32(d, h.out_len + 1, i64(p.disc_data))
+            h.out_len += 5
+            h.out_elicit = true
+            h.out_disc = true
+            p.disc_sends += 1
+            p.disc_next = now + rto(h, p)
+        }
+        due(h, p.disc_next)
+    }
+    // 6. keep-alive
+    if !h.out_elicit && now - p.last_elicit >= h.cfg.ping_ms * MS {
+        room(h, p, 1)
+        h.out[h.out_len] = u8(F_PING)
+        h.out_len += 1
+        h.out_elicit = true
+    }
+    finish(h, p)
+    due(h, p.last_elicit + h.cfg.ping_ms * MS)
+    gauges(p, h)
+}
+
+priv fn gauges(p: *RudpPeer, h: *RudpHost) {
+    p.stats.send_queue = p.tx_bytes
+    p.stats.recv_buffered = p.rx_bytes
+    p.stats.in_flight = p.in_flight
+    p.stats.cwnd = p.cwnd
+}
+
+// notes a time at which something will be due
+priv fn due(h: *RudpHost, t: i64) {
+    if t < h.next_due {
+        h.next_due = t
+    }
+}
+
+// ---------- the handshake ----------
+priv fn cookie(secret: []u8, a: Addr, salt: u64) -> [32]u8 {
+    m: [40]u8
+    for i in 0..16 {
+        m[i] = a.ip[i]
+    }
+    m[16] = if a.v6 { 1 } else { 0 }
+    wr16(m[..], 17, a.port)
+    wr32(m[..], 19, a.scope)
+    wr64(m[..], 23, salt)
+    return hmac_sha256(secret, m[..31])
+}
+
+priv fn rotate_secret(h: *RudpHost) {
+    if h.now - h.secret_time >= h.cfg.cookie_ms * MS {
+        h.old_secret = h.secret
+        h.have_old = true
+        new_secret(h, &h.secret)
+        h.secret_time = h.now
+    }
+}
+
+priv fn cookie_ok(h: *RudpHost, a: Addr, salt: u64, got: []u8) -> bool {
+    c := cookie(h.secret[..], a, salt)
+    if const_time_eq(c[..16], got) {
+        return true
+    }
+    if h.have_old {
+        o := cookie(h.old_secret[..], a, salt)
+        return const_time_eq(o[..16], got)
+    }
+    return false
+}
+
+// the start of a handshake datagram: type, protocol id, version, salt (15 bytes)
+priv fn hs_head(d: []u8, t: i64, salt: u64) {
+    d[0] = u8(t)
+    wr32(d, 1, RUDP_PROTOCOL_ID)
+    wr16(d, 5, RUDP_VERSION)
+    wr64(d, 7, salt)
+}
+
+priv fn send_reject(h: *RudpHost, to: Addr, salt: u64, reason: i64) {
+    d: [16]u8
+    hs_head(d[..], T_REJECT, salt)
+    d[15] = u8(reason)
+    h.stats.rejected += 1
+    transmit(h, to, d[..])
+}
+
+priv fn send_accept(h: *RudpHost, p: *RudpPeer) {
+    d: [38]u8
+    hs_head(d[..], T_ACCEPT, p.salt)
+    wr64(d[..], 15, p.conn_id)
+    wr16(d[..], 23, p.mtu)
+    d[25] = u8(p.channels)
+    wr32(d[..], 26, h.cfg.max_message)
+    wr32(d[..], 30, h.cfg.max_unreliable)
+    wr32(d[..], 34, m32(h.cfg.start_seq))
+    transmit(h, p.addr, d[..])
+}
+
+// client: CONNECT, or RESPONSE once a cookie is known
+priv fn send_hello(h: *RudpHost, p: *RudpPeer) {
+    d: [64]u8
+    if !p.have_cookie {
+        hs_head(d[..], T_CONNECT, p.salt)
+        wr16(d[..], 15, h.cfg.mtu)
+        d[17] = u8(h.channels)
+    } else {
+        hs_head(d[..], T_RESPONSE, p.salt)
+        for i in 0..16 {
+            d[15 + i] = p.cookie[i]
+        }
+        wr16(d[..], 31, h.cfg.mtu)
+        d[33] = u8(h.channels)
+        wr32(d[..], 34, i64(p.connect_data))
+        wr32(d[..], 38, h.cfg.max_message)
+        wr32(d[..], 42, h.cfg.max_unreliable)
+        wr32(d[..], 46, m32(h.cfg.start_seq))
+        p.hs_resp_sends += 1
+    }
+    p.hs_sends += 1
+    p.hs_sent = h.now
+    transmit(h, p.addr, d[..])
+}
+
+priv fn hs_tick(h: *RudpHost, p: *RudpPeer) {
+    if h.now - p.hs_start > h.cfg.connect_timeout_ms * MS {
+        zombify(h, p, RudpTimeout, 0)
+        return
+    }
+    if h.now >= p.hs_next {
+        send_hello(h, p)
+        p.hs_next = h.now + min(250 * MS << min(p.hs_sends - 1, 2), 1000 * MS)
+    }
+    due(h, min(p.hs_next, p.hs_start + h.cfg.connect_timeout_ms * MS + 1))
+}
+
+priv fn on_handshake(h: *RudpHost, from: Addr, d: []u8) {
+    if len(d) < 16 || rd32(d, 1) != RUDP_PROTOCOL_ID {
+        h.stats.invalid += 1
+        return
+    }
+    t := i64(d[0])
+    ver := rd16(d, 5)
+    salt := rd64(d, 7)
+    if t == T_CONNECT || t == T_RESPONSE {
+        // server side; requests are padded so that no answer is larger than the question
+        if len(d) < HS_SIZE {
+            h.stats.invalid += 1
+            return
+        }
+        if h.cfg.refuse_incoming {
+            return
+        }
+        if ver != RUDP_VERSION {
+            send_reject(h, from, salt, RUDP_REJECT_VERSION)
+            return
+        }
+        rotate_secret(h)
+        if t == T_CONNECT {
+            c := cookie(h.secret[..], from, salt)
+            r: [31]u8
+            hs_head(r[..], T_CHALLENGE, salt)
+            for i in 0..16 {
+                r[15 + i] = c[i]
+            }
+            h.stats.challenges += 1
+            transmit(h, from, r[..])
+            return
+        }
+        if !cookie_ok(h, from, salt, d[15..31]) {
+            h.stats.invalid += 1
+            return
+        }
+        on_response(h, from, d, salt)
+        return
+    }
+    // client side: the answer must come from the server asked, with our salt
+    pi := addr_find(h, from)
+    if pi < 0 {
+        h.stats.invalid += 1
+        return
+    }
+    p := &h.peers[pi]
+    if p.state != RudpConnecting || p.salt != salt {
+        if !(t == T_ACCEPT && p.salt == salt) {
+            h.stats.invalid += 1        // (a repeated ACCEPT after we are connected is harmless)
+        }
+        return
+    }
+    match t {
+        T_CHALLENGE => {
+            if len(d) < 31 || ver != RUDP_VERSION {
+                h.stats.invalid += 1
+                return
+            }
+            for i in 0..16 {
+                p.cookie[i] = d[15 + i]
+            }
+            p.have_cookie = true
+            p.hs_sends = 0
+            p.hs_resp_sends = 0
+            send_hello(h, p)
+            p.hs_next = h.now + 250 * MS
+        }
+        T_ACCEPT => {
+            if len(d) < 38 || ver != RUDP_VERSION {
+                h.stats.invalid += 1
+                return
+            }
+            id := rd64(d, 15)
+            mtu := rd16(d, 23)
+            chans := i64(d[25])
+            if id == 0 || mtu < MIN_MTU || mtu > h.cfg.mtu || chans < 1 || chans > h.channels {
+                h.stats.invalid += 1
+                return
+            }
+            p.conn_id = id
+            p.mtu = mtu
+            p.channels = chans
+            p.peer_max_msg = rd32(d, 26)
+            p.peer_max_unrel = rd32(d, 30)
+            p.peer_start = rd32(d, 34)
+            if id_find(h, id) < 0 {
+                tbl_insert(h.by_id, id_hash(id), p.index)
+                p.in_id = true
+            }
+            if p.hs_resp_sends == 1 {
+                rtt_sample(h, p, h.now - p.hs_sent)     // one RESPONSE: the sample is unambiguous
+            }
+            peer_ready(h, p)
+            ev_push(h, Ev{kind: RudpConnect, peer: p.index, head: -1})
+        }
+        T_REJECT => {
+            h.stats.rejected += 1
+            zombify(h, p, RudpRejected, u32(d[15]))
+        }
+        _ => {
+            h.stats.invalid += 1
+        }
+    }
+}
+
+// server: a RESPONSE with a valid cookie
+priv fn on_response(h: *RudpHost, from: Addr, d: []u8, salt: u64) {
+    pi := addr_find(h, from)
+    if pi >= 0 {
+        old := &h.peers[pi]
+        if !old.incoming {
+            return                      // we are connecting to that address ourselves
+        }
+        if old.salt == salt {
+            send_accept(h, old)         // our ACCEPT was lost: the same answer again
+            return
+        }
+        zombify(h, old, RudpRemote, 0)  // the client started over from the same address
+    }
+    mtu := rd16(d, 31)
+    chans := i64(d[33])
+    if mtu < MIN_MTU || chans < 1 {
+        send_reject(h, from, salt, RUDP_REJECT_CONFIG)
+        return
+    }
+    si := free_slot(h)
+    if si < 0 {
+        send_reject(h, from, salt, RUDP_REJECT_FULL)
+        return
+    }
+    p := peer_init(h, si, from)
+    p.incoming = true
+    p.salt = salt
+    p.mtu = min(mtu, h.cfg.mtu)
+    p.channels = min(chans, h.channels)
+    p.connect_data = u32(rd32(d, 34))
+    p.peer_max_msg = rd32(d, 38)
+    p.peer_max_unrel = rd32(d, 42)
+    p.peer_start = rd32(d, 46)
+    loop {
+        p.conn_id = rand64(h)
+        if p.conn_id != 0 && id_find(h, p.conn_id) < 0 {
+            break
+        }
+    }
+    index_addr(h, p)
+    tbl_insert(h.by_id, id_hash(p.conn_id), p.index)
+    p.in_id = true
+    peer_ready(h, p)
+    ev_push(h, Ev{kind: RudpConnect, peer: p.index, head: -1, code: p.connect_data})
+    send_accept(h, p)
+}
+
+// ---------- receiving ----------
+priv fn on_datagram(h: *RudpHost, from: Addr, d: []u8) {
+    h.stats.packets_received += 1
+    h.stats.bytes_received += len(d)
+    if len(d) == 0 {
+        h.stats.invalid += 1
+        return
+    }
+    t := i64(d[0])
+    if t == T_DATA || t == T_DATA_ACK {
+        on_data(h, from, d)
+    } else if t >= T_CONNECT && t <= T_REJECT {
+        on_handshake(h, from, d)
+    } else {
+        h.stats.invalid += 1
+    }
+}
+
+// the frame limit of a message kind
+priv fn kind_limit(h: *RudpHost, kind: i64) -> i64 {
+    if kind == RUDP_RELIABLE {
+        return h.cfg.max_message
+    }
+    return h.cfg.max_unreliable
+}
+
+// checks every frame of a datagram before any is used
+priv fn frames_valid(h: *RudpHost, p: *RudpPeer, f: []u8) -> bool {
+    at := 0
+    n := len(f)
+    while at < n {
+        t := i64(f[at])
+        at += 1
+        match t {
+            F_PING => {}
+            F_ACK => {
+                if at + 4 > n || i64(f[at]) >= p.channels || i64(f[at + 3]) > RWIN / 8 {
+                    return false
+                }
+                at += 4 + i64(f[at + 3])
+            }
+            F_REL, F_SEQ => {
+                if at + 5 > n || i64(f[at]) >= p.channels {
+                    return false
+                }
+                at += 5 + rd16(f, at + 3)
+            }
+            F_UNREL => {
+                if at + 3 > n || i64(f[at]) >= p.channels {
+                    return false
+                }
+                at += 3 + rd16(f, at + 1)
+            }
+            F_REL_FRAG, F_UNREL_FRAG, F_SEQ_FRAG => {
+                if at + 13 > n || i64(f[at]) >= p.channels {
+                    return false
+                }
+                index := rd16(f, at + 3)
+                count := rd16(f, at + 5)
+                total := rd32(f, at + 7)
+                ln := rd16(f, at + 11)
+                kind := if t == F_REL_FRAG { RUDP_RELIABLE } else if t == F_SEQ_FRAG { RUDP_SEQUENCED } else { RUDP_UNRELIABLE }
+                if count < 1 || index >= count || ln < 1 || ln > total || total < count || total > kind_limit(h, kind) {
+                    return false
+                }
+                if kind != RUDP_RELIABLE && count > MAX_FRAGS_UNREL {
+                    return false
+                }
+                at += 13 + ln
+            }
+            F_DISCONNECT => {
+                at += 4
+            }
+            _ => {
+                return false
+            }
+        }
+    }
+    return at == n
+}
+
+priv fn on_data(h: *RudpHost, from: Addr, d: []u8) {
+    if len(d) < HDR {
+        h.stats.invalid += 1
+        return
+    }
+    id := rd64(d, 1)
+    pi := addr_find(h, from)
+    migrate := false
+    if pi < 0 {
+        // a known connection from a new address (NAT rebinding): accepted below only if the
+        // datagram is valid and newer than everything received
+        pi = id_find(h, id)
+        migrate = true
+    } else if h.peers[pi].conn_id != id {
+        pi = -1
+    }
+    if pi < 0 {
+        h.stats.invalid += 1
+        return
+    }
+    p := &h.peers[pi]
+    if p.state != RudpConnected && p.state != RudpDisconnecting {
+        h.stats.invalid += 1
+        return
+    }
+    seq := rd32(d, 9)
+    if !rx_fresh(p, seq) {
+        h.stats.duplicates += 1
+        return
+    }
+    if migrate && p.rx_any && d32(seq, p.rx_max) <= 0 {
+        h.stats.invalid += 1
+        return
+    }
+    has_ack := i64(d[0]) == T_DATA_ACK
+    ack := rd32(d, 13)
+    if has_ack && (!p.sent_any || d32(ack, p.tx_seq) >= 0) {
+        h.stats.invalid += 1            // acknowledges a packet never sent
+        return
+    }
+    if !frames_valid(h, p, d[HDR..]) {
+        h.stats.invalid += 1
+        return
+    }
+    if migrate {
+        unindex(h, p)
+        p.addr = from
+        index_addr(h, p)
+        tbl_insert(h.by_id, id_hash(p.conn_id), p.index)
+        p.in_id = true
+    }
+    rx_commit(h, p, seq)
+    p.last_recv = h.now
+    p.stats.packets_received += 1
+    p.stats.bytes_received += len(d)
+    if has_ack {
+        on_packet_ack(h, p, ack, rd32(d, 17), rd16(d, 21))
+    }
+    elicit := apply_frames(h, p, d[HDR..])
+    if p.state != RudpConnected && p.state != RudpDisconnecting {
+        return
+    }
+    if p.violation {
+        zombify(h, p, RudpViolation, 0)
+        return
+    }
+    if elicit {
+        p.need_ack = true
+        p.elicit_count += 1
+        if p.elicit_count >= ACK_EVERY {
+            send_acks(h, p)
+        }
+    }
+}
+
+// uses the frames of a valid datagram: true if it asks for an acknowledgement
+priv fn apply_frames(h: *RudpHost, p: *RudpPeer, f: []u8) -> bool {
+    at := 0
+    elicit := false
+    disc := false
+    code: u32 = 0
+    while at < len(f) && !p.violation {
+        t := i64(f[at])
+        at += 1
+        match t {
+            F_PING => {
+                elicit = true
+            }
+            F_ACK => {
+                n := i64(f[at + 3])
+                on_rel_ack(h, p, i64(f[at]), rd16(f, at + 1), f[at + 4..at + 4 + n])
+                at += 4 + n
+            }
+            F_REL => {
+                ln := rd16(f, at + 3)
+                on_rel(h, p, i64(f[at]), rd16(f, at + 1), 0, 1, ln, f[at + 5..at + 5 + ln])
+                at += 5 + ln
+                elicit = true
+            }
+            F_SEQ => {
+                ln := rd16(f, at + 3)
+                on_seq(h, p, i64(f[at]), rd16(f, at + 1), f[at + 5..at + 5 + ln])
+                at += 5 + ln
+                elicit = true
+            }
+            F_UNREL => {
+                ln := rd16(f, at + 1)
+                on_unrel(h, p, i64(f[at]), f[at + 3..at + 3 + ln])
+                at += 3 + ln
+                elicit = true
+            }
+            F_REL_FRAG, F_UNREL_FRAG, F_SEQ_FRAG => {
+                ci := i64(f[at])
+                seq := rd16(f, at + 1)
+                index := rd16(f, at + 3)
+                count := rd16(f, at + 5)
+                total := rd32(f, at + 7)
+                ln := rd16(f, at + 11)
+                data := f[at + 13..at + 13 + ln]
+                if t == F_REL_FRAG {
+                    on_rel(h, p, ci, seq, index, count, total, data)
+                } else {
+                    on_frag(h, p, if t == F_SEQ_FRAG { RUDP_SEQUENCED } else { RUDP_UNRELIABLE }, ci, seq, index, count, total, data)
+                }
+                at += 13 + ln
+                elicit = true
+            }
+            F_DISCONNECT => {
+                code = u32(rd32(f, at))
+                disc = true
+                elicit = true
+                at += 4
+            }
+            _ => {
+                return elicit           // (cannot happen: the datagram was checked)
+            }
+        }
+    }
+    if disc && !p.violation {
+        send_acks(h, p)                 // so the other side learns at once that it arrived
+        zombify(h, p, RudpRemote, code)
+    }
+    return elicit
+}
+
+// room for one more received block for this peer and in the host
+priv fn rx_room(h: *RudpHost, p: *RudpPeer) -> bool {
+    if p.rx_bytes + h.blk_size > h.cfg.max_recv_buffer {
+        h.stats.no_memory += 1
+        return false
+    }
+    return true
+}
+
+priv fn rx_block(h: *RudpHost, p: *RudpPeer, data: []u8) -> i64 {
+    if !rx_room(h, p) {
+        return -1
+    }
+    b := blk_alloc(h)
+    if b < 0 {
+        return -1
+    }
+    blk_own(h, b, p, true)
+    copy(blk_data(h, b), data)
+    h.meta[b].len = len(data)
+    return b
+}
+
+priv fn on_rel(h: *RudpHost, p: *RudpPeer, ci: i64, seq: i64, index: i64, count: i64, total: i64, data: []u8) {
+    c := &p.ch[ci]
+    d := d16(seq, c.r_expect)
+    if d < 0 {
+        c.ack_pending = true            // a duplicate: our ack was lost, ack again
+        return
+    }
+    if d >= RWIN {
+        return                          // beyond the window: not acked, sent again later
+    }
+    slot := seq & (RWIN - 1)
+    if c.rwin[slot] >= 0 {
+        c.ack_pending = true
+        return
+    }
+    b := rx_block(h, p, data)
+    if b < 0 {
+        return                          // no room: not acked, sent again later
+    }
+    m := &h.meta[b]
+    m.kind = RUDP_RELIABLE
+    m.ch = ci
+    m.seq = seq
+    m.index = index
+    m.count = count
+    m.total = if count == 1 { len(data) } else { total }
+    c.rwin[slot] = b
+    c.rwin_count += 1
+    c.ack_pending = true
+    if d == 0 {
+        // in order: everything contiguous moves to the message being assembled
+        loop {
+            s := c.r_expect & (RWIN - 1)
+            nb := c.rwin[s]
+            if nb < 0 {
+                break
+            }
+            c.rwin[s] = -1
+            c.rwin_count -= 1
+            c.r_expect = m16(c.r_expect + 1)
+            if !assemble(h, p, ci, nb) {
+                p.violation = true
+                return
+            }
+        }
+    }
+}
+
+// appends an in-order reliable fragment to the message of its channel; a complete message
+// becomes an event. false: the fragments do not fit together (a protocol violation)
+priv fn assemble(h: *RudpHost, p: *RudpPeer, ci: i64, b: i64) -> bool {
+    c := &p.ch[ci]
+    m := h.meta[b]
+    if c.io_next == 0 {
+        if m.index != 0 {
+            blk_free(h, b)
+            return false
+        }
+        c.io_count = m.count
+        c.io_total = m.total
+        c.io_sum = 0
+    } else if m.index != c.io_next || m.count != c.io_count || m.total != c.io_total {
+        blk_free(h, b)
+        return false
+    }
+    c.io_sum += m.len
+    list_push(h, &c.io_head, &c.io_tail, b)
+    if c.io_sum > c.io_total {
+        return false
+    }
+    if m.index == m.count - 1 {
+        if c.io_sum != c.io_total {
+            return false
+        }
+        ev_push(h, Ev{kind: RudpReceive, peer: p.index, ch: ci, flags: RUDP_RELIABLE, head: c.io_head,
+            count: c.io_count, total: c.io_total, ordered: true})
+        c.io_head = -1
+        c.io_tail = -1
+        c.io_next = 0
+    } else {
+        c.io_next += 1
+    }
+    return true
+}
+
+// the acknowledgement of a channel: all before `next` arrived, and those of the mask
+// (bit i of byte i / 8, least significant first: fragment next + 1 + i)
+priv fn on_rel_ack(h: *RudpHost, p: *RudpPeer, ci: i64, next: i64, mask: []u8) {
+    c := &p.ch[ci]
+    sent := d16(c.r_send, c.r_una)
+    dn := d16(next, c.r_una)
+    if dn > sent {
+        return                          // acknowledges fragments never sent: ignored
+    }
+    for i in 0..max(dn, 0) {
+        rel_acked(h, p, c, m16(c.r_una + i))
+    }
+    if dn > 0 {
+        c.r_una = next
+    }
+    hi := -1
+    for i in 0..len(mask) * 8 {
+        if (mask[i / 8] >> u8(i % 8)) & 1 == 0 {
+            continue
+        }
+        s := m16(next + 1 + i)
+        if d16(s, c.r_send) >= 0 {
+            break
+        }
+        if d16(s, c.r_una) >= 0 {
+            rel_acked(h, p, c, s)
+            hi = i + 1                  // its distance from `next`
+        }
+    }
+    while c.r_una != c.r_send && c.win[c.r_una & (RWIN - 1)] < 0 {
+        c.r_una = m16(c.r_una + 1)
+    }
+    // fast retransmit: a fragment with three later ones acknowledged is taken as lost (once
+    // per round trip)
+    if hi >= 3 {
+        for i in 0..hi - 2 {
+            s := m16(next + i)
+            if d16(s, c.r_una) < 0 {
+                continue
+            }
+            b := c.win[s & (RWIN - 1)]
+            if b >= 0 {
+                m := &h.meta[b]
+                if !m.fast && h.now - m.last_sent > reorder_window(p) {
+                    m.fast = true
+                }
+            }
+        }
+    }
+}
+
+priv fn rel_acked(h: *RudpHost, p: *RudpPeer, c: *Chan, s: i64) {
+    slot := s & (RWIN - 1)
+    b := c.win[slot]
+    if b >= 0 && h.meta[b].seq == s {
+        c.win[slot] = -1
+        blk_free(h, b)
+    }
+}
+
+priv fn on_unrel(h: *RudpHost, p: *RudpPeer, ci: i64, data: []u8) {
+    b := rx_block(h, p, data)
+    if b < 0 {
+        return
+    }
+    m := &h.meta[b]
+    m.count = 1
+    m.total = len(data)
+    ev_push(h, Ev{kind: RudpReceive, peer: p.index, ch: ci, flags: RUDP_UNRELIABLE, head: b, count: 1,
+        total: len(data), ordered: true})
+}
+
+priv fn on_seq(h: *RudpHost, p: *RudpPeer, ci: i64, seq: i64, data: []u8) {
+    c := &p.ch[ci]
+    if c.s_have && d16(seq, c.s_newest) <= 0 {
+        return                          // older than the newest delivered
+    }
+    b := rx_block(h, p, data)
+    if b < 0 {
+        return
+    }
+    c.s_have = true
+    c.s_newest = seq
+    if c.fs.active && d16(c.fs.seq, seq) <= 0 {
+        slot_clear(h, &c.fs)
+    }
+    m := &h.meta[b]
+    m.count = 1
+    m.total = len(data)
+    ev_push(h, Ev{kind: RudpReceive, peer: p.index, ch: ci, flags: RUDP_SEQUENCED, head: b, count: 1,
+        total: len(data), ordered: true})
+}
+
+priv fn slot_clear(h: *RudpHost, sl: *Slot) {
+    chain_free(h, sl.head)
+    *sl = Slot{head: -1}
+}
+
+// a fragment of an unreliable or sequenced message: one message per channel and kind is
+// assembled at a time; a fragment of a newer one abandons it
+priv fn on_frag(h: *RudpHost, p: *RudpPeer, kind: i64, ci: i64, seq: i64, index: i64, count: i64, total: i64, data: []u8) {
+    c := &p.ch[ci]
+    sl := if kind == RUDP_SEQUENCED { &c.fs } else { &c.fu }
+    if kind == RUDP_SEQUENCED && c.s_have && d16(seq, c.s_newest) <= 0 {
+        return
+    }
+    if sl.active && sl.seq != seq {
+        if d16(seq, sl.seq) < 0 {
+            return
+        }
+        slot_clear(h, sl)
+    }
+    if !sl.active {
+        *sl = Slot{active: true, seq: seq, count: count, total: total, head: -1}
+    }
+    bit := u64(1) << u64(index)
+    if count != sl.count || total != sl.total || sl.bits & bit != 0 {
+        return
+    }
+    b := rx_block(h, p, data)
+    if b < 0 {
+        return
+    }
+    m := &h.meta[b]
+    m.kind = kind
+    m.ch = ci
+    m.seq = seq
+    m.index = index
+    m.count = count
+    m.total = total
+    m.next = sl.head
+    sl.head = b
+    sl.bits |= bit
+    sl.got += 1
+    sl.sum += len(data)
+    if sl.sum > total {
+        slot_clear(h, sl)
+        return
+    }
+    if sl.got < count {
+        return
+    }
+    if sl.sum != total || !frags_line_up(h, sl.head, count) {
+        slot_clear(h, sl)
+        return
+    }
+    if kind == RUDP_SEQUENCED {
+        if c.s_have && d16(seq, c.s_newest) <= 0 {
+            slot_clear(h, sl)
+            return
+        }
+        c.s_have = true
+        c.s_newest = seq
+    }
+    ev_push(h, Ev{kind: RudpReceive, peer: p.index, ch: ci, flags: kind, head: sl.head, count: count,
+        total: total, ordered: false})
+    *sl = Slot{head: -1}
+}
+
+// the fragments of a complete unordered message tile it: each starts where the ones before
+// it end, and all but the last have the same length
+priv fn frags_line_up(h: *RudpHost, head: i64, count: i64) -> bool {
+    first := -1
+    b := head
+    while b >= 0 {
+        m := h.meta[b]
+        if m.index < count - 1 {
+            if first < 0 {
+                first = m.len
+            } else if m.len != first {
+                return false
+            }
+        }
+        b = m.next
+    }
+    b = head
+    while b >= 0 {
+        m := h.meta[b]
+        if m.index == count - 1 && first >= 0 && m.len > first {
+            return false
+        }
+        b = m.next
+    }
+    return true
+}
+
+// reads what has arrived (at most a bounded number of datagrams per call)
+priv fn receive_all(h: *RudpHost) {
+    if h.net != nil {
+        n := h.in_len
+        for _ in 0..n {
+            it := h.inbox[h.in_head]
+            h.in_head = (h.in_head + 1) % len(h.inbox)
+            h.in_len -= 1
+            on_datagram(h, it.from, blk_data(h, it.blk)[..it.len])
+            blk_free(h, it.blk)
+        }
+        return
+    }
+    for _ in 0..4096 {
+        n, from := recv_from(h.sock, h.inbuf)
+        if n < 0 {
+            return
+        }
+        if n > h.blk_size {
+            h.stats.packets_received += 1
+            h.stats.invalid += 1        // larger than any datagram of ours
+            continue
+        }
+        on_datagram(h, from, h.inbuf[..n])
+    }
+}
+
+// sends what is due to every peer
+priv fn update(h: *RudpHost) {
+    h.next_due = h.now + 50 * MS
+    sim_pump(h)
+    for i in 0..len(h.peers) {
+        flush_peer(h, &h.peers[i])
+    }
+    sim_pump(h)
+    if h.sim_heap.len > 0 {
+        due(h, h.sim_heap[0].at)
+    }
+}
+
+// ---------- the in-memory network ----------
+// An in-memory network for up to max_hosts hosts (allocated from the arena in use).
+fn rudp_net(max_hosts: i64) -> *RudpNet {
+    n := new[RudpNet]()
+    n.hosts = alloc[*RudpHost](max(max_hosts, 1))
+    n.table = alloc[i64](table_size(max(max_hosts, 1)))
+    fill(n.table, -1)
+    n.next_port = 50000
+    for i in 0..NET_KEEP {
+        n.kept[i].data = alloc[u8](NET_KEEP_BYTES)
+    }
+    return n
+}
+
+// The oldest datagram kept (net.keep) that was sent to an address without a host: (its
+// length, sender, receiver), copied into buf (cut to it and to 2048 bytes); -1 if none.
+fn rudp_net_recv(n: *RudpNet, buf: []u8) -> (i64, Addr, Addr) {
+    none: Addr
+    if n.kept_len == 0 {
+        return (-1, none, none)
+    }
+    k := &n.kept[n.kept_head]
+    n.kept_head = (n.kept_head + 1) % NET_KEEP
+    n.kept_len -= 1
+    copy(buf, k.data[..min(k.len, NET_KEEP_BYTES)])
+    return (k.len, k.from, k.to)
+}
+
+priv fn net_keep(n: *RudpNet, from: Addr, to: Addr, d: []u8) {
+    if n.kept_len == NET_KEEP {
+        n.kept_head = (n.kept_head + 1) % NET_KEEP     // the oldest goes
+        n.kept_len -= 1
+    }
+    k := &n.kept[(n.kept_head + n.kept_len) % NET_KEEP]
+    copy(k.data, d)
+    k.len = len(d)
+    k.from = from
+    k.to = to
+    n.kept_len += 1
+}
+
+priv fn net_find(n: *RudpNet, a: Addr) -> i64 {
+    mask := len(n.table) - 1
+    i := i64(hash(a) & u64(mask))
+    loop {
+        v := n.table[i]
+        if v < 0 {
+            return -1
+        }
+        if n.hosts[v].addr == a {
+            return v
+        }
+        i = (i + 1) & mask
+    }
+}
+
+priv fn net_host_hash(n: *RudpNet, v: i64) -> u64 { hash(n.hosts[v].addr) }
+
+priv fn net_register(n: *RudpNet, h: *RudpHost, at: Addr) -> bool {
+    a := at
+    if a.port == 0 {
+        loop {
+            a.port = n.next_port
+            n.next_port = if n.next_port >= 65535 { 50000 } else { n.next_port + 1 }
+            if net_find(n, a) < 0 {
+                break
+            }
+        }
+    } else if net_find(n, a) >= 0 {
+        return false
+    }
+    for i in 0..len(n.hosts) {
+        if n.hosts[i] == nil {
+            h.addr = a
+            n.hosts[i] = h
+            tbl_insert(n.table, hash(a), i)
+            return true
+        }
+    }
+    return false
+}
+
+priv fn net_unregister(n: *RudpNet, h: *RudpHost) {
+    for i in 0..len(n.hosts) {
+        if n.hosts[i] == h {
+            tbl_remove(n.table, hash(h.addr), i, n, net_host_hash)
+            n.hosts[i] = nil
+            return
+        }
+    }
+}
+
+priv fn net_deliver(n: *RudpNet, from: Addr, to: Addr, d: []u8) -> bool {
+    i := net_find(n, to)
+    if i < 0 {
+        n.dropped += 1
+        if n.keep {
+            net_keep(n, from, to, d)
+        }
+        return false
+    }
+    dst := n.hosts[i]
+    if len(d) > dst.blk_size {
+        n.dropped += 1
+        return false
+    }
+    took := hold(dst)
+    defer {
+        unhold(dst, took)
+    }
+    b := blk_alloc(dst)
+    if b < 0 {
+        n.dropped += 1
+        return false
+    }
+    copy(blk_data(dst, b), d)
+    if dst.in_len == len(dst.inbox) {
+        bigger := alloc[InItem](max(64, 2 * len(dst.inbox)))
+        for k in 0..dst.in_len {
+            bigger[k] = dst.inbox[(dst.in_head + k) % len(dst.inbox)]
+        }
+        dst.inbox = bigger
+        dst.in_head = 0
+    }
+    dst.inbox[(dst.in_head + dst.in_len) % len(dst.inbox)] = InItem{blk: b, len: len(d), from: from}
+    dst.in_len += 1
+    n.delivered += 1
+    return true
+}
+
+// Delivers a raw datagram to the host at `to` as if it came from `from` (for tests and
+// fuzzers): false if no host is there or it has no room.
+fn rudp_net_send(n: *RudpNet, from: Addr, to: Addr, data: []u8) -> bool {
+    return net_deliver(n, from, to, data)
+}
+
+// ---------- hosts ----------
+// Creates a host bound to `bind` (a server: its port; a client: any4(0)) with room for
+// max_peers connections of `channels` channels each (1..=RUDP_MAX_CHANNELS). (nil, false) if
+// the arguments are out of range or the socket cannot be bound (io_error()).
+fn rudp_host_create(bind: Addr, max_peers: i64, channels: i64, cfg: RudpConfig) -> (*RudpHost, bool) {
+    c := normalize(cfg)
+    if max_peers < 1 || max_peers > 65535 || channels < 1 || channels > RUDP_MAX_CHANNELS || c.mtu < MIN_MTU || c.mtu > 65507 {
+        __io_result(-22)
+        return (nil, false)
+    }
+    h := new[RudpHost]()
+    enter(&h.mem)
+    h.inside = true
+    h.cfg = c
+    h.channels = channels
+    h.net = c.net
+    h.clock = c.clock
+    if h.clock == nil && h.net != nil {
+        h.clock = &h.net.now
+    }
+    h.now = clock_of(h)
+    h.blk_size = c.mtu
+    h.seeded = c.seed != 0
+    seed := c.seed
+    if !h.seeded {
+        v, ok := random_u64()
+        seed = if ok { v } else { u64(clock_ns()) }
+    }
+    h.rng = rng(seed)
+    h.sim_rng = rng(if c.sim.seed != 0 { c.sim.seed } else { 1 })
+    new_secret(h, &h.secret)
+    h.secret_time = h.now
+    h.peers = alloc[RudpPeer](max_peers)
+    for i in 0..max_peers {
+        p := &h.peers[i]
+        p.index = i
+        p.host = h
+        p.ch = alloc[Chan](channels)
+        p.u_head = -1
+        p.u_tail = -1
+    }
+    h.by_addr = alloc[i64](table_size(max_peers))
+    h.by_id = alloc[i64](table_size(max_peers))
+    fill(h.by_addr, -1)
+    fill(h.by_id, -1)
+    h.out = alloc[u8](c.mtu)
+    h.inbuf = alloc[u8](c.mtu + 1)
+    h.pend_chain = -1
+    h.pend_peer = -1
+    ok := true
+    if h.net != nil {
+        ok = net_register(h.net, h, bind)
+        if !ok {
+            __io_result(-98)            // address in use (or the network is full)
+        }
+    } else {
+        s, bound := udp_bind(bind)
+        ok = bound && set_nonblocking(s, true)
+        if ok {
+            h.sock = s
+            a, _ := local_addr(s)
+            h.addr = a
+        } else if bound {
+            close(s)
+        }
+    }
+    h.inside = false
+    leave()
+    if !ok {
+        e := io_error()
+        region_free(&h.mem)
+        __io_result(-e)
+        return (nil, false)
+    }
+    __io_result(0)
+    return (h, true)
+}
+
+// Closes the host: every connected peer is told at once (as by rudp_disconnect_now, no
+// events), the socket is closed and all memory of the host is given back. The host and its
+// peers must not be used afterwards.
+fn rudp_host_destroy(h: *RudpHost) {
+    if h == nil || h.destroyed {
+        return
+    }
+    took := hold(h)
+    h.now = clock_of(h)
+    for i in 0..len(h.peers) {
+        p := &h.peers[i]
+        if p.state == RudpConnected || p.state == RudpDisconnecting {
+            h.cfg.sim.enabled = false   // the last word goes out directly
+            say_goodbye(h, p, 0)
+        }
+    }
+    unhold(h, took)
+    if h.net != nil {
+        net_unregister(h.net, h)
+    } else {
+        close(h.sock)
+    }
+    h.destroyed = true
+    if !h.inside {
+        region_free(&h.mem)
+    }
+    h.peers = nil
+    h.evs = nil
+    h.inbox = nil
+    h.dbuf = nil
+    h.out = nil
+    h.inbuf = nil
+    h.by_addr = nil
+    h.by_id = nil
+    h.chunks = Vec[[]u8]{}
+    h.meta = Vec[Blk]{}
+    h.free = Vec[i64]{}
+    h.sim_heap = Vec[SimItem]{}
+    h.ev_len = 0
+    h.in_len = 0
+}
+
+// one datagram with a DISCONNECT frame, now
+priv fn say_goodbye(h: *RudpHost, p: *RudpPeer, data: u32) {
+    begin(h)
+    d := h.out
+    d[HDR] = u8(F_DISCONNECT)
+    wr32(d, HDR + 1, i64(data))
+    h.out_len = HDR + 5
+    h.out_elicit = true
+    finish(h, p)
+}
+
+// The host's UDP socket, to wait on it in the program's own poll set (POLL_READ: datagrams
+// have arrived: call rudp_service). Socket{} for a host of an in-memory network.
+fn rudp_socket(h: *RudpHost) -> Socket {
+    return h.sock
+}
+
+// Bytes of memory the host has taken from its region (buffers, tables, queues); it stops
+// growing once the traffic has reached its usual peak.
+fn rudp_memory(h: *RudpHost) -> i64 {
+    return used(&h.mem)
+}
+
+// ---------- connections ----------
+// Starts a connection to `to`; `data` reaches the server in its RudpConnect event. The peer
+// is RudpConnecting until a RudpConnect event (or a RudpDisconnect with RudpTimeout /
+// RudpRejected) for it is returned by rudp_service; the first datagram goes out with the next
+// rudp_service or rudp_flush. nil if every peer slot is in use or `to` already has one.
+fn rudp_connect(h: *RudpHost, to: Addr, data: u32) -> *RudpPeer {
+    if h == nil || h.destroyed {
+        return nil
+    }
+    took := hold(h)
+    defer {
+        unhold(h, took)
+    }
+    h.now = clock_of(h)
+    if addr_find(h, to) >= 0 {
+        return nil
+    }
+    si := free_slot(h)
+    if si < 0 {
+        return nil
+    }
+    p := peer_init(h, si, to)
+    p.state = RudpConnecting
+    p.salt = rand64(h)
+    p.connect_data = data
+    p.hs_start = h.now
+    p.hs_next = h.now
+    index_addr(h, p)
+    return p
+}
+
+// Ends a connection gracefully: queued reliable messages are delivered first, then the other
+// side gets a RudpDisconnect (RudpRemote, code `data`) and this side one with RudpLocal.
+// Nothing more can be sent on the peer. A connection still being made ends at once (event:
+// RudpLocal).
+fn rudp_disconnect(p: *RudpPeer, data: u32) {
+    if p == nil || p.host == nil || p.host.destroyed {
+        return
+    }
+    h := p.host
+    took := hold(h)
+    defer {
+        unhold(h, took)
+    }
+    if p.state == RudpConnecting {
+        zombify(h, p, RudpLocal, 0)
+    } else if p.state == RudpConnected {
+        p.state = RudpDisconnecting
+        p.disc_data = data
+    }
+}
+
+// Ends a connection at once: one datagram tells the other side (RudpRemote, code `data`), if
+// it arrives; queued data is dropped, no event follows, and the peer slot is free at once.
+fn rudp_disconnect_now(p: *RudpPeer, data: u32) {
+    if p == nil || p.host == nil || p.host.destroyed {
+        return
+    }
+    h := p.host
+    took := hold(h)
+    defer {
+        unhold(h, took)
+    }
+    h.now = clock_of(h)
+    if p.state == RudpConnected || p.state == RudpDisconnecting {
+        say_goodbye(h, p, data)
+    }
+    if p.state != RudpFree {
+        drop_peer(h, p)
+    }
+}
+
+// ---------- sending ----------
+// Queues a message for the peer on `channel` with one of RUDP_RELIABLE, RUDP_UNRELIABLE,
+// RUDP_SEQUENCED; it goes out with the next rudp_service or rudp_flush (several messages
+// share a datagram). The data is copied. false (nothing queued) if the peer is not
+// connected, the channel or flags are wrong, the message is larger than this or the other side
+// allows, or the peer's send queue or the host's memory is full: back-pressure, try later.
+fn rudp_send(p: *RudpPeer, channel: i64, flags: i64, data: []u8) -> bool {
+    if p == nil || p.host == nil || p.host.destroyed || p.state != RudpConnected {
+        return false
+    }
+    h := p.host
+    took := hold(h)
+    defer {
+        unhold(h, took)
+    }
+    return queue_message(h, p, channel, flags, data)
+}
+
+// Queues the message for every connected peer: the number of peers it was queued for.
+fn rudp_broadcast(h: *RudpHost, channel: i64, flags: i64, data: []u8) -> i64 {
+    if h == nil || h.destroyed {
+        return 0
+    }
+    took := hold(h)
+    defer {
+        unhold(h, took)
+    }
+    n := 0
+    for i in 0..len(h.peers) {
+        p := &h.peers[i]
+        if p.state == RudpConnected && queue_message(h, p, channel, flags, data) {
+            n += 1
+        }
+    }
+    return n
+}
+
+priv fn queue_message(h: *RudpHost, p: *RudpPeer, ci: i64, kind: i64, data: []u8) -> bool {
+    if ci < 0 || ci >= p.channels || (kind != RUDP_RELIABLE && kind != RUDP_UNRELIABLE && kind != RUDP_SEQUENCED) {
+        return false
+    }
+    n := len(data)
+    single := p.mtu - HDR - SINGLE_HDR
+    capf := p.mtu - HDR - FRAG_HDR
+    count := if n <= single { 1 } else { (n + capf - 1) / capf }
+    if kind == RUDP_RELIABLE {
+        if n > min(h.cfg.max_message, p.peer_max_msg) || count > 65535 {
+            return false
+        }
+    } else if n > min(h.cfg.max_unreliable, p.peer_max_unrel) || count > MAX_FRAGS_UNREL {
+        return false
+    }
+    if p.tx_bytes + count * h.blk_size > h.cfg.max_send_queue {
+        return false
+    }
+    c := &p.ch[ci]
+    seq := match kind {
+        RUDP_RELIABLE => c.r_next
+        RUDP_SEQUENCED => c.s_next
+        _ => c.u_next
+    }
+    head := -1
+    tail := -1
+    for i in 0..count {
+        b := blk_alloc(h)
+        if b < 0 {
+            chain_free(h, head)
+            return false
+        }
+        blk_own(h, b, p, false)
+        lo := if count == 1 { 0 } else { i * capf }
+        hi := if count == 1 { n } else { min(n, lo + capf) }
+        copy(blk_data(h, b), data[lo..hi])
+        m := &h.meta[b]
+        m.kind = kind
+        m.ch = ci
+        m.seq = if kind == RUDP_RELIABLE { m16(seq + i) } else { seq }
+        m.index = i
+        m.count = count
+        m.total = n
+        m.len = hi - lo
+        list_push(h, &head, &tail, b)
+    }
+    if kind == RUDP_RELIABLE {
+        c.r_next = m16(c.r_next + count)
+        if c.q_tail >= 0 {
+            h.meta[c.q_tail].next = head
+        } else {
+            c.q_head = head
+        }
+        c.q_tail = tail
+    } else {
+        if kind == RUDP_SEQUENCED {
+            c.s_next = m16(c.s_next + 1)
+        } else if count > 1 {
+            c.u_next = m16(c.u_next + 1)
+        }
+        if p.u_tail >= 0 {
+            h.meta[p.u_tail].next = head
+        } else {
+            p.u_head = head
+        }
+        p.u_tail = tail
+    }
+    p.stats.messages_sent += 1
+    p.stats.send_queue = p.tx_bytes
+    return true
+}
+
+// ---------- servicing ----------
+// Sends everything that is due now (queued messages, acks, retransmissions) without reading.
+fn rudp_flush(h: *RudpHost) {
+    if h == nil || h.destroyed {
+        return
+    }
+    took := hold(h)
+    defer {
+        unhold(h, took)
+    }
+    h.now = clock_of(h)
+    update(h)
+}
+
+// Returns the next event in `ev` (true), reading arrived datagrams and sending what is due
+// when no event is waiting; waits up to timeout_ns for one (0: never waits; a host with an
+// injected clock never waits). false: no event (ev.kind is RudpNone). The data of a
+// RudpReceive stays valid until the next rudp_service of this host; a peer of a RudpDisconnect
+// may be reused after that. Call it until it returns false, every frame: replies queued in
+// between go out together with the last call.
+fn rudp_service(h: *RudpHost, timeout_ns: i64, ev: *RudpEvent) -> bool {
+    *ev = RudpEvent{}
+    if h == nil || h.destroyed {
+        return false
+    }
+    took := hold(h)
+    defer {
+        unhold(h, took)
+    }
+    release_pending(h)
+    h.now = clock_of(h)
+    if next_event(h, ev) {
+        return true
+    }
+    deadline := sat_add(h.now, max(timeout_ns, 0))
+    loop {
+        receive_all(h)
+        update(h)
+        if next_event(h, ev) {
+            return true
+        }
+        if timeout_ns <= 0 || h.clock != nil || h.net != nil {
+            return false
+        }
+        now := clock_ns()
+        if now >= deadline {
+            return false
+        }
+        wait := min(deadline, max(h.next_due, now + 100_000)) - now
+        poll(h.sock, POLL_READ, wait)
+        h.now = clock_of(h)
+    }
+}
