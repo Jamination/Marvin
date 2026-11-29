@@ -14,6 +14,10 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   `/plugin install marvin-lsp@marvin`. The `.lsp.json` at the root of the repository alone did not
   register the server with Claude Code.
 
+### Changed
+- docs/AGENTS_TEMPLATE.md tells an agent to find definitions and references with the LSP tool
+  (the `marvin-lsp` plugin) or `marvin query`, before it greps.
+
 ## [0.7.1] - 2026-11-28
 
 ### Fixed

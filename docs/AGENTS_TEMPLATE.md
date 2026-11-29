@@ -11,6 +11,18 @@ A game written from scratch in Marvin (https://github.com/Jamination/Marvin), fo
 - Always pass `-o build/...`: without it, run and test write their executables next to the sources.
 - After updating the compiler, read the `Breaking` sections of the Marvin `CHANGELOG.md` that are new.
 
+## Finding things in the code
+
+Ask the compiler before you grep: it knows which `add` a call means.
+- With the `marvin-lsp` plugin of Claude Code (`/plugin marketplace add Jamination/Marvin`, then
+  `/plugin install marvin-lsp@marvin`): use the LSP tool for definitions, references and hover in
+  `.marv` files, and read the diagnostics it reports after each edit.
+- Without it (other agents, Claude Code in the cloud): `marvin query def <file:line:col>`,
+  `marvin query refs <file:line:col>`, `marvin query hover <file:line:col>`,
+  `marvin query symbols <file.marv>`; all print JSON.
+- Errors and warnings as JSON: `marvin check --json -W src/main.marv`; what a code means:
+  `marvin explain E0401`.
+
 ## Read first, in this order
 
 The docs are in the Marvin repository (its path on this machine: <path>):
