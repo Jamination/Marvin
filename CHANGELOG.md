@@ -8,6 +8,12 @@ can break a program is listed under **Breaking**. A patch version never breaks o
 
 ## [Unreleased]
 
+### Added
+- A Claude Code plugin, `marvin-lsp` (`editors/claude`, listed by `.claude-plugin/marketplace.json`),
+  that registers `marvin lsp` for `.marv` files: `/plugin marketplace add Jamination/Marvin`, then
+  `/plugin install marvin-lsp@marvin`. The `.lsp.json` at the root of the repository alone did not
+  register the server with Claude Code.
+
 ## [0.7.1] - 2026-11-28
 
 ### Fixed

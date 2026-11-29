@@ -1,0 +1,9 @@
+{
+  "marvin": {
+    "command": "marvin",
+    "args": ["lsp"],
+    "extensionToLanguage": {
+      ".marv": "marvin"
+    }
+  }
+}

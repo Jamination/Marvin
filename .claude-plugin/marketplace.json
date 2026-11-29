@@ -1,0 +1,12 @@
+{
+  "name": "marvin",
+  "owner": { "name": "Jamination" },
+  "metadata": { "description": "Claude Code plugins for the Marvin language." },
+  "plugins": [
+    {
+      "name": "marvin-lsp",
+      "source": "./editors/claude",
+      "description": "Marvin language server (marvin lsp) for .marv files."
+    }
+  ]
+}

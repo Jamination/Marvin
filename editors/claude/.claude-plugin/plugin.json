@@ -1,0 +1,8 @@
+{
+  "name": "marvin-lsp",
+  "description": "Marvin language server (marvin lsp) for .marv files: diagnostics after each edit, definition, references, hover and symbols.",
+  "author": { "name": "Jamination" },
+  "repository": "https://github.com/Jamination/Marvin",
+  "license": "Apache-2.0",
+  "keywords": ["marvin", "lsp"]
+}

@@ -16,7 +16,7 @@ Prefer `marvin`'s machine-readable CLI commands and built-in LSP/semantic querie
 | Build / run | `marvin build <file.marv> -o <out>` / `marvin run <file.marv> -- [args]` |
 | Format code | `marvin fmt <file.marv | dir/>` (`--check` to verify without modifying; `// marvin fmt: off` .. `// marvin fmt: on` for opt-out ranges) |
 | One-shot semantic queries (JSON) | `marvin query hover <file:line:col>`, `marvin query def <file:line:col>`, `marvin query refs <file:line:col>`, `marvin query complete <file:line:col>`, `marvin query symbols <file.marv>` |
-| Language Server (LSP 3.17) | `marvin lsp` (stdio JSON-RPC; registered in `.lsp.json`, `editors/emacs`, and `editors/nvim`) |
+| Language Server (LSP 3.17) | `marvin lsp` (stdio JSON-RPC; registered for Claude Code by the `marvin-lsp` plugin in `editors/claude`, and in `editors/emacs` and `editors/nvim`) |
 
 Use `./build/marvin` when working inside this repository (or `marvin` if the current build is on `PATH`).
 
@@ -25,7 +25,7 @@ Use `./build/marvin` when working inside this repository (or `marvin` if the cur
 - `src/` — Self-hosted compiler (`src/main.marv` entry point). **Only `.marv` files** are allowed in `src/`.
 - `std/` — Standard library modules (`use std.<name>`). Core modules (`math`, `rand`, `time`, `mem`) are auto-loaded; all `tests/std/*.marv` must compile to **static, libc-free** Linux ELF executables.
 - `docs/` — Language reference (`docs/LANGUAGE.md`), details (`docs/DETAILS.md`), and stdlib docs (`docs/STDLIB.md`, `docs/std/*.md`).
-- `editors/` — Full editor + LSP integrations for Emacs (`editors/emacs/marvin-mode.el`) and Neovim (`editors/nvim/`).
+- `editors/` — Editor + LSP integrations for Emacs (`editors/emacs/marvin-mode.el`), Neovim (`editors/nvim/`) and Claude Code (`editors/claude/`, a plugin listed by `.claude-plugin/marketplace.json`; its `.lsp.json` is a copy of the root one).
 - `tests/` — Conformance (`tests/run/`), stdlib (`tests/std/`), driver (`tests/driver/`), formatter (`tests/fmt/`), and crash fuzzer (`tests/gen/fuzz_crash.py`).
 
 ## Verification Before Finishing Compiler Changes
