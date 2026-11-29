@@ -44,6 +44,7 @@ struct WindowOs {
     unmapped: bool               // unmapped after it was mapped (iconified by an ICCCM window manager)
     wm_hidden: bool              // _NET_WM_STATE holds _NET_WM_STATE_HIDDEN (minimized, EWMH)
     wm_fullscreen: bool          // _NET_WM_STATE holds _NET_WM_STATE_FULLSCREEN
+    fullscreen_at_map: bool      // WindowDesc.fullscreen: ask again when the window is mapped
     grabbed: bool                // the pointer is grabbed for set_cursor_locked
     last_x: i64                  // locked pointer: last real position (window pixels)
     last_y: i64
@@ -370,6 +371,7 @@ fn window_open(d: WindowDesc) -> (*Window, bool) {
             cast[*u8](&o.net_wm_state_fullscreen), 1)
         w.fullscreen = true
         o.wm_fullscreen = true
+        o.fullscreen_at_map = true
     }
     o.im = XOpenIM(dpy, nil, nil, nil)
     if o.im != nil {
@@ -713,6 +715,16 @@ fn poll(w: *Window) {
             }
             X_MAP_NOTIFY => {
                 o.unmapped = false
+                // Some window managers (Hyprland, for XWayland windows) ignore the
+                // _NET_WM_STATE property of a window that is not mapped yet: repeat the
+                // request the way set_fullscreen makes it. Where the property was
+                // honoured, adding the state again changes nothing.
+                if o.fullscreen_at_map {
+                    o.fullscreen_at_map = false
+                    x_request_fullscreen(w, true)
+                    w.fullscreen = true
+                    o.wm_fullscreen = true
+                }
                 window_update_minimized(w)
             }
             X_UNMAP_NOTIFY => {
@@ -856,11 +868,18 @@ fn set_fullscreen(w: *Window, on: bool) {
     if o.dpy == nil || on == w.fullscreen {
         return
     }
+    o.fullscreen_at_map = false
+    x_request_fullscreen(w, on)
+    w.fullscreen = on
+}
+
+// The EWMH request of a mapped window: a _NET_WM_STATE client message to the root window.
+priv fn x_request_fullscreen(w: *Window, on: bool) {
+    o := &w.os
     ev: XEvent
     x_client_message(&ev, o.win, o.net_wm_state, if on { 1 } else { 0 }, o.net_wm_state_fullscreen, 0, 1, 0)
     XSendEvent(o.dpy, XRootWindow(o.dpy, o.screen), 0, X_SUBSTRUCTURE_NOTIFY_MASK | X_SUBSTRUCTURE_REDIRECT_MASK, &ev)
     XFlush(o.dpy)
-    w.fullscreen = on
 }
 
 priv fn window_free_image(w: *Window) {

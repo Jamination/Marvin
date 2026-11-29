@@ -18,6 +18,10 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   rules name the `marvin query` commands. Antigravity plugins cannot register a language server.
 
 ### Fixed
+- **std.window, X11: `WindowDesc{fullscreen: true}` did not start fullscreen under Hyprland.**
+  Hyprland ignores the `_NET_WM_STATE` property of an XWayland window that is not mapped yet,
+  so the window came up tiled. The fullscreen request is now repeated as a client message when
+  the window is mapped, as `set_fullscreen` makes it.
 - **std.input, Linux: a device that is no game controller was read as a gamepad.** The kernel
   makes a joystick device (`/dev/input/js*`) for anything with absolute axes, such as the
   virtual pointer of the key remapper keyd; opened by `gamepad_open(g, 0)`, its resting axis

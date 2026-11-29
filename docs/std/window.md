@@ -39,7 +39,7 @@ if !ok { ... no display: run headless or exit ... }
 | `title: str` | window title (UTF-8) |
 | `width`, `height: i64` | size of the drawable area in pixels; 0 means 640 x 480 |
 | `resizable: bool` | let the user resize the window (default: fixed size) |
-| `fullscreen: bool` | start fullscreen |
+| `fullscreen: bool` | start fullscreen (X11: asked for before the window is mapped and again when it is, for window managers that ignore the first) |
 | `display: str` | Linux: the X display to connect to, e.g. `":1"`; empty means `$DISPLAY`; `"wayland"` / `"wayland:<socket>"` ask for the experimental Wayland backend (see below; not used on Windows) |
 
 `window_open` returns `(nil, false)` when the display cannot be reached (no compositor or X
