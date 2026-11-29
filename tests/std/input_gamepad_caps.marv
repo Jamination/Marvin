@@ -1,0 +1,27 @@
+// gamepad_open on Linux passes over joystick devices that are no game controllers. Which is
+// which is decided from the key codes sysfs lists (capabilities/key): checked here on the text
+// of real devices. (Linux only: the function is in std/input_linux.marv.)
+use std.input
+
+fn main() {
+    when TARGET_OS == Linux {
+        // an Xbox pad (xpad): BTN_A .. BTN_THUMBR, 0x130 .. 0x13e
+        print(gamepad_caps_is_controller("7cdb000000000000 0 0 0 0\n"))
+        // a flight stick: BTN_TRIGGER .. (0x120 ..)
+        print(gamepad_caps_is_controller("fff00000000 0 0 0 0\n"))
+        // a pad that also has keyboard keys below
+        print(gamepad_caps_is_controller("3 7cdb000000000000 0 0 1000 2"))
+        // keyd's virtual pointer: mouse buttons only (0x110 .. 0x117), but x and y axes
+        print(gamepad_caps_is_controller("ff0000 0 0 0 0\n"))
+        // a tablet: BTN_TOOL_PEN, BTN_TOUCH (0x140 ..), in the next word
+        print(gamepad_caps_is_controller("1c03 0 0 0 0 0\n"))
+        // an accelerometer: no keys at all; nonsense
+        print(gamepad_caps_is_controller("0\n"), gamepad_caps_is_controller(""), gamepad_caps_is_controller("zz 0 0 0 0"))
+        // no controller has a number this high, and none a negative one
+        g: Gamepad
+        print(gamepad_open(&g, 987654), gamepad_open(&g, -1), g.connected)
+    } else {
+        // elsewhere the system tells controllers apart: print what Linux prints
+        put("true\ntrue\ntrue\nfalse\nfalse\nfalse false false\nfalse false false\n")
+    }
+}

@@ -156,7 +156,8 @@ them. Triggers are axes from -1 (released) to 1.
 
 | Function | |
 |----------|---|
-| `gamepad_open(g: *Gamepad, index: i64) -> bool` | Linux: open `/dev/input/js<index>` non-blocking; Windows: XInput controller `index` (0..3); false if absent |
+| `gamepad_open(g: *Gamepad, index: i64) -> bool` | open game controller number `index` (from 0). Linux: the `/dev/input/js*` devices that are game controllers, in the order of their numbers, non-blocking (see below); Windows: XInput controller `index` (0..3); false if absent |
+| `gamepad_caps_is_controller(keys: str) -> bool` | Linux: whether the key codes of a joystick device (the text of `/sys/class/input/js<n>/device/capabilities/key`) include a joystick or gamepad button; what `gamepad_open` asks |
 | `gamepad_poll(g) -> bool` | read all pending events; false once unplugged. Call after `begin_frame` / `poll(window)` each frame |
 | `gamepad_close(g)` | close and clear |
 | `gamepad_changed(w: *GamepadWatch) -> bool` | true on the first call and when a gamepad may have been plugged in or removed since the last call (see hot-plugging below); never blocks |
@@ -170,6 +171,13 @@ them. Triggers are axes from -1 (released) to 1.
 `begin_frame` clears the pressed / released edges of `Input.pad` together with the keyboard's,
 so the pad embedded in the window's `Input` needs only `gamepad_open(&w.input.pad, 0)` once and
 `gamepad_poll(&w.input.pad)` per frame.
+
+**Which Linux devices are gamepads.** The kernel makes a joystick device for anything with
+absolute axes: also for the virtual pointer of a key remapper (keyd), some mice, tablets and
+accelerometers. Read as a gamepad, such a device holds a direction for ever (its resting axis
+is not the centre). `gamepad_open` therefore counts only devices that have a joystick or gamepad
+button (key codes 0x120 .. 0x13f, read from sysfs): `gamepad_open(g, 0)` is the first game
+controller, whatever its `js` number. Without sysfs every joystick device counts.
 
 **Hot-plugging.** A pad that is unplugged makes `gamepad_poll` return false (and `connected` false). To notice
 new pads, keep a `GamepadWatch` (zero value: not started) and ask `gamepad_changed` once per

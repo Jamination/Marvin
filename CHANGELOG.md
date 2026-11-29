@@ -17,6 +17,16 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   the agent the new errors and warnings of `marvin check` after a `.marv` file changes, and its
   rules name the `marvin query` commands. Antigravity plugins cannot register a language server.
 
+### Fixed
+- **std.input, Linux: a device that is no game controller was read as a gamepad.** The kernel
+  makes a joystick device (`/dev/input/js*`) for anything with absolute axes, such as the
+  virtual pointer of the key remapper keyd; opened by `gamepad_open(g, 0)`, its resting axis
+  steered a game to the left for ever. `gamepad_open` now counts only joystick devices that
+  have a joystick or gamepad button (from sysfs; `gamepad_caps_is_controller` is the test):
+  `index` is the number of the game controller, no longer the number in `js<index>`. A program
+  that passed a `js` number to pick one of several devices gets the controllers in the same
+  order, without the gaps.
+
 ### Changed
 - docs/AGENTS_TEMPLATE.md tells an agent to find definitions and references with the LSP tool
   (the `marvin-lsp` plugin) or `marvin query`, before it greps.

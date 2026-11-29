@@ -1,19 +1,63 @@
-// std.input, Linux layer: gamepads are kernel joystick devices (/dev/input/js*), read with
-// plain system calls; hot-plugging is seen through inotify on /dev/input. Loaded by
-// `use std.input` for --target linux.
+// std.input, Linux layer: gamepads are kernel joystick devices (/dev/input/js*; those that are
+// game controllers: see gamepad_caps_is_controller), read with plain system calls; hot-plugging
+// is seen through inotify on /dev/input. Loaded by `use std.input` for --target linux.
 
-// Opens gamepad number `index` (/dev/input/js<index>) without blocking; false if there is none.
-fn gamepad_open(g: *Gamepad, index: i64) -> bool {
-    gamepad_close(g)
-    m := mark()
-    fd := syscall(2, cstr(fmt("/dev/input/js", index)), 0x80800, 0)    // O_RDONLY | O_NONBLOCK | O_CLOEXEC
-    release(m)
-    if fd < 0 {
+// The kernel makes a joystick device for anything that has absolute axes, also for things that
+// are no game controller: the virtual pointer of a key remapper (keyd), some mice, tablets,
+// accelerometers. Read as a gamepad, the resting axes of such a device hold a direction for
+// ever. A game controller has joystick or gamepad buttons, key codes 0x120 .. 0x13f.
+//
+// `keys` is the text of /sys/class/input/js<n>/device/capabilities/key: the key codes of the
+// device as a bit set in 64-bit hexadecimal words, the highest word first. True if one of the
+// codes 0x120 .. 0x13f is set: the upper half of the fifth word from the end.
+fn gamepad_caps_is_controller(keys: str) -> bool {
+    words := fields(keys)
+    if words.len < 5 {
         return false
     }
-    g.fd = fd
-    g.connected = true
-    true
+    bits, ok := parse_u64(words[words.len - 5], 16)
+    ok && bits >> 32 != 0
+}
+
+priv const JS_DEVICES = 32             // the joystick device numbers that are looked at
+
+// Opens /dev/input/js<n> if it is a game controller; -1 if there is no such device or it is
+// something else. Without sysfs nothing tells them apart: then every joystick device counts.
+priv fn js_open_controller(n: i64) -> i64 {
+    keys, known := read_file(fmt("/sys/class/input/js", n, "/device/capabilities/key"))
+    if known && !gamepad_caps_is_controller(keys) {
+        return -1
+    }
+    fd := syscall(2, cstr(fmt("/dev/input/js", n)), 0x80800, 0)    // O_RDONLY | O_NONBLOCK | O_CLOEXEC
+    if fd < 0 { -1 } else { fd }
+}
+
+// Opens game controller number `index` without blocking: the joystick devices
+// (/dev/input/js0, js1, ...) that are game controllers, counted from 0 in the order of their
+// numbers; false if there are not that many. Devices that have axes but no joystick or gamepad
+// button (see gamepad_caps_is_controller) are passed over.
+fn gamepad_open(g: *Gamepad, index: i64) -> bool {
+    gamepad_close(g)
+    if index < 0 {
+        return false
+    }
+    m := mark()
+    defer { release(m) }
+    found := 0
+    for n in 0..JS_DEVICES {
+        fd := js_open_controller(n)
+        if fd < 0 {
+            continue
+        }
+        if found == index {
+            g.fd = fd
+            g.connected = true
+            return true
+        }
+        syscall(3, fd)
+        found += 1
+    }
+    false
 }
 
 // Reads all pending events of an open gamepad; false once it is disconnected. Call it after
