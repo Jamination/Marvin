@@ -1,0 +1,8 @@
+{
+  "name": "marvin",
+  "displayName": "Marvin",
+  "version": "1.0.0",
+  "description": "Marvin language support for agents: the errors and warnings of `marvin check` after each edit of a .marv file, and rules to find definitions and references with `marvin query`.",
+  "author": { "name": "Jamination" },
+  "repository": "https://github.com/Jamination/Marvin"
+}

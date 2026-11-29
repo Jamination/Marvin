@@ -17,7 +17,10 @@ Ask the compiler before you grep: it knows which `add` a call means.
 - With the `marvin-lsp` plugin of Claude Code (`/plugin marketplace add Jamination/Marvin`, then
   `/plugin install marvin-lsp@marvin`): use the LSP tool for definitions, references and hover in
   `.marv` files, and read the diagnostics it reports after each edit.
-- Without it (other agents, Claude Code in the cloud): `marvin query def <file:line:col>`,
+- With the Marvin plugin of Google Antigravity (`agy plugin install <path>/editors/antigravity`):
+  a system message that starts with `marvin check` lists the new errors and warnings after an
+  edit; find things with the `marvin query` commands below.
+- Without either (other agents, Claude Code in the cloud): `marvin query def <file:line:col>`,
   `marvin query refs <file:line:col>`, `marvin query hover <file:line:col>`,
   `marvin query symbols <file.marv>`; all print JSON.
 - Errors and warnings as JSON: `marvin check --json -W src/main.marv`; what a code means:

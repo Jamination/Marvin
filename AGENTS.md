@@ -25,7 +25,7 @@ Use `./build/marvin` when working inside this repository (or `marvin` if the cur
 - `src/` — Self-hosted compiler (`src/main.marv` entry point). **Only `.marv` files** are allowed in `src/`.
 - `std/` — Standard library modules (`use std.<name>`). Core modules (`math`, `rand`, `time`, `mem`) are auto-loaded; all `tests/std/*.marv` must compile to **static, libc-free** Linux ELF executables.
 - `docs/` — Language reference (`docs/LANGUAGE.md`), details (`docs/DETAILS.md`), and stdlib docs (`docs/STDLIB.md`, `docs/std/*.md`).
-- `editors/` — Editor + LSP integrations for Emacs (`editors/emacs/marvin-mode.el`), Neovim (`editors/nvim/`) and Claude Code (`editors/claude/`, a plugin listed by `.claude-plugin/marketplace.json`; its `.lsp.json` is a copy of the root one).
+- `editors/` — Editor + LSP integrations for Emacs (`editors/emacs/marvin-mode.el`), Neovim (`editors/nvim/`), Claude Code (`editors/claude/`, a plugin listed by `.claude-plugin/marketplace.json`; its `.lsp.json` is a copy of the root one) and Google Antigravity (`editors/antigravity/`, a plugin of rules and a `marvin check` hook: Antigravity plugins cannot register a language server).
 - `tests/` — Conformance (`tests/run/`), stdlib (`tests/std/`), driver (`tests/driver/`), formatter (`tests/fmt/`), and crash fuzzer (`tests/gen/fuzz_crash.py`).
 
 ## Verification Before Finishing Compiler Changes

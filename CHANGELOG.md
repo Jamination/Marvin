@@ -13,6 +13,9 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   that registers `marvin lsp` for `.marv` files: `/plugin marketplace add Jamination/Marvin`, then
   `/plugin install marvin-lsp@marvin`. The `.lsp.json` at the root of the repository alone did not
   register the server with Claude Code.
+- A Google Antigravity plugin (`editors/antigravity`, `agy plugin install <dir>`): a hook tells
+  the agent the new errors and warnings of `marvin check` after a `.marv` file changes, and its
+  rules name the `marvin query` commands. Antigravity plugins cannot register a language server.
 
 ### Changed
 - docs/AGENTS_TEMPLATE.md tells an agent to find definitions and references with the LSP tool

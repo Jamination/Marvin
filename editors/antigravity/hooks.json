@@ -1,0 +1,11 @@
+{
+  "marvin-diagnostics": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 hooks/diagnostics.py",
+        "timeout": 15
+      }
+    ]
+  }
+}
