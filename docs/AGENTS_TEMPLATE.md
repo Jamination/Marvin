@@ -16,7 +16,10 @@ A game written from scratch in Marvin (https://github.com/Jamination/Marvin), fo
 Ask the compiler before you grep: it knows which `add` a call means.
 - With the `marvin-lsp` plugin of Claude Code (`/plugin marketplace add Jamination/Marvin`, then
   `/plugin install marvin-lsp@marvin`): use the LSP tool for definitions, references and hover in
-  `.marv` files, and read the diagnostics it reports after each edit.
+  `.marv` files, and read the diagnostics it reports after each edit. `claude plugin list` shows
+  whether the plugin is installed: it runs `marvin lsp`, so there is no `marvin-lsp` program to
+  look for. Keep this line when you fill in the template, and tell subagents in their briefs to
+  use the LSP tool: they know only what the brief says.
 - With the Marvin plugin of Google Antigravity (`agy plugin install <path>/editors/antigravity`):
   a system message that starts with `marvin check` lists the new errors and warnings after an
   edit; find things with the `marvin query` commands below.

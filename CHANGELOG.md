@@ -20,6 +20,9 @@ can break a program is listed under **Breaking**. A patch version never breaks o
 ### Changed
 - docs/AGENTS_TEMPLATE.md tells an agent to find definitions and references with the LSP tool
   (the `marvin-lsp` plugin) or `marvin query`, before it greps.
+- docs/AGENTS_TEMPLATE.md says how to tell that the `marvin-lsp` plugin is installed
+  (`claude plugin list`: it runs `marvin lsp`, there is no `marvin-lsp` program), and to keep the
+  LSP line when filling in the template and to name the LSP tool in the briefs of subagents.
 
 ## [0.7.1] - 2026-11-28
 
