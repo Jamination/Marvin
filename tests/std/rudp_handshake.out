@@ -1,0 +1,27 @@
+connecting: RudpConnecting true
+connected: RudpConnected 1 1 code 42 peers 1 same id true channels 2 mtu 1200
+short connect: (0, 0, -1) 0
+challenge: 31 <= 64: true type true salt echoed true peers 1
+forged cookie: (0, 0, -1) invalid 1 peers 1
+cookie from elsewhere: (0, 0, -1) peers 1
+cookie with another salt: (0, 0, -1) peers 1
+short response: (0, 0, -1) peers 1
+response: 38 <= 64: true type true peers 2 connects 2
+repeated response: 38 same id true peers 2 connects 2
+full: 16 type true reason 1 peers 2
+room: 1 after one rotation: true after two: false
+version: 16 type true reason 2 <= 64: true
+other protocol: (0, 0, -1)
+forged rejects: RudpConnecting 0
+reject: 1 RudpRejected 2
+still connecting: RudpConnecting 1
+no answer: 2 RudpTimeout
+refuse_incoming: (0, 0, -1) 0
+accept lost: RudpConnecting server peers 1
+after retry: RudpConnected server peers 1 connects 1 1
+send after disconnect: false RudpDisconnecting
+graceful: delivered first 1 1 RudpRemote 31 / 1 RudpLocal peers 0
+again: RudpConnected 2 2
+now: RudpFree
+abrupt: 2 RudpRemote 32 / 1 peers 0
+destroyed client: RudpRemote 0

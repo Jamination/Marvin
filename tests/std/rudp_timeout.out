@@ -1,0 +1,8 @@
+connected: RudpConnected 1 1
+idle 30 s: RudpConnected RudpConnected pings: true rtt about 10 ms: true
+dead link: 1 RudpTimeout 1 RudpTimeout after 1.5 to 2 s (the last word heard was up to a ping interval before): true true peers 0
+again: RudpConnected 2 2 message 1
+one-way dead: 2 RudpTimeout 2 RudpTimeout within 2.2 s: true true
+connected: RudpConnected 1
+server still has it: 1
+started over: RudpConnected old one dropped: 1 RudpRemote peers 1

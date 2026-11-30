@@ -1,0 +1,120 @@
+// std.rudp reliable channels on the in-memory network: thousands of messages of random sizes
+// (1 byte to 200 KiB) both ways on four channels, through a clean link and through links that
+// lose 5% and 20% of the datagrams while duplicating and reordering others; every message must
+// arrive once, byte for byte, in order within its channel. rudp_send's back-pressure (false
+// when the queue is full) is respected by sending again later.
+use std.rudp
+use std.net
+use "rudp/harness.marv"
+
+const CHANS = 4
+const MAX_LEN = 200 * 1024
+
+struct Side {
+    seed: u64               // the stream this side receives
+    want: i64               // messages per channel it expects
+    next: [CHANS]i64        // next index expected per channel
+    bad: i64
+    got: i64
+    scratch: []u8
+    peer: *RudpPeer
+    connected: bool
+}
+
+fn on_event(s: *Side, h: *RudpHost, ev: *RudpEvent) {
+    match ev.kind {
+        RudpConnect => {
+            s.peer = ev.peer
+            s.connected = true
+        }
+        RudpReceive => {
+            c := ev.channel
+            if ev.flags != RUDP_RELIABLE || c < 0 || c >= CHANS || s.next[c] >= s.want || !msg_ok(ev.data, s.seed, c, s.next[c], MAX_LEN, s.scratch) {
+                s.bad += 1
+            }
+            s.next[c] += 1
+            s.got += 1
+        }
+        RudpDisconnect => {
+            print("unexpected disconnect", ev.reason)
+            s.connected = false
+        }
+        _ => {}
+    }
+}
+
+// sends what the queue takes of the stream `seed` (n messages per channel), from where it
+// stopped; bufs[c] holds the next message of channel c once it is made
+struct Feed {
+    seed: u64
+    n: i64
+    sent: [CHANS]i64
+    made: [CHANS]i64        // index of the message in bufs[c], -1: none
+    bufs: [CHANS][]u8
+    refused: i64
+}
+
+fn feed_new(seed: u64, n: i64) -> Feed {
+    f := Feed{seed: seed, n: n}
+    for c in 0..CHANS {
+        f.made[c] = -1
+        f.bufs[c] = alloc[u8](MAX_LEN)
+    }
+    return f
+}
+
+fn feed(p: *RudpPeer, f: *Feed) {
+    for c in 0..CHANS {
+        while f.sent[c] < f.n {
+            ln := msg_len(f.seed, c, f.sent[c], MAX_LEN)
+            if f.made[c] != f.sent[c] {
+                msg_fill(f.bufs[c][..ln], f.seed, c, f.sent[c])
+                f.made[c] = f.sent[c]
+            }
+            if !rudp_send(p, c, RUDP_RELIABLE, f.bufs[c][..ln]) {
+                f.refused += 1
+                break
+            }
+            f.sent[c] += 1
+        }
+    }
+}
+
+fn scenario(name: str, loss: f64, dup: f64, reorder: f64, n_up: i64, n_down: i64) {
+    net := rudp_net(4)
+    base := rudp_config()
+    base.seed = 11
+    srv := mk_host(net, 1, 7777, 4, CHANS, lossy(base, loss, dup, reorder, 10, 101))
+    cli := mk_host(net, 2, 0, 1, CHANS, lossy(base, loss, dup, reorder, 10, 202))
+    up := Side{seed: 0x1234, want: n_up, scratch: alloc[u8](MAX_LEN)}
+    down := Side{seed: 0x9876, want: n_down, scratch: alloc[u8](MAX_LEN)}
+    p := rudp_connect(cli, srv.addr, 0)
+    fu := feed_new(up.seed, n_up)
+    fd := feed_new(down.seed, n_down)
+    ms := 0
+    while ms < 900_000 && (up.got < CHANS * n_up || down.got < CHANS * n_down) {
+        net.now += MS_NS
+        ms += 1
+        drain(srv, &up, on_event)
+        drain(cli, &down, on_event)
+        if down.connected {
+            feed(p, &fu)
+        }
+        if up.connected {
+            feed(up.peer, &fd)
+        }
+    }
+    print(name, "up:", up.got, "bad", up.bad, "down:", down.got, "bad", down.bad,
+        "in order:", up.next == [CHANS]i64{n_up, n_up, n_up, n_up} && down.next == [CHANS]i64{n_down, n_down, n_down, n_down})
+    print(name, "resent", p.stats.resent > 0 || loss == 0.0, "lost counted", p.stats.packets_lost > 0 || loss == 0.0,
+        "loss estimate", if loss == 0.0 { p.stats.loss == 0.0 } else { p.stats.loss > 0.0 }, "back-pressure seen", fu.refused > 0,
+        "within", ms < 900_000)
+    rudp_host_destroy(cli)
+    rudp_host_destroy(srv)
+}
+
+fn main() {
+    scenario("clean", 0.0, 0.0, 0.0, 600, 250)
+    scenario("loss5", 5.0, 2.0, 5.0, 600, 250)
+    scenario("loss20", 20.0, 5.0, 10.0, 600, 250)
+}

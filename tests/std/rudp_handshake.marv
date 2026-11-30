@@ -1,0 +1,268 @@
+// std.rudp handshake on the in-memory network: a connection, what a server answers to spoofed
+// and malformed requests (never more bytes than it was sent, nothing allocated before the
+// address is proven), cookies bound to the address and to time, version mismatch, a full
+// server, no answer at all, refused incoming connections, a lost ACCEPT, and the two ways to
+// disconnect.
+use std.rudp
+use std.net
+use "rudp/harness.marv"
+
+struct Log {
+    received: i64
+    connects: i64
+    disconnects: i64
+    last_reason: RudpReason
+    last_code: u32
+    last_peer: *RudpPeer
+}
+
+fn on_event(l: *Log, h: *RudpHost, ev: *RudpEvent) {
+    match ev.kind {
+        RudpConnect => {
+            l.connects += 1
+            l.last_code = ev.code
+            l.last_peer = ev.peer
+        }
+        RudpReceive => {
+            l.received += 1
+        }
+        RudpDisconnect => {
+            l.disconnects += 1
+            l.last_reason = ev.reason
+            l.last_code = ev.code
+            l.last_peer = ev.peer
+        }
+        _ => {}
+    }
+}
+
+fn run(net: *RudpNet, hosts: []*RudpHost, logs: []*Log, ms: i64) {
+    for _ in 0..ms {
+        net.now += MS_NS
+        for i in 0..len(hosts) {
+            drain(hosts[i], logs[i], on_event)
+        }
+    }
+}
+
+// what the server sent to `to` since the last call: (datagrams, bytes of the largest, type of the last)
+fn answers(net: *RudpNet, to: Addr) -> (i64, i64, i64) {
+    buf: [2048]u8
+    n := 0
+    big := 0
+    t := -1
+    loop {
+        ln, _, dst := rudp_net_recv(net, buf[..])
+        if ln < 0 {
+            break
+        }
+        if dst == to {
+            n += 1
+            big = max(big, ln)
+            t = i64(buf[0])
+        }
+    }
+    return (n, big, t)
+}
+
+// a cookie for `from`, then `rotations` rotations of the secret `gap_ms` apart, then the
+// RESPONSE with that cookie: was a peer made? (it is removed again)
+fn try_late(net: *RudpNet, srv: *RudpHost, sl: *Log, from: Addr, rotations: i64, gap_ms: i64) -> bool {
+    d: [64]u8
+    buf: [2048]u8
+    _, _, _ = answers(net, from)                                // (forget older datagrams)
+    hs(d[..], 0x80, RUDP_VERSION, 123)
+    rudp_net_send(net, from, srv.addr, d[..])
+    run(net, []*RudpHost{srv}, []*Log{sl}, 1)
+    ln, _, _ := rudp_net_recv(net, buf[..])
+    assert ln == 31
+    r: [64]u8
+    hs(r[..], 0x82, RUDP_VERSION, 123)
+    for i in 0..16 { r[15 + i] = buf[15 + i] }
+    put16(r[..], 31, 1200)
+    r[33] = 2
+    put32(r[..], 38, 1 << 20)
+    put32(r[..], 42, 16384)
+    for _ in 0..rotations {
+        net.now += gap_ms * MS_NS
+        hs(d[..], 0x80, RUDP_VERSION, 1)
+        rudp_net_send(net, ipv4(1, 1, 1, 1, 1), srv.addr, d[..])   // any request rotates a due secret
+        run(net, []*RudpHost{srv}, []*Log{sl}, 1)
+        rudp_net_recv(net, buf[..])
+    }
+    peers := srv.stats.peers
+    rudp_net_send(net, from, srv.addr, r[..])
+    run(net, []*RudpHost{srv}, []*Log{sl}, 1)
+    rudp_net_recv(net, buf[..])
+    made := srv.stats.peers > peers
+    if made {
+        rudp_disconnect_now(sl.last_peer, 0)
+    }
+    return made
+}
+
+fn main() {
+    net := rudp_net(8)
+    net.keep = true
+    cfg := rudp_config()
+    cfg.seed = 5
+    cfg.cookie_ms = 1000
+    srv := mk_host(net, 1, 9000, 2, 2, cfg)
+    sl := Log{}
+    // ---- a normal connection
+    cli := mk_host(net, 2, 0, 1, 2, cfg)
+    cl := Log{}
+    p := rudp_connect(cli, srv.addr, 42)
+    print("connecting:", p.state, rudp_connect(cli, srv.addr, 1) == nil)
+    run(net, []*RudpHost{srv, cli}, []*Log{&sl, &cl}, 20)
+    print("connected:", p.state, cl.connects, sl.connects, "code", sl.last_code, "peers", srv.stats.peers,
+        "same id", sl.last_peer.conn_id == p.conn_id && p.conn_id != 0, "channels", p.channels, "mtu", p.mtu)
+
+    // ---- spoofed and malformed requests from an address that is no host (its answers are kept)
+    fake := ipv4(66, 6, 6, 6, 4444)
+    d: [100]u8
+    sent0 := srv.stats.bytes_sent
+    hs(d[..], 0x80, RUDP_VERSION, 77)
+    rudp_net_send(net, fake, srv.addr, d[..40])                 // too short: no answer
+    run(net, []*RudpHost{srv}, []*Log{&sl}, 2)
+    print("short connect:", answers(net, fake), srv.stats.bytes_sent - sent0)
+    rudp_net_send(net, fake, srv.addr, d[..64])                 // a proper CONNECT: a smaller CHALLENGE
+    run(net, []*RudpHost{srv}, []*Log{&sl}, 2)
+    buf: [2048]u8
+    ln, _, _ := rudp_net_recv(net, buf[..])
+    print("challenge:", ln, "<= 64:", ln <= 64, "type", i64(buf[0]) == 0x81, "salt echoed", get64(buf[..], 7) == 77, "peers", srv.stats.peers)
+    cookie := buf[15..31]
+    // RESPONSE with a forged cookie: dropped, nothing allocated, no answer
+    resp: [64]u8
+    hs(resp[..], 0x82, RUDP_VERSION, 77)
+    for i in 0..16 { resp[15 + i] = u8(i) }
+    put16(resp[..], 31, 1200)
+    resp[33] = 2
+    put32(resp[..], 38, 1 << 20)
+    put32(resp[..], 42, 16384)
+    inv := srv.stats.invalid
+    rudp_net_send(net, fake, srv.addr, resp[..])
+    run(net, []*RudpHost{srv}, []*Log{&sl}, 2)
+    print("forged cookie:", answers(net, fake), "invalid", srv.stats.invalid - inv, "peers", srv.stats.peers)
+    // the real cookie from another address: bound to the address
+    for i in 0..16 { resp[15 + i] = cookie[i] }
+    other := ipv4(66, 6, 6, 7, 4444)
+    rudp_net_send(net, other, srv.addr, resp[..])
+    run(net, []*RudpHost{srv}, []*Log{&sl}, 2)
+    print("cookie from elsewhere:", answers(net, other), "peers", srv.stats.peers)
+    // a different salt with the same cookie: bound to the salt
+    put64(resp[..], 7, 78)
+    rudp_net_send(net, fake, srv.addr, resp[..])
+    run(net, []*RudpHost{srv}, []*Log{&sl}, 2)
+    print("cookie with another salt:", answers(net, fake), "peers", srv.stats.peers)
+    put64(resp[..], 7, 77)
+    // the real cookie, too short a RESPONSE: dropped
+    rudp_net_send(net, fake, srv.addr, resp[..50])
+    run(net, []*RudpHost{srv}, []*Log{&sl}, 2)
+    print("short response:", answers(net, fake), "peers", srv.stats.peers)
+    // the real cookie from its address: accepted, ACCEPT smaller than the RESPONSE; again: the same ACCEPT
+    rudp_net_send(net, fake, srv.addr, resp[..])
+    run(net, []*RudpHost{srv}, []*Log{&sl}, 2)
+    ln, _, _ = rudp_net_recv(net, buf[..])
+    id1 := get64(buf[..], 15)
+    print("response:", ln, "<= 64:", ln <= 64, "type", i64(buf[0]) == 0x83, "peers", srv.stats.peers, "connects", sl.connects)
+    rudp_net_send(net, fake, srv.addr, resp[..])
+    run(net, []*RudpHost{srv}, []*Log{&sl}, 2)
+    ln, _, _ = rudp_net_recv(net, buf[..])
+    print("repeated response:", ln, "same id", get64(buf[..], 15) == id1, "peers", srv.stats.peers, "connects", sl.connects)
+    // the server is now full (2 peers): a third client is refused
+    _, _, _ = answers(net, fake)
+    hs(resp[..], 0x80, RUDP_VERSION, 99)
+    third := ipv4(66, 6, 6, 8, 1)
+    rudp_net_send(net, third, srv.addr, resp[..])
+    run(net, []*RudpHost{srv}, []*Log{&sl}, 2)
+    ln, _, _ = rudp_net_recv(net, buf[..])
+    hs(resp[..], 0x82, RUDP_VERSION, 99)
+    for i in 0..16 { resp[15 + i] = buf[15 + i] }
+    rudp_net_send(net, third, srv.addr, resp[..])
+    run(net, []*RudpHost{srv}, []*Log{&sl}, 2)
+    ln, _, _ = rudp_net_recv(net, buf[..])
+    print("full:", ln, "type", i64(buf[0]) == 0x84, "reason", buf[15], "peers", srv.stats.peers)
+    // a cookie stays valid through one rotation of the secret (cookie_ms 1000), not through two
+    rudp_disconnect_now(sl.last_peer, 0)                        // make room
+    late := ipv4(66, 6, 6, 9, 1)
+    print("room:", srv.stats.peers, "after one rotation:", try_late(net, srv, &sl, late, 1, 1200), "after two:", try_late(net, srv, &sl, late, 2, 1200))
+    // ---- version mismatch and protocol id
+    hs(resp[..], 0x80, RUDP_VERSION + 1, 5)
+    rudp_net_send(net, fake, srv.addr, resp[..])
+    run(net, []*RudpHost{srv}, []*Log{&sl}, 2)
+    ln, _, _ = rudp_net_recv(net, buf[..])
+    print("version:", ln, "type", i64(buf[0]) == 0x84, "reason", buf[15], "<= 64:", ln <= 64)
+    hs(resp[..], 0x80, RUDP_VERSION, 5)
+    put32(resp[..], 1, 0x12345678)
+    rudp_net_send(net, fake, srv.addr, resp[..])
+    run(net, []*RudpHost{srv}, []*Log{&sl}, 2)
+    print("other protocol:", answers(net, fake))
+    // a REJECT reaches a connecting client only with its salt, from the server it asked
+    cli2 := mk_host(net, 3, 0, 1, 2, cfg)
+    l2 := Log{}
+    p2 := rudp_connect(cli2, ipv4(10, 9, 9, 9, 1), 0)           // nobody there
+    rej: [16]u8
+    hs(rej[..], 0x84, RUDP_VERSION, p2.salt + 1)
+    rej[15] = 2
+    rudp_net_send(net, ipv4(10, 9, 9, 9, 1), cli2.addr, rej[..])
+    hs(rej[..], 0x84, RUDP_VERSION, p2.salt)
+    rudp_net_send(net, ipv4(10, 9, 9, 8, 1), cli2.addr, rej[..])
+    run(net, []*RudpHost{cli2}, []*Log{&l2}, 5)
+    print("forged rejects:", p2.state, l2.disconnects)
+    rudp_net_send(net, ipv4(10, 9, 9, 9, 1), cli2.addr, rej[..])
+    run(net, []*RudpHost{cli2}, []*Log{&l2}, 2)
+    print("reject:", l2.disconnects, l2.last_reason, l2.last_code)
+    // ---- nobody answers: a timeout after connect_timeout_ms
+    p2 = rudp_connect(cli2, ipv4(10, 9, 9, 9, 2), 0)
+    run(net, []*RudpHost{cli2}, []*Log{&l2}, 4900)
+    print("still connecting:", p2.state, l2.disconnects)
+    run(net, []*RudpHost{cli2}, []*Log{&l2}, 200)
+    print("no answer:", l2.disconnects, l2.last_reason)
+    // ---- a host that refuses incoming connections does not even answer
+    rcfg := cfg
+    rcfg.refuse_incoming = true
+    shy := mk_host(net, 4, 0, 4, 2, rcfg)
+    hs(resp[..], 0x80, RUDP_VERSION, 5)
+    rudp_net_send(net, fake, shy.addr, resp[..])
+    run(net, []*RudpHost{shy}, []*Log{&l2}, 2)
+    print("refuse_incoming:", answers(net, fake), shy.stats.challenges)
+
+    // ---- the ACCEPT is lost: the client asks again and gets the same answer
+    lcfg := cfg
+    lcfg.sim.enabled = true
+    lcfg.sim.seed = 3
+    srv2 := mk_host(net, 5, 9001, 4, 2, lcfg)
+    l3 := Log{}
+    cli3 := mk_host(net, 6, 0, 1, 2, cfg)
+    l4 := Log{}
+    p3 := rudp_connect(cli3, srv2.addr, 7)
+    run(net, []*RudpHost{cli3}, []*Log{&l4}, 1)               // CONNECT
+    run(net, []*RudpHost{srv2}, []*Log{&l3}, 1)               // CHALLENGE
+    run(net, []*RudpHost{cli3}, []*Log{&l4}, 1)               // RESPONSE
+    srv2.cfg.sim.loss_pct = 100.0
+    run(net, []*RudpHost{srv2}, []*Log{&l3}, 1)               // the peer is made, its ACCEPT lost
+    srv2.cfg.sim.loss_pct = 0.0
+    print("accept lost:", p3.state, "server peers", srv2.stats.peers)
+    run(net, []*RudpHost{srv2, cli3}, []*Log{&l3, &l4}, 600)
+    print("after retry:", p3.state, "server peers", srv2.stats.peers, "connects", l3.connects, l4.connects)
+
+    // ---- graceful disconnect: both sides told, with the code; disconnect_now: only the other side
+    rudp_send(p3, 0, RUDP_RELIABLE, "last words")
+    rudp_disconnect(p3, 31)
+    print("send after disconnect:", rudp_send(p3, 0, RUDP_RELIABLE, "more"), p3.state)
+    run(net, []*RudpHost{srv2, cli3}, []*Log{&l3, &l4}, 100)
+    print("graceful:", "delivered first", l3.received, l3.disconnects, l3.last_reason, l3.last_code, "/", l4.disconnects, l4.last_reason, "peers", srv2.stats.peers)
+    p3 = rudp_connect(cli3, srv2.addr, 8)
+    run(net, []*RudpHost{srv2, cli3}, []*Log{&l3, &l4}, 50)
+    print("again:", p3.state, l3.connects, l4.connects)
+    rudp_disconnect_now(p3, 32)
+    print("now:", p3.state)
+    run(net, []*RudpHost{srv2, cli3}, []*Log{&l3, &l4}, 50)
+    print("abrupt:", l3.disconnects, l3.last_reason, l3.last_code, "/", l4.disconnects, "peers", srv2.stats.peers)
+    rudp_host_destroy(cli)
+    run(net, []*RudpHost{srv}, []*Log{&sl}, 5)
+    print("destroyed client:", sl.last_reason, srv.stats.peers)
+    rudp_host_destroy(srv)
+    rudp_host_destroy(srv2)
+}

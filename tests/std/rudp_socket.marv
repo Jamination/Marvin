@@ -1,0 +1,143 @@
+// std.rudp over real UDP sockets on the loopback interface, with the real clock: a server and a
+// client in one thread, waiting on both sockets with poll (rudp_socket), exchanging reliable
+// messages of random sizes and sequenced messages through the link simulator (10% loss,
+// duplication, reordering, 5 ms latency on each side), then a graceful disconnect.
+use std.rudp
+use std.net
+use "rudp/harness.marv"
+
+const MAX_LEN = 50000
+const N = 150
+
+struct Rx {
+    next: i64
+    got: i64
+    bad: i64
+    seq_last: i64
+    seq_got: i64
+    connected: bool
+    gone: bool
+    reason: RudpReason
+    scratch: []u8
+    peer: *RudpPeer
+}
+
+fn on_event(r: *Rx, h: *RudpHost, ev: *RudpEvent) {
+    match ev.kind {
+        RudpConnect => {
+            r.connected = true
+            r.peer = ev.peer
+        }
+        RudpReceive => {
+            if ev.flags == RUDP_SEQUENCED {
+                n := get32(ev.data, 0)
+                if n <= r.seq_last {
+                    r.bad += 1
+                }
+                r.seq_last = n
+                r.seq_got += 1
+            } else {
+                if !msg_ok(ev.data, 5, ev.channel, r.next, MAX_LEN, r.scratch) {
+                    r.bad += 1
+                }
+                r.next += 1
+                r.got += 1
+                // echo it back on channel 1
+                if !rudp_send(ev.peer, 1, RUDP_RELIABLE, ev.data) {
+                    r.bad += 1000
+                }
+            }
+        }
+        RudpDisconnect => {
+            r.gone = true
+            r.reason = ev.reason
+        }
+        _ => {}
+    }
+}
+
+struct Echo {
+    next: i64
+    bad: i64
+    scratch: []u8
+}
+
+fn on_echo(e: *Echo, h: *RudpHost, ev: *RudpEvent) {
+    if ev.kind == RudpReceive && ev.channel == 1 {
+        if !msg_ok(ev.data, 5, 0, e.next, MAX_LEN, e.scratch) {
+            e.bad += 1
+        }
+        e.next += 1
+    }
+}
+
+fn main() -> i64 {
+    cfg := lossy(rudp_config(), 10.0, 3.0, 5.0, 5, 1)
+    srv, ok := rudp_host_create(localhost4(0), 4, 2, cfg)
+    if !ok {
+        print("cannot bind:", error_text(io_error()))
+        return 1
+    }
+    ccfg := cfg
+    ccfg.sim.seed = 2
+    cli, ok2 := rudp_host_create(localhost4(0), 1, 2, ccfg)
+    assert ok2
+    print("bound:", fmt_ip(srv.addr), srv.addr.port > 0, rudp_socket(srv).fd != rudp_socket(cli).fd)
+    sr := Rx{scratch: alloc[u8](MAX_LEN), seq_last: -1}
+    cr := Rx{seq_last: -1}
+    ec := Echo{scratch: alloc[u8](MAX_LEN)}
+    p := rudp_connect(cli, srv.addr, 0)
+    items := []PollItem{PollItem{sock: rudp_socket(srv), want: POLL_READ}, PollItem{sock: rudp_socket(cli), want: POLL_READ}}
+    buf := alloc[u8](MAX_LEN)
+    sent := 0
+    seqs := 0
+    st: [4]u8
+    start := clock_ns()
+    polled := 0
+    ev: RudpEvent
+    while clock_ns() - start < 30_000_000_000 && (ec.next < N || seqs < 200) {
+        if poll(items, 2_000_000) > 0 {
+            polled += 1
+        }
+        drain(srv, &sr, on_event)
+        while rudp_service(cli, 0, &ev) {
+            if ev.kind == RudpConnect {
+                cr.connected = true
+            }
+            on_echo(&ec, cli, &ev)
+        }
+        if cr.connected {
+            while sent < N {
+                ln := msg_len(5, 0, sent, MAX_LEN)
+                msg_fill(buf[..ln], 5, 0, sent)
+                if !rudp_send(p, 0, RUDP_RELIABLE, buf[..ln]) {
+                    break
+                }
+                sent += 1
+            }
+            if seqs < 200 {
+                put32(st[..], 0, seqs)
+                rudp_send(p, 1, RUDP_SEQUENCED, st[..])
+                seqs += 1
+            }
+        }
+    }
+    print("connected:", cr.connected, sr.connected, "poll woke us:", polled > 0)
+    print("reliable:", sr.got, "in order and exact:", sr.next == N, "bad", sr.bad)
+    print("echoed back:", ec.next, "bad", ec.bad)
+    print("sequenced: bad", sr.bad, "some arrived:", sr.seq_got > 0, "resent:", p.stats.resent > 0, "rtt about 10 ms or more:", p.stats.rtt_ms >= 9.0)
+    rudp_disconnect(p, 77)
+    start = clock_ns()
+    local := false
+    while clock_ns() - start < 5_000_000_000 && !(sr.gone && local) {
+        drain(srv, &sr, on_event)
+        if rudp_service(cli, 1_000_000, &ev) && ev.kind == RudpDisconnect {
+            local = ev.reason == RudpLocal
+        }
+    }
+    print("disconnected:", sr.gone, sr.reason, local)
+    rudp_host_destroy(cli)
+    rudp_host_destroy(srv)
+    print("closed:", !close(rudp_socket(srv)), error_text(io_error()))
+    return 0
+}

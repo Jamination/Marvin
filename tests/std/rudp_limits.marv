@@ -1,0 +1,147 @@
+// std.rudp limits on the in-memory network: message sizes (own and the other side's), wrong
+// channels and flags, sending before the connection is made, broadcast, the per-peer send
+// queue as back-pressure, and a receiver that services rarely or not at all: the sender's
+// queue, window and memory stay bounded and everything still arrives in order.
+use std.rudp
+use std.net
+use "rudp/harness.marv"
+
+struct Rx {
+    got: i64
+    bytes: i64
+    next: [2]i64
+    bad: i64
+    sizes: Vec[i64]
+    peers: Vec[*RudpPeer]
+}
+
+fn on_event(r: *Rx, h: *RudpHost, ev: *RudpEvent) {
+    match ev.kind {
+        RudpConnect => r.peers.push(ev.peer)
+        RudpReceive => {
+            r.got += 1
+            r.bytes += len(ev.data)
+            r.sizes.push(len(ev.data))
+            if ev.channel < 2 && len(ev.data) >= 4 {
+                if get32(ev.data, 0) != r.next[ev.channel] {
+                    r.bad += 1
+                }
+                r.next[ev.channel] += 1
+            }
+        }
+        _ => {}
+    }
+}
+
+fn run(net: *RudpNet, hosts: []*RudpHost, rxs: []*Rx, ms: i64) {
+    for _ in 0..ms {
+        net.now += MS_NS
+        for i in 0..len(hosts) {
+            drain(hosts[i], rxs[i], on_event)
+        }
+    }
+}
+
+fn main() {
+    net := rudp_net(8)
+    cfg := rudp_config()
+    cfg.seed = 9
+    cfg.max_message = 300 * 1024
+    cfg.max_unreliable = 8000
+    srv := mk_host(net, 1, 7000, 8, 2, cfg)
+    // the client allows less in both directions and has a small send queue
+    ccfg := cfg
+    ccfg.max_message = 100 * 1024
+    ccfg.max_unreliable = 3000
+    ccfg.max_send_queue = 256 * 1024
+    cli := mk_host(net, 2, 0, 1, 3, ccfg)
+    srx := Rx{}
+    crx := Rx{}
+    p := rudp_connect(cli, srv.addr, 0)
+    print("before connected:", rudp_send(p, 0, RUDP_RELIABLE, "x"))
+    run(net, []*RudpHost{srv, cli}, []*Rx{&srx, &crx}, 20)
+    sp := srx.peers[0]
+    print("channels:", p.channels, sp.channels, "(the smaller count)")
+    big := alloc[u8](400 * 1024)
+    // wrong channel, wrong flags
+    print("channel 2:", rudp_send(p, 2, RUDP_RELIABLE, "x"), "channel -1:", rudp_send(p, -1, RUDP_RELIABLE, "x"))
+    print("flags 0:", rudp_send(p, 0, 0, "x"), "flags 3:", rudp_send(p, 0, RUDP_RELIABLE | RUDP_UNRELIABLE, "x"), "flags 8:", rudp_send(p, 0, 8, "x"))
+    // sizes: the client's own limit (100 KiB) and the server's (300 KiB); unreliable 3000 / 8000
+    print("client reliable 100 KiB:", rudp_send(p, 1, RUDP_RELIABLE, big[..100 * 1024]), "+1:", rudp_send(p, 1, RUDP_RELIABLE, big[..100 * 1024 + 1]))
+    print("server reliable to the client: 100 KiB (its limit):", rudp_send(sp, 1, RUDP_RELIABLE, big[..100 * 1024]), "+1:", rudp_send(sp, 1, RUDP_RELIABLE, big[..100 * 1024 + 1]))
+    print("client unreliable 3000:", rudp_send(p, 1, RUDP_UNRELIABLE, big[..3000]), "3001:", rudp_send(p, 1, RUDP_UNRELIABLE, big[..3001]),
+        "sequenced 3000:", rudp_send(p, 1, RUDP_SEQUENCED, big[..3000]))
+    print("server unreliable 3000:", rudp_send(sp, 1, RUDP_UNRELIABLE, big[..3000]), "3001:", rudp_send(sp, 1, RUDP_UNRELIABLE, big[..3001]))
+    print("empty messages:", rudp_send(p, 0, RUDP_RELIABLE, ""), rudp_send(p, 0, RUDP_UNRELIABLE, ""), rudp_send(p, 0, RUDP_SEQUENCED, ""))
+    srx.sizes.clear()
+    crx.sizes.clear()
+    run(net, []*RudpHost{srv, cli}, []*Rx{&srx, &crx}, 500)
+    sort(srx.sizes.items())
+    sort(crx.sizes.items())
+    print("server got:", srx.sizes[..], "client got:", crx.sizes[..])
+    // broadcast to several clients
+    c2 := mk_host(net, 3, 0, 1, 2, cfg)
+    c3 := mk_host(net, 4, 0, 1, 2, cfg)
+    r2 := Rx{}
+    r3 := Rx{}
+    rudp_connect(c2, srv.addr, 0)
+    rudp_connect(c3, srv.addr, 0)
+    run(net, []*RudpHost{srv, cli, c2, c3}, []*Rx{&srx, &crx, &r2, &r3}, 20)
+    p2 := srx.peers[1]
+    print("server reliable to a client allowing more: 300 KiB (the server's limit):", rudp_send(p2, 1, RUDP_RELIABLE, big[..300 * 1024]),
+        "+1:", rudp_send(p2, 1, RUDP_RELIABLE, big[..300 * 1024 + 1]))
+    run(net, []*RudpHost{srv, cli, c2, c3}, []*Rx{&srx, &crx, &r2, &r3}, 300)
+    print("arrived:", r2.sizes[..])
+    crx.got = 0
+    r2.got = 0
+    print("broadcast to:", rudp_broadcast(srv, 1, RUDP_RELIABLE, "news"), "too large for one of them:", rudp_broadcast(srv, 1, RUDP_RELIABLE, big[..200 * 1024]))
+    run(net, []*RudpHost{srv, cli, c2, c3}, []*Rx{&srx, &crx, &r2, &r3}, 200)
+    print("broadcast arrived:", crx.got, r2.got, r3.got)
+    rudp_host_destroy(c2)
+    rudp_host_destroy(c3)
+
+    // ---- back-pressure: the client sends 10 KB reliable messages as fast as its 256 KiB queue
+    // allows, the server services only every 200 ms, then not at all for 3 s, then normally
+    msg := alloc[u8](10000)
+    sent := 0
+    refused := 0
+    worst_queue := 0
+    worst_flight := 0
+    srx.next[0] = 0
+    srx.bad = 0
+    srx.got = 0
+    mem_at := 0
+    mem_after := 0
+    for ms in 0..12000 {
+        net.now += MS_NS
+        if ms < 9000 {
+            loop {
+                put32(msg, 0, sent)
+                if !rudp_send(p, 0, RUDP_RELIABLE, msg) {
+                    refused += 1
+                    break
+                }
+                sent += 1
+            }
+        }
+        worst_queue = max(worst_queue, p.stats.send_queue)
+        worst_flight = max(worst_flight, p.stats.in_flight)
+        drain(cli, &crx, on_event)
+        stalled := ms >= 4000 && ms < 7000
+        if (ms < 4000 && ms % 200 == 0) || (!stalled && ms >= 7000) {
+            drain(srv, &srx, on_event)
+        }
+        if ms == 5000 {
+            mem_at = rudp_memory(cli)
+        }
+        if ms == 6900 {
+            mem_after = rudp_memory(cli)
+        }
+    }
+    print("back-pressure:", refused > 0, "queue within its limit:", worst_queue <= 256 * 1024, "in flight within the window:", worst_flight <= 1024 * 1024 + 1200)
+    print("while stalled the client's memory stays:", mem_at == mem_after, "and the client is not timed out:", p.state)
+    print("everything arrived in order:", srx.got == sent, srx.next[0] == sent, "bad", srx.bad, "(sent", sent > 1000, ")")
+    print("server memory below 8 MiB:", rudp_memory(srv) < 8 << 20)
+    rudp_host_destroy(cli)
+    rudp_host_destroy(srv)
+}

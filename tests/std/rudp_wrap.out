@@ -1,0 +1,4 @@
+started near the top: true packet numbers wrapped: true
+reliable: 24000 in order and exact: true bad 0
+sequenced: bad 0 most arrived: true more than 2^16 sent: true
+fragment numbers wrapped (more than 64 on each channel): true resent true

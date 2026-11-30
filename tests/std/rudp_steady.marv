@@ -1,0 +1,75 @@
+// std.rudp allocates nothing per packet in steady state: a client and a server exchange game
+// traffic (30 Hz input, 20 Hz snapshots, chat, a 50 KB reliable transfer every 10 s) through a
+// lossy link for ten simulated minutes, serviced every 16 ms. After the first two minutes
+// neither host's memory nor the program's own arena grows any further.
+use std.rudp
+use std.net
+use "rudp/harness.marv"
+
+struct Count {
+    got: i64
+    big: i64
+    peer: *RudpPeer
+}
+
+fn on_event(c: *Count, h: *RudpHost, ev: *RudpEvent) {
+    match ev.kind {
+        RudpConnect => c.peer = ev.peer
+        RudpReceive => {
+            c.got += 1
+            if len(ev.data) == 50000 {
+                c.big += 1
+            }
+        }
+        _ => {}
+    }
+}
+
+fn main() {
+    net := rudp_net(2)
+    cfg := lossy(rudp_config(), 3.0, 1.0, 2.0, 30, 5)
+    cfg.seed = 8
+    srv := mk_host(net, 1, 7000, 8, 3, cfg)
+    ccfg := cfg
+    ccfg.sim.seed = 6
+    cli := mk_host(net, 2, 0, 1, 3, ccfg)
+    sc := Count{}
+    cc := Count{}
+    p := rudp_connect(cli, srv.addr, 0)
+    msg := alloc[u8](50000)
+    mem_srv := 0
+    mem_cli := 0
+    arena := 0
+    t := 0
+    for frame in 0..37500 {                     // 10 minutes of 16 ms frames
+        net.now += 16 * MS_NS
+        t += 16
+        drain(srv, &sc, on_event)
+        drain(cli, &cc, on_event)
+        if p.state == RudpConnected {
+            rudp_send(p, 1, RUDP_SEQUENCED, msg[..40])                      // input, every frame
+            if frame % 120 == 0 {
+                rudp_send(p, 0, RUDP_RELIABLE, msg[..80])                   // chat
+            }
+        }
+        if sc.peer != nil && sc.peer.state == RudpConnected {
+            if frame % 3 == 0 {
+                rudp_send(sc.peer, 1, RUDP_SEQUENCED, msg[..400 + (frame * 37) % 800])   // snapshot
+            }
+            if frame % 625 == 0 {
+                rudp_send(sc.peer, 2, RUDP_RELIABLE, msg)                   // a 50 KB transfer
+            }
+        }
+        if frame == 7500 {
+            mem_srv = rudp_memory(srv)
+            mem_cli = rudp_memory(cli)
+            arena = mem_used()
+        }
+    }
+    print("still connected:", p.state, sc.peer.state)
+    print("traffic:", sc.got > 30000, cc.got > 8000, "transfers:", cc.big, "lossy:", p.stats.packets_lost > 0)
+    print("server memory steady:", rudp_memory(srv) == mem_srv, "client memory steady:", rudp_memory(cli) == mem_cli,
+        "program arena steady:", mem_used() == arena)
+    rudp_host_destroy(cli)
+    rudp_host_destroy(srv)
+}

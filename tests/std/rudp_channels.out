@@ -1,0 +1,8 @@
+connected: RudpConnected
+big queued: true
+big: true arrived after true ms
+small: true bad 0 delivered before the big one: true worst delay below 1 s: true
+sequenced: bad 0 some lost or overtaken: true most arrived: true fragmented arrived: true
+unreliable: duplicates 0 some reordered: true some lost: true most arrived: true
+fragmented unreliable: bad 0 some lost whole: true most arrived: true
+duplicates dropped by the host: true

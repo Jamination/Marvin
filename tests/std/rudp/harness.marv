@@ -1,0 +1,95 @@
+// Shared pieces of the std.rudp tests (tests/std/rudp_*.marv): hosts on an in-memory network
+// with a fake clock, message contents that the receiver can recompute, and a loop that
+// services every host once per simulated millisecond.
+use std.rudp
+use std.net
+
+const MS_NS = 1_000_000
+
+// a host of `net` at 10.0.0.n:port (port 0: one is chosen)
+fn mk_host(net: *RudpNet, n: i64, port: i64, peers: i64, chans: i64, cfg: RudpConfig) -> *RudpHost {
+    c := cfg
+    c.net = net
+    h, ok := rudp_host_create(ipv4(10, 0, (n >> 8) & 255, n & 255, port), peers, chans, c)
+    assert ok, "rudp_host_create"
+    return h
+}
+
+// the length of message `idx` of channel `ch` in stream `seed`: mostly small, some large
+fn msg_len(seed: u64, ch: i64, idx: i64, max_len: i64) -> i64 {
+    r := rng(seed ^ (u64(ch) << 40) ^ u64(idx) * 0x9E3779B97F4A7C15)
+    k := range(&r, 0, 1000)
+    n := if k < 900 { range(&r, 1, 2001) } else if k < 990 { range(&r, 1, 20 * 1024 + 1) } else { range(&r, 1, max_len + 1) }
+    return min(n, max_len)
+}
+
+// fills `buf` with the content of message `idx` of channel `ch`
+fn msg_fill(buf: []u8, seed: u64, ch: i64, idx: i64) {
+    x := seed ^ (u64(ch) << 32) ^ (u64(idx) * 0x2545F4914F6CDD1D) | 1
+    for i in 0..len(buf) {
+        x ^= x << 13
+        x ^= x >> 7
+        x ^= x << 17
+        buf[i] = u8(x)
+    }
+}
+
+// the message is byte for byte message `idx` of channel `ch` (scratch: a buffer large enough)
+fn msg_ok(data: []u8, seed: u64, ch: i64, idx: i64, max_len: i64, scratch: []u8) -> bool {
+    n := msg_len(seed, ch, idx, max_len)
+    if len(data) != n {
+        return false
+    }
+    msg_fill(scratch[..n], seed, ch, idx)
+    return data == scratch[..n]
+}
+
+// a link with loss, duplication, reordering and latency (percentages)
+fn lossy(cfg: RudpConfig, loss: f64, dup: f64, reorder: f64, latency_ms: i64, seed: u64) -> RudpConfig {
+    c := cfg
+    c.sim.enabled = loss > 0.0 || dup > 0.0 || reorder > 0.0 || latency_ms > 0
+    c.sim.loss_pct = loss
+    c.sim.dup_pct = dup
+    c.sim.reorder_pct = reorder
+    c.sim.reorder_ms = 15
+    c.sim.latency_ms = latency_ms
+    c.sim.jitter_ms = if latency_ms > 0 { 3 } else { 0 }
+    c.sim.seed = seed
+    return c
+}
+
+// services a host until it has no event, handing each to f
+fn drain[C](h: *RudpHost, ctx: C, f: fn(C, *RudpHost, *RudpEvent)) {
+    ev: RudpEvent
+    while rudp_service(h, 0, &ev) {
+        f(ctx, h, &ev)
+    }
+}
+
+// big-endian fields of the wire format (docs/std/rudp.md)
+fn put16(d: []u8, at: i64, v: i64) {
+    d[at] = u8(v >> 8)
+    d[at + 1] = u8(v)
+}
+
+fn put32(d: []u8, at: i64, v: i64) {
+    put16(d, at, v >> 16)
+    put16(d, at + 2, v)
+}
+
+fn put64(d: []u8, at: i64, v: u64) {
+    put32(d, at, i64(v >> 32))
+    put32(d, at + 4, i64(v))
+}
+
+fn get16(d: []u8, at: i64) -> i64 { (i64(d[at]) << 8) | i64(d[at + 1]) }
+fn get32(d: []u8, at: i64) -> i64 { (get16(d, at) << 16) | get16(d, at + 2) }
+fn get64(d: []u8, at: i64) -> u64 { (u64(get32(d, at)) << 32) | u64(get32(d, at + 4)) }
+
+// the start of a handshake datagram: type, protocol id, version, salt
+fn hs(d: []u8, t: i64, version: i64, salt: u64) {
+    d[0] = u8(t)
+    put32(d, 1, RUDP_PROTOCOL_ID)
+    put16(d, 5, version)
+    put64(d, 7, salt)
+}

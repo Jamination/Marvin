@@ -1,0 +1,109 @@
+// std.rudp time-outs on the in-memory network: an idle connection stays up on keep-alive
+// pings; a link that goes dead ends it on both sides after timeout_ms; a link dead in one
+// direction ends it too (on one side by silence, on the other by unacknowledged data); a
+// client can connect again afterwards; a client that starts over from the same address
+// replaces its old connection.
+use std.rudp
+use std.net
+use "rudp/harness.marv"
+
+struct Log {
+    connects: i64
+    disconnects: i64
+    reason: RudpReason
+    at_ms: i64
+    now_ms: i64
+    got: i64
+    peer: *RudpPeer
+}
+
+fn on_event(l: *Log, h: *RudpHost, ev: *RudpEvent) {
+    match ev.kind {
+        RudpConnect => {
+            l.connects += 1
+            l.peer = ev.peer
+        }
+        RudpDisconnect => {
+            l.disconnects += 1
+            l.reason = ev.reason
+            l.at_ms = l.now_ms
+        }
+        RudpReceive => l.got += 1
+        _ => {}
+    }
+}
+
+fn run(net: *RudpNet, a: *RudpHost, la: *Log, b: *RudpHost, lb: *Log, ms: i64) {
+    for _ in 0..ms {
+        net.now += MS_NS
+        la.now_ms += 1
+        lb.now_ms += 1
+        drain(a, la, on_event)
+        drain(b, lb, on_event)
+    }
+}
+
+fn main() {
+    net := rudp_net(4)
+    cfg := rudp_config()
+    cfg.seed = 3
+    cfg.timeout_ms = 2000
+    cfg.sim.enabled = true
+    cfg.sim.latency_ms = 5
+    cfg.sim.seed = 1
+    srv := mk_host(net, 1, 7000, 4, 2, cfg)
+    ccfg := cfg
+    ccfg.sim.seed = 2
+    cli := mk_host(net, 2, 4000, 1, 2, ccfg)
+    sl := Log{}
+    cl := Log{}
+    p := rudp_connect(cli, srv.addr, 0)
+    run(net, srv, &sl, cli, &cl, 50)
+    print("connected:", p.state, sl.connects, cl.connects)
+    // idle for 30 s: pings keep it alive (about two per second each way)
+    sent := p.stats.packets_sent
+    run(net, srv, &sl, cli, &cl, 30000)
+    print("idle 30 s:", p.state, sl.peer.state, "pings:", p.stats.packets_sent - sent >= 50 && p.stats.packets_sent - sent <= 130, "rtt about 10 ms:", p.stats.rtt_ms >= 9.0 && p.stats.rtt_ms <= 12.0)
+    // the link dies both ways: both sides time out after 2 s
+    srv.cfg.sim.loss_pct = 100.0
+    cli.cfg.sim.loss_pct = 100.0
+    sl.now_ms = 0
+    cl.now_ms = 0
+    run(net, srv, &sl, cli, &cl, 3000)
+    print("dead link:", sl.disconnects, sl.reason, cl.disconnects, cl.reason, "after 1.5 to 2 s (the last word heard was up to a ping interval before):", sl.at_ms >= 1450 && sl.at_ms <= 2050, cl.at_ms >= 1450 && cl.at_ms <= 2050,
+        "peers", srv.stats.peers)
+    // the link comes back: connect again
+    srv.cfg.sim.loss_pct = 0.0
+    cli.cfg.sim.loss_pct = 0.0
+    p = rudp_connect(cli, srv.addr, 0)
+    run(net, srv, &sl, cli, &cl, 100)
+    rudp_send(p, 0, RUDP_RELIABLE, "hello again")
+    run(net, srv, &sl, cli, &cl, 100)
+    print("again:", p.state, sl.connects, cl.connects, "message", sl.got)
+    // dead from the client to the server only: the server hears nothing, the client's
+    // reliable data is never acknowledged
+    cli.cfg.sim.loss_pct = 100.0
+    rudp_send(p, 0, RUDP_RELIABLE, "into the void")
+    sl.now_ms = 0
+    cl.now_ms = 0
+    run(net, srv, &sl, cli, &cl, 3000)
+    print("one-way dead:", sl.disconnects, sl.reason, cl.disconnects, cl.reason, "within 2.2 s:", sl.at_ms <= 2200, cl.at_ms <= 2200)
+    cli.cfg.sim.loss_pct = 0.0
+    // the client starts over from the same address while the server still has its peer
+    p = rudp_connect(cli, srv.addr, 0)
+    run(net, srv, &sl, cli, &cl, 100)
+    print("connected:", p.state, srv.stats.peers)
+    cli.cfg.sim.loss_pct = 100.0
+    rudp_host_destroy(cli)                       // (its goodbye goes out directly: lost here too)
+    print("server still has it:", srv.stats.peers)
+    srv.cfg.sim.loss_pct = 0.0
+    net.keep = false
+    cli2 := mk_host(net, 2, 4000, 1, 2, cfg)
+    cl2 := Log{}
+    p2 := rudp_connect(cli2, srv.addr, 0)
+    before := sl.disconnects
+    run(net, srv, &sl, cli2, &cl2, 100)
+    print("started over:", p2.state, "old one dropped:", sl.disconnects - before, sl.reason, "peers", srv.stats.peers)
+    rudp_host_destroy(cli2)
+    rudp_host_destroy(srv)
+}

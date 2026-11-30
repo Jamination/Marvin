@@ -1,0 +1,18 @@
+before connected: false
+channels: 2 2 (the smaller count)
+channel 2: false channel -1: false
+flags 0: false flags 3: false flags 8: false
+client reliable 100 KiB: true +1: false
+server reliable to the client: 100 KiB (its limit): true +1: false
+client unreliable 3000: true 3001: false sequenced 3000: true
+server unreliable 3000: true 3001: false
+empty messages: true true true
+server got: [0, 0, 0, 3000, 3000, 102400] client got: [3000, 102400]
+server reliable to a client allowing more: 300 KiB (the server's limit): true +1: false
+arrived: [307200]
+broadcast to: 3 too large for one of them: 2
+broadcast arrived: 1 2 2
+back-pressure: true queue within its limit: true in flight within the window: true
+while stalled the client's memory stays: true and the client is not timed out: RudpConnected
+everything arrived in order: true true bad 0 (sent true )
+server memory below 8 MiB: true

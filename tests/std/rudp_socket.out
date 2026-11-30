@@ -1,0 +1,7 @@
+bound: 127.0.0.1 true true
+connected: true true poll woke us: true
+reliable: 150 in order and exact: true bad 0
+echoed back: 150 bad 0
+sequenced: bad 0 some arrived: true resent: true rtt about 10 ms or more: true
+disconnected: true RudpRemote true
+closed: true bad file descriptor

@@ -1,0 +1,329 @@
+// std.rudp against hostile input (in-memory network): while a client and a server keep a
+// session going, every datagram between them passes a relay that mutates many of them (bit
+// flips, cuts, splices, replays of old datagrams, duplicates), and an attacker sends the server
+// random datagrams, random handshake requests and well-formed DATA datagrams with the right
+// connection id and random frames. Nothing may crash or read out of bounds, memory must stay
+// bounded, and afterwards a new client must still connect and exchange data.
+// The number of hostile datagrams is the first argument (default 300000); tests/driver/
+// rudp_fuzz_memcheck.sh runs millions with MARVIN_CHECK_MEMORY=1.
+use std.rudp
+use std.net
+use "rudp/harness.marv"
+
+struct Count {
+    violations: i64
+    connects: i64
+    disconnects: i64
+    received: i64
+    peer: *RudpPeer
+}
+
+fn on_event(c: *Count, h: *RudpHost, ev: *RudpEvent) {
+    match ev.kind {
+        RudpConnect => {
+            c.connects += 1
+            c.peer = ev.peer
+        }
+        RudpDisconnect => {
+            c.disconnects += 1
+            if ev.reason == RudpViolation {
+                c.violations += 1
+            }
+        }
+        RudpReceive => c.received += 1
+        _ => {}
+    }
+}
+
+struct Fuzz {
+    r: Rng
+    old: [64][]u8           // earlier datagrams, for replays and splices
+    old_len: [64]i64
+    n_old: i64
+    sent: i64
+}
+
+fn remember(f: *Fuzz, d: []u8) {
+    i := f.n_old % 64
+    copy(f.old[i], d)
+    f.old_len[i] = len(d)
+    f.n_old += 1
+}
+
+// a mutated copy of d in out: its length
+fn mutate(f: *Fuzz, d: []u8, out: []u8) -> i64 {
+    n := len(d)
+    copy(out, d)
+    match range(&f.r, 0, 8) {
+        0 => {
+            for _ in 0..range(&f.r, 1, 4) {
+                if n > 0 {
+                    i := range(&f.r, 0, n)
+                    out[i] ^= u8(1 << range(&f.r, 0, 8))
+                }
+            }
+        }
+        1 => {
+            if n > 0 {
+                n = range(&f.r, 0, n)                       // cut
+            }
+        }
+        2 => {
+            for _ in 0..range(&f.r, 1, 8) {
+                if n > 0 {
+                    out[range(&f.r, 0, n)] = u8(next_u32(&f.r))
+                }
+            }
+        }
+        3 => {
+            if f.n_old > 0 {                                // splice an older datagram's tail
+                k := range(&f.r, 0, min(f.n_old, 64))
+                at := if n > 0 { range(&f.r, 0, n) } else { 0 }
+                m := min(f.old_len[k], len(out) - at)
+                copy(out[at..at + m], f.old[k][..m])
+                n = at + m
+            }
+        }
+        4 => {
+            if n > 23 {                                     // a field of the header or a frame set to an extreme
+                i := range(&f.r, 23, n)
+                out[i] = if f.r.chance(0.5) { 0xFF } else { 0 }
+                if i + 1 < n {
+                    out[i + 1] = out[i]
+                }
+            }
+        }
+        5 => {
+            if n < len(out) - 64 {                          // grow with garbage
+                m := range(&f.r, 1, 64)
+                for i in 0..m {
+                    out[n + i] = u8(next_u32(&f.r))
+                }
+                n += m
+            }
+        }
+        _ => {
+            if n > 9 {                                      // a random packet number
+                put32(out, 9, i64(next_u32(&f.r)))
+            }
+        }
+    }
+    return n
+}
+
+// a random datagram of one of the attacker's kinds, from `from`, into out: its length
+fn hostile(f: *Fuzz, out: []u8, conn: u64) -> i64 {
+    r := &f.r
+    k := range(r, 0, 10)
+    if k < 3 {
+        n := range(r, 0, 1400)                              // noise
+        for i in 0..n {
+            out[i] = u8(next_u32(r))
+        }
+        return n
+    }
+    if k < 5 {
+        n := range(r, 0, 120)                               // handshake-looking
+        for i in 0..n {
+            out[i] = u8(next_u32(r))
+        }
+        if n >= 7 {
+            hs(out, 0x80 + range(r, 0, 5), if r.chance(0.9) { RUDP_VERSION } else { range(r, 0, 4) }, next_u64(r))
+        }
+        return n
+    }
+    // DATA with the right connection id and random, mostly well-formed frames
+    out[0] = u8(if r.chance(0.8) { 0x10 } else { 0x11 })
+    put64(out, 1, if r.chance(0.95) { conn } else { next_u64(r) })
+    put32(out, 9, i64(next_u32(r)))
+    put32(out, 13, i64(next_u32(r)))
+    put32(out, 17, i64(next_u32(r)))
+    put16(out, 21, range(r, 0, 65536))
+    at := 23
+    for _ in 0..range(r, 0, 6) {
+        if at > 1000 {
+            break
+        }
+        t := if r.chance(0.97) { range(r, 1, 9) } else { range(r, 0, 256) }
+        if t == 9 && r.chance(0.95) {
+            t = 1                                           // (a DISCONNECT ends the session: rarely)
+        }
+        ch := if r.chance(0.9) { range(r, 0, 4) } else { range(r, 0, 256) }
+        seq := if r.chance(0.6) { range(r, 0, 4096) } else { range(r, 0, 65536) }
+        ln := if r.chance(0.95) { range(r, 0, 200) } else { range(r, 0, 65536) }
+        body := min(ln, 200)
+        out[at] = u8(t)
+        match t {
+            1 => {
+                at += 1
+            }
+            2 => {
+                n := if r.chance(0.9) { range(r, 0, 33) } else { range(r, 0, 256) }
+                out[at + 1] = u8(ch)
+                put16(out, at + 2, seq)
+                out[at + 4] = u8(n)
+                for i in 0..min(n, 32) {
+                    out[at + 5 + i] = u8(next_u32(r))
+                }
+                at += 5 + min(n, 32)
+            }
+            3, 7 => {
+                out[at + 1] = u8(ch)
+                put16(out, at + 2, seq)
+                put16(out, at + 4, ln)
+                at += 6 + body
+            }
+            5 => {
+                out[at + 1] = u8(ch)
+                put16(out, at + 2, ln)
+                at += 4 + body
+            }
+            4, 6, 8 => {
+                cnt := if r.chance(0.8) { range(r, 1, 70) } else { range(r, 0, 65536) }
+                idx := if r.chance(0.9) { range(r, 0, max(cnt, 1)) } else { range(r, 0, 65536) }
+                total := if r.chance(0.5) { cnt * range(r, 1, 1200) } else { range(r, 0, 2_000_000) }
+                out[at + 1] = u8(ch)
+                put16(out, at + 2, seq)
+                put16(out, at + 4, idx)
+                put16(out, at + 6, cnt)
+                put32(out, at + 8, total)
+                put16(out, at + 12, ln)
+                at += 14 + body
+            }
+            9 => {
+                put32(out, at + 1, i64(next_u32(r)))
+                at += 5
+            }
+            _ => {
+                at += 1
+            }
+        }
+    }
+    return min(at, len(out))
+}
+
+fn main() {
+    total := 300_000
+    a := args()
+    if len(a) > 1 {
+        n, ok := parse_i64(a[1])
+        if ok {
+            total = n
+        }
+    }
+    net := rudp_net(8)
+    net.keep = true
+    cfg := rudp_config()
+    cfg.seed = 99
+    cfg.max_memory = 8 << 20
+    cfg.max_recv_buffer = 1 << 20
+    cfg.timeout_ms = 3000
+    srv := mk_host(net, 1, 7000, 16, 4, cfg)
+    cli := mk_host(net, 2, 7001, 1, 4, cfg)
+    srv_relay := ipv4(10, 0, 1, 1, 7000)                   // the server as the client sees it
+    cli_relay := ipv4(10, 0, 1, 2, 7001)                   // the client as the server sees it
+    f := Fuzz{r: rng(12345)}
+    for i in 0..64 {
+        f.old[i] = alloc[u8](2048)
+    }
+    sc := Count{}
+    cc := Count{}
+    p := rudp_connect(cli, srv_relay, 0)
+    buf: [2048]u8
+    out: [2048]u8
+    msg := alloc[u8](20000)
+    mem_mid := 0
+    relayed := 0
+    mutated := 0
+    step := 0
+    reconnects := 0
+    accepted := 0
+    while f.sent < total {
+        step += 1
+        net.now += MS_NS
+        before := if sc.peer != nil { sc.peer.stats.packets_received } else { 0 }
+        drain(srv, &sc, on_event)
+        drain(cli, &cc, on_event)
+        // the relay: forwards what both sent, mutating a third of it, replaying some
+        loop {
+            n, from, to := rudp_net_recv(net, buf[..])
+            if n < 0 {
+                break
+            }
+            n = min(n, 2048)
+            if to != srv_relay && to != cli_relay {
+                continue                                    // the server answering the attacker
+            }
+            src := if to == srv_relay { cli_relay } else { srv_relay }
+            dst := if to == srv_relay { srv.addr } else { cli.addr }
+            relayed += 1
+            if f.r.chance(0.33) {
+                m := mutate(&f, buf[..n], out[..])
+                rudp_net_send(net, src, dst, out[..m])
+                mutated += 1
+                f.sent += 1
+            } else {
+                rudp_net_send(net, src, dst, buf[..n])
+            }
+            if f.r.chance(0.05) && f.n_old > 0 {
+                k := range(&f.r, 0, min(f.n_old, 64))
+                rudp_net_send(net, src, dst, f.old[k][..f.old_len[k]])   // a replay
+                f.sent += 1
+            }
+            remember(&f, buf[..n])
+        }
+        // the attacker
+        conn := if sc.peer != nil { sc.peer.conn_id } else { 0 }
+        for _ in 0..40 {
+            n := hostile(&f, out[..], conn)
+            from := if f.r.chance(0.5) { cli_relay } else { ipv4(i64(next_u32(&f.r) & 255), 1, 2, 3, range(&f.r, 1, 65536)) }
+            rudp_net_send(net, from, srv.addr, out[..n])
+            f.sent += 1
+        }
+        if sc.peer != nil {
+            accepted += sc.peer.stats.packets_received - before
+        }
+        // the client keeps talking; reconnects when the noise broke its connection
+        if p.state == RudpConnected {
+            ln := range(&f.r, 1, 20000)
+            rudp_send(p, range(&f.r, 0, 4), RUDP_RELIABLE, msg[..ln])
+            rudp_send(p, 1, RUDP_SEQUENCED, msg[..range(&f.r, 1, 3000)])
+            rudp_send(p, 2, RUDP_UNRELIABLE, msg[..range(&f.r, 1, 300)])
+        } else if p.state == RudpFree {
+            p = rudp_connect(cli, srv_relay, 0)
+            reconnects += 1
+        }
+        if sc.peer != nil && sc.peer.state == RudpConnected && step % 3 == 0 {
+            rudp_send(sc.peer, 0, RUDP_RELIABLE, msg[..range(&f.r, 1, 5000)])
+        }
+        if mem_mid == 0 && f.sent >= total / 2 {
+            mem_mid = rudp_memory(srv)
+        }
+    }
+    print("hostile datagrams:", f.sent >= total, "relayed:", relayed > 1000, "mutated:", mutated > 100)
+    print("server dropped as invalid or duplicate:", srv.stats.invalid + srv.stats.duplicates > total / 2, "buffers within max_memory:", srv.stats.memory <= 8 << 20)
+    print("memory bounded:", rudp_memory(srv) <= mem_mid + (4 << 20), rudp_memory(srv) < 24 << 20)
+    print("the session saw traffic:", sc.received > 0 && cc.received > 0)
+    // the server still works for a newcomer on a clean path
+    net.keep = false
+    c2 := mk_host(net, 3, 0, 1, 4, rudp_config())
+    k := Count{}
+    p2 := rudp_connect(c2, srv.addr, 5)
+    for _ in 0..200 {
+        net.now += MS_NS
+        drain(srv, &sc, on_event)
+        drain(c2, &k, on_event)
+        if p2.state == RudpConnected && k.received == 0 && p2.stats.messages_sent == 0 {
+            rudp_send(p2, 0, RUDP_RELIABLE, "still here?")
+        }
+        if sc.peer != nil && sc.peer.addr == c2.addr && sc.peer.stats.messages_received > 0 && sc.peer.stats.messages_sent == 0 {
+            rudp_send(sc.peer, 0, RUDP_RELIABLE, "yes")
+        }
+    }
+    print("afterwards a new client connects and talks:", p2.state, k.received)
+    eprint(fmt("accepted by the session's peer: ", accepted, " violations: ", sc.violations))
+    eprint(fmt("fuzz: ", f.sent, " hostile, ", relayed, " relayed, ", reconnects, " reconnects, server ", srv.stats, " memory ", rudp_memory(srv)))
+    rudp_host_destroy(c2)
+    rudp_host_destroy(cli)
+    rudp_host_destroy(srv)
+}

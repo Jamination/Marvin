@@ -1,0 +1,155 @@
+// std.rudp with 300 peers on one host (in-memory network, 1% loss, 20 ms latency): every
+// client sends a 30 Hz sequenced state and a reliable message twice a second, the server
+// broadcasts a 20 Hz sequenced snapshot and a reliable tick every second. Everything reliable
+// arrives, in order, from and to every client; most of the sequenced traffic arrives.
+use std.rudp
+use std.net
+use "rudp/harness.marv"
+
+const N = 300
+const STEP_MS = 5
+
+struct Server {
+    rel_next: [N]i64        // next reliable counter expected from each client
+    seq_got: [N]i64
+    bad: i64
+    connects: i64
+}
+
+struct Client {
+    peer: *RudpPeer
+    connected: bool
+    rel_next: i64
+    seq_got: i64
+    seq_last: i64
+    bad: i64
+}
+
+fn on_server(s: *Server, h: *RudpHost, ev: *RudpEvent) {
+    match ev.kind {
+        RudpConnect => {
+            ev.peer.user = i64(ev.code)          // the client's number, from rudp_connect
+            s.connects += 1
+        }
+        RudpReceive => {
+            c := ev.peer.user
+            if ev.flags == RUDP_RELIABLE {
+                if get32(ev.data, 0) != s.rel_next[c] || len(ev.data) != 40 {
+                    s.bad += 1
+                }
+                s.rel_next[c] += 1
+            } else {
+                s.seq_got[c] += 1
+            }
+        }
+        RudpDisconnect => s.bad += 1000
+        _ => {}
+    }
+}
+
+fn on_client(c: *Client, h: *RudpHost, ev: *RudpEvent) {
+    match ev.kind {
+        RudpConnect => c.connected = true
+        RudpReceive => {
+            n := get32(ev.data, 0)
+            if ev.flags == RUDP_RELIABLE {
+                if n != c.rel_next {
+                    c.bad += 1
+                }
+                c.rel_next += 1
+            } else {
+                if n <= c.seq_last || len(ev.data) != 600 {
+                    c.bad += 1
+                }
+                c.seq_last = n
+                c.seq_got += 1
+            }
+        }
+        RudpDisconnect => c.bad += 1000
+        _ => {}
+    }
+}
+
+fn main() {
+    net := rudp_net(N + 1)
+    cfg := lossy(rudp_config(), 1.0, 0.0, 0.0, 10, 7)
+    cfg.seed = 17
+    srv := mk_host(net, 1, 7000, N + 20, 2, cfg)
+    clients := alloc[*RudpHost](N)
+    cs := alloc[Client](N)
+    for i in 0..N {
+        c := cfg
+        c.sim.seed = u64(100 + i)
+        clients[i] = mk_host(net, 2 + i, 0, 1, 2, c)
+        cs[i].seq_last = -1
+        cs[i].peer = rudp_connect(clients[i], srv.addr, u32(i))
+    }
+    st := Server{}
+    msg: [600]u8
+    rel_sent := alloc[i64](N)
+    srv_rel := 0
+    srv_seq := 0
+    t := 0
+    for step in 0..1400 {
+        net.now += STEP_MS * MS_NS
+        t += STEP_MS
+        drain(srv, &st, on_server)
+        sending := t >= 1000 && t < 6000
+        if sending && t % 50 == 0 {
+            put32(msg[..], 0, srv_seq)
+            rudp_broadcast(srv, 1, RUDP_SEQUENCED, msg[..600])
+            srv_seq += 1
+        }
+        if sending && t % 1000 == 0 {
+            put32(msg[..], 0, srv_rel)
+            assert rudp_broadcast(srv, 0, RUDP_RELIABLE, msg[..20]) == N
+            srv_rel += 1
+        }
+        for i in 0..N {
+            drain(clients[i], &cs[i], on_client)
+            if sending && cs[i].connected {
+                if (t / STEP_MS + i) % 7 == 0 {
+                    put32(msg[..], 0, t)
+                    rudp_send(cs[i].peer, 1, RUDP_SEQUENCED, msg[..100])
+                }
+                if (t + i * 5) % 500 == 0 {
+                    put32(msg[..], 0, rel_sent[i])
+                    assert rudp_send(cs[i].peer, 0, RUDP_RELIABLE, msg[..40])
+                    rel_sent[i] += 1
+                }
+            }
+        }
+    }
+    all_rel := true
+    seq_min := 1 << 40
+    for i in 0..N {
+        all_rel = all_rel && st.rel_next[i] == rel_sent[i] && rel_sent[i] == 10
+        seq_min = min(seq_min, st.seq_got[i])
+    }
+    c_rel := true
+    c_seq_min := 1 << 40
+    c_bad := 0
+    for i in 0..N {
+        c_rel = c_rel && cs[i].rel_next == srv_rel
+        c_seq_min = min(c_seq_min, cs[i].seq_got)
+        c_bad += cs[i].bad
+    }
+    print("connected:", st.connects, srv.stats.peers)
+    print("server: all reliable from every client:", all_rel, "bad", st.bad, "sequenced from each, at least 90%:", seq_min * 100 >= 90 * 142, seq_min <= 143)
+    print("clients: all reliable ticks:", c_rel, srv_rel, "bad", c_bad, "snapshots to each, at least 90%:", c_seq_min * 100 >= 90 * srv_seq)
+    for i in 0..N {
+        rudp_disconnect(cs[i].peer, 0)
+    }
+    for _ in 0..200 {
+        net.now += STEP_MS * MS_NS
+        drain(srv, &st, on_server)
+        for i in 0..N {
+            drain(clients[i], &cs[i], on_client)
+        }
+    }
+    print("after all disconnected:", srv.stats.peers, "server memory below 16 MiB:", rudp_memory(srv) < 16 << 20)
+    for i in 0..N {
+        rudp_host_destroy(clients[i])
+    }
+    rudp_host_destroy(srv)
+}

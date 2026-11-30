@@ -1,0 +1,191 @@
+// std.rudp channel kinds on the in-memory network: independent reliable channels (a large
+// message held up by loss on one does not delay small messages on another), sequenced
+// messages (never older than the newest delivered, never twice), unreliable messages (at most
+// once, unordered), and fragmented unreliable / sequenced messages (byte for byte, or lost as
+// a whole).
+use std.rudp
+use std.net
+use "rudp/harness.marv"
+
+const BIG = 200 * 1024
+
+struct Rx {
+    big_at: i64             // ms the big message arrived (-1: not yet)
+    big_ok: bool
+    small_before_big: i64   // small messages on channel 1 delivered while the big one was incomplete
+    small_next: i64
+    small_bad: i64
+    small_max_delay: i64
+    seq_last: [4]i64
+    seq_got: [4]i64
+    seq_bad: i64
+    seen: Vec[bool]         // unreliable counters seen
+    unrel_got: i64
+    unrel_dup: i64
+    unrel_reordered: i64
+    unrel_last: i64
+    frag_got: [4]i64
+    frag_bad: i64
+    now_ms: i64
+    peer: *RudpPeer
+    scratch: []u8
+}
+
+fn counter(d: []u8) -> i64 { get32(d, 0) }
+
+fn on_event(r: *Rx, h: *RudpHost, ev: *RudpEvent) {
+    if ev.kind == RudpConnect {
+        r.peer = ev.peer
+        return
+    }
+    if ev.kind != RudpReceive {
+        return
+    }
+    d := ev.data
+    match ev.channel {
+        0 => {
+            msg_fill(r.scratch[..BIG], 1, 0, 0)
+            r.big_ok = d == r.scratch[..BIG]
+            r.big_at = r.now_ms
+        }
+        1 => {
+            // small reliable: counter, then the ms it was sent
+            if ev.flags != RUDP_RELIABLE || counter(d) != r.small_next {
+                r.small_bad += 1
+            }
+            r.small_next += 1
+            r.small_max_delay = max(r.small_max_delay, r.now_ms - get32(d, 4))
+            if r.big_at < 0 {
+                r.small_before_big += 1
+            }
+        }
+        2 => {
+            // sequenced, small and fragmented: always newer than the last one, intact
+            k := if len(d) > 1000 { 1 } else { 0 }
+            c := counter(d)
+            if ev.flags != RUDP_SEQUENCED || c <= r.seq_last[k] {
+                r.seq_bad += 1
+            }
+            if k == 1 {
+                msg_fill(r.scratch[..len(d) - 4], 2, 2, c)
+                if d[4..] != r.scratch[..len(d) - 4] {
+                    r.seq_bad += 1
+                }
+            }
+            r.seq_last[k] = max(c, r.seq_last[k])
+            r.seq_got[k] += 1
+        }
+        3 => {
+            if len(d) > 1000 {
+                // fragmented unreliable: complete and exact, or not at all
+                c := counter(d)
+                msg_fill(r.scratch[..len(d) - 4], 3, 3, c)
+                if ev.flags != RUDP_UNRELIABLE || len(d) != 5000 || d[4..] != r.scratch[..len(d) - 4] {
+                    r.frag_bad += 1
+                }
+                r.frag_got[0] += 1
+                return
+            }
+            c := counter(d)
+            if ev.flags != RUDP_UNRELIABLE {
+                r.unrel_dup += 1000
+            }
+            if c < r.seen.len && r.seen[c] {
+                r.unrel_dup += 1
+            }
+            while r.seen.len <= c {
+                r.seen.push(false)
+            }
+            r.seen[c] = true
+            if c < r.unrel_last {
+                r.unrel_reordered += 1
+            }
+            r.unrel_last = c
+            r.unrel_got += 1
+        }
+        _ => {}
+    }
+}
+
+fn nothing(r: *Rx, h: *RudpHost, ev: *RudpEvent) {
+    if ev.kind == RudpConnect {
+        r.peer = ev.peer
+    }
+}
+
+fn main() {
+    net := rudp_net(4)
+    cfg := rudp_config()
+    cfg.seed = 21
+    srv := mk_host(net, 1, 7000, 2, 4, lossy(cfg, 0.0, 0.0, 0.0, 10, 1))
+    // the client's datagrams: 5% lost, 20% duplicated, 30% held back 15 ms
+    cli := mk_host(net, 2, 0, 1, 4, lossy(cfg, 5.0, 20.0, 30.0, 10, 2))
+    rx := Rx{big_at: -1, scratch: alloc[u8](BIG), unrel_last: -1}
+    for k in 0..4 { rx.seq_last[k] = -1 }
+    crx := Rx{big_at: -1}
+    p := rudp_connect(cli, srv.addr, 0)
+    for _ in 0..100 {
+        net.now += MS_NS
+        drain(srv, &rx, on_event)
+        drain(cli, &crx, nothing)
+    }
+    print("connected:", p.state)
+    big := alloc[u8](BIG)
+    msg_fill(big, 1, 0, 0)
+    print("big queued:", rudp_send(p, 0, RUDP_RELIABLE, big))
+    msg: [8000]u8
+    small := 0
+    seqs := 0
+    seqf := 0
+    unrel := 0
+    unrelf := 0
+    for ms in 0..6000 {
+        net.now += MS_NS
+        rx.now_ms = ms
+        if ms < 3000 {
+            if ms % 10 == 0 {
+                put32(msg[..], 0, small)
+                put32(msg[..], 4, ms)
+                assert rudp_send(p, 1, RUDP_RELIABLE, msg[..8])
+                small += 1
+            }
+            // sequenced: a small one every 2 ms, a fragmented one (3 KB) every 100 ms
+            if ms % 2 == 0 {
+                put32(msg[..], 0, ms)
+                assert rudp_send(p, 2, RUDP_SEQUENCED, msg[..12])
+                seqs += 1
+            }
+            if ms % 100 == 0 {
+                msg_fill(msg[4..3004], 2, 2, ms)
+                put32(msg[..], 0, ms)
+                assert rudp_send(p, 2, RUDP_SEQUENCED, msg[..3004])
+                seqf += 1
+            }
+            // unreliable: a small one every 2 ms, a fragmented one (5000 bytes) every 100 ms
+            if ms % 2 == 1 {
+                put32(msg[..], 0, unrel)
+                assert rudp_send(p, 3, RUDP_UNRELIABLE, msg[..6])
+                unrel += 1
+            }
+            if ms % 100 == 50 {
+                msg_fill(msg[4..5000], 3, 3, unrelf)
+                put32(msg[..], 0, unrelf)
+                assert rudp_send(p, 3, RUDP_UNRELIABLE, msg[..5000])
+                unrelf += 1
+            }
+        }
+        drain(cli, &crx, nothing)
+        drain(srv, &rx, on_event)
+    }
+    print("big:", rx.big_ok, "arrived after", rx.big_at > 200, "ms")
+    print("small:", rx.small_next == small, "bad", rx.small_bad, "delivered before the big one:", rx.small_before_big > 10,
+        "worst delay below 1 s:", rx.small_max_delay < 1000)
+    print("sequenced:", "bad", rx.seq_bad, "some lost or overtaken:", rx.seq_got[0] < seqs, "most arrived:", rx.seq_got[0] > seqs / 2,
+        "fragmented arrived:", rx.seq_got[1] > 0 && rx.seq_got[1] < seqf)
+    print("unreliable:", "duplicates", rx.unrel_dup, "some reordered:", rx.unrel_reordered > 0, "some lost:", rx.unrel_got < unrel,
+        "most arrived:", rx.unrel_got > unrel / 2)
+    print("fragmented unreliable:", "bad", rx.frag_bad, "some lost whole:", rx.frag_got[0] < unrelf, "most arrived:", rx.frag_got[0] > unrelf / 2)
+    print("duplicates dropped by the host:", srv.stats.duplicates > 0)
+    rudp_host_destroy(cli)
+    rudp_host_destroy(srv)
+}

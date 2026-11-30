@@ -1,0 +1,4 @@
+connected: 300 300
+server: all reliable from every client: true bad 0 sequenced from each, at least 90%: true true
+clients: all reliable ticks: true 5 bad 0 snapshots to each, at least 90%: true
+after all disconnected: 0 server memory below 16 MiB: true

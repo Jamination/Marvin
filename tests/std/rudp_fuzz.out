@@ -1,0 +1,5 @@
+hostile datagrams: true relayed: true mutated: true
+server dropped as invalid or duplicate: true buffers within max_memory: true
+memory bounded: true true
+the session saw traffic: true
+afterwards a new client connects and talks: RudpConnected 1
