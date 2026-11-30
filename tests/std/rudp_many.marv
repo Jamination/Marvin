@@ -90,7 +90,7 @@ fn main() {
     srv_rel := 0
     srv_seq := 0
     t := 0
-    for step in 0..1400 {
+    for _ in 0..1400 {
         net.now += STEP_MS * MS_NS
         t += STEP_MS
         drain(srv, &st, on_server)

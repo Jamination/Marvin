@@ -246,7 +246,7 @@ fn main() {
         drain(cli, &cc, on_event)
         // the relay: forwards what both sent, mutating a third of it, replaying some
         loop {
-            n, from, to := rudp_net_recv(net, buf[..])
+            n, _, to := rudp_net_recv(net, buf[..])
             if n < 0 {
                 break
             }
