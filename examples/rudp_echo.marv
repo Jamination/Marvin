@@ -1,0 +1,148 @@
+// An echo server and client over std.rudp, in one file:
+//   marvin run examples/rudp_echo.marv -- server 7777            serves on UDP port 7777
+//   marvin run examples/rudp_echo.marv -- client 127.0.0.1:7777  sends to it, prints the echoes
+//   marvin run examples/rudp_echo.marv                           both in one process (port chosen)
+// The client sends a reliable message on channel 0, a sequenced "position" on channel 1 every
+// frame and a large reliable message (fragmented), prints what comes back and the round-trip
+// time, then disconnects gracefully. The server echoes everything on the channel and with the
+// kind it came, and serves any number of clients (up to 64).
+use std.rudp
+use std.net
+
+const FRAME_NS = 16_000_000
+
+fn kind_name(flags: i64) -> str {
+    return match flags {
+        RUDP_RELIABLE => "reliable"
+        RUDP_SEQUENCED => "sequenced"
+        _ => "unreliable"
+    }
+}
+
+// one pass of the server: echoes what has arrived, waiting up to wait_ns for the first event
+fn serve(h: *RudpHost, wait_ns: i64) {
+    ev: RudpEvent
+    first := true
+    while rudp_service(h, if first { wait_ns } else { 0 }, &ev) {
+        first = false
+        match ev.kind {
+            RudpConnect => print("server: connected", fmt_addr(ev.peer.addr), "code", ev.code)
+            RudpReceive => rudp_send(ev.peer, ev.channel, ev.flags, ev.data)
+            RudpDisconnect => print("server: disconnected", fmt_addr(ev.peer.addr), ev.reason, "code", ev.code)
+            _ => {}
+        }
+    }
+}
+
+struct Client {
+    peer: *RudpPeer
+    sequenced: i64
+    reliable: i64
+    done: bool
+}
+
+fn client_pass(h: *RudpHost, c: *Client, frame: i64) {
+    ev: RudpEvent
+    while rudp_service(h, 0, &ev) {
+        match ev.kind {
+            RudpConnect => {
+                print("client: connected, rtt", fmtf(ev.peer.stats.rtt_ms, 1), "ms")
+                rudp_send(ev.peer, 0, RUDP_RELIABLE, "hello, server")
+                big := alloc[u8](100_000)
+                for i in 0..len(big) {
+                    big[i] = u8(i % 251)
+                }
+                rudp_send(ev.peer, 0, RUDP_RELIABLE, big)
+            }
+            RudpReceive => {
+                if ev.flags == RUDP_SEQUENCED {
+                    c.sequenced += 1
+                } else {
+                    c.reliable += 1
+                    shown := if len(ev.data) > 20 { fmt(len(ev.data), " bytes") } else { fmt("\"", ev.data, "\"") }
+                    print("client: echo", kind_name(ev.flags), "on channel", ev.channel, ":", shown)
+                }
+            }
+            RudpDisconnect => {
+                print("client: disconnected", ev.reason)
+                c.done = true
+            }
+            _ => {}
+        }
+    }
+    if c.peer.state == RudpConnected {
+        pos: [12]u8
+        pos[0] = u8(frame)
+        rudp_send(c.peer, 1, RUDP_SEQUENCED, pos[..])
+        if c.reliable == 2 && frame % 60 == 0 {
+            print("client: positions echoed", c.sequenced, "rtt", fmtf(c.peer.stats.rtt_ms, 1), "ms, loss", fmtf(c.peer.stats.loss * 100.0, 1), "%")
+            rudp_disconnect(c.peer, 0)
+        }
+    }
+}
+
+fn main() -> i64 {
+    a := args()
+    mode := if len(a) > 1 { a[1] } else { "both" }
+    if mode == "server" {
+        port := 7777
+        if len(a) > 2 {
+            port = parse_i64(a[2]).0
+        }
+        h, ok := rudp_host_create(any4(port), 64, 2, rudp_config())
+        if !ok {
+            eprint(fmt("cannot serve on port ", port, ": ", error_text(io_error())))
+            return 1
+        }
+        print("server: listening on", fmt_addr(h.addr))
+        loop {
+            serve(h, 100_000_000)
+        }
+    }
+    cfg := rudp_config()
+    cfg.refuse_incoming = true
+    cli, ok := rudp_host_create(any4(0), 1, 2, cfg)
+    if !ok {
+        eprint(fmt("cannot make a socket: ", error_text(io_error())))
+        return 1
+    }
+    srv: *RudpHost = nil
+    to: Addr
+    if mode == "client" {
+        if len(a) < 3 {
+            eprint("usage: rudp_echo client host:port")
+            return 2
+        }
+        parsed, okp := parse_addr(a[2])
+        if !okp || parsed.port == 0 {
+            eprint(fmt("not an address with a port: ", a[2]))
+            return 2
+        }
+        to = parsed
+    } else {
+        s, oks := rudp_host_create(localhost4(0), 64, 2, rudp_config())
+        if !oks {
+            eprint(fmt("cannot serve: ", error_text(io_error())))
+            return 1
+        }
+        srv = s
+        to = srv.addr
+    }
+    c := Client{peer: rudp_connect(cli, to, 1)}
+    frame := 0
+    start := clock_ns()
+    while !c.done && clock_ns() - start < 10_000_000_000 {
+        client_pass(cli, &c, frame)
+        if srv != nil {
+            serve(srv, 0)
+        }
+        frame += 1
+        sleep_ns(FRAME_NS)
+    }
+    if srv != nil {
+        serve(srv, 50_000_000)
+        rudp_host_destroy(srv)
+    }
+    rudp_host_destroy(cli)
+    return if c.done { 0 } else { 1 }
+}

@@ -1,0 +1,318 @@
+// How old is the newest game state a client holds: std.rudp against TCP on the same lossy link.
+// `marvin run bench/net/rudp_vs_tcp.marv -o build/rudp_vs_tcp` prints a table (docs/std/rudp.md
+// has it).
+//
+// Traffic, 60 simulated seconds per run: the server sends a snapshot of 400..1200 bytes 20
+// times a second, the client an input of 40 bytes 30 times a second, plus a reliable chat line
+// once a second. The link: 30 ms one-way latency (60 ms round trip) plus 0..3 ms jitter, and
+// 0%, 2% or 5% of the datagrams lost in each direction, independently.
+//
+// std.rudp: the real library on its in-memory network with the link simulator, snapshots and
+// inputs on a sequenced channel, chat on a reliable one, both hosts serviced every millisecond.
+//
+// TCP: a model, not kernel TCP (losing packets of kernel TCP needs root: netem). Every snapshot
+// is written at once (TCP_NODELAY) as segments of at most 1200 bytes; each segment and each
+// ack crosses the same link with the same loss draw. The receiver delivers the byte stream in
+// order and acknowledges every segment (cumulative, no delayed acks). The sender resends the
+// oldest unacknowledged segment after three duplicate acks (fast retransmit, once per hole),
+// after a probe timeout of 2 RTT without acks (like Linux's tail loss probe, generous to TCP),
+// and after the retransmission timeout max(200 ms, srtt + 4 rttvar) with exponential back-off
+// (Linux's minimum). The window never limits this small flow. What the model leaves out (SACK
+// recovering several holes per round trip, RACK) could only shorten a few stalls; what makes
+// TCP slow here, head-of-line blocking, is in it exactly.
+//
+// The measure: for each snapshot, the time from its sending until the client holds that
+// snapshot or a newer one (with sequenced delivery a lost snapshot is replaced by the next;
+// with TCP nothing after a lost segment can be read before it is resent).
+use std.rudp
+use std.net
+
+const SEC = 1_000_000_000
+const MS = 1_000_000
+const DURATION = 60 * SEC
+const LATENCY = 30 * MS
+const JITTER = 3 * MS
+
+fn link_delay(r: *Rng) -> i64 { LATENCY + range(r, 0, JITTER + 1) }
+
+fn lost(r: *Rng, pct: f64) -> bool { next_f64(r) * 100.0 < pct }
+
+fn snapshot_size(k: i64) -> i64 { 400 + (k * 7919) % 801 }
+
+// ---------- std.rudp ----------
+struct Side {
+    sent_at: Vec[i64]       // snapshot k sent at
+    got_at: Vec[i64]        // snapshot k received at (-1: never)
+    peer: *RudpPeer
+    now: i64
+}
+
+fn on_client(s: *Side, h: *RudpHost, ev: *RudpEvent) {
+    if ev.kind == RudpReceive && ev.flags == RUDP_SEQUENCED {
+        k := i64(ev.data[0]) << 24 | i64(ev.data[1]) << 16 | i64(ev.data[2]) << 8 | i64(ev.data[3])
+        while s.got_at.len <= k {
+            s.got_at.push(-1)
+        }
+        s.got_at[k] = s.now
+    }
+}
+
+fn on_server(s: *Side, h: *RudpHost, ev: *RudpEvent) {
+    if ev.kind == RudpConnect {
+        s.peer = ev.peer
+    }
+}
+
+fn rudp_run(loss: f64) -> Vec[i64] {
+    net := rudp_net(2)
+    cfg := rudp_config()
+    cfg.seed = 1
+    cfg.sim.enabled = true
+    cfg.sim.loss_pct = loss
+    cfg.sim.latency_ms = 30
+    cfg.sim.jitter_ms = 3
+    cfg.sim.seed = 11
+    scfg := cfg
+    cfg.net = net
+    scfg.net = net
+    scfg.sim.seed = 12
+    srv, _ := rudp_host_create(ipv4(10, 0, 0, 1, 7000), 4, 2, scfg)
+    cli, _ := rudp_host_create(ipv4(10, 0, 0, 2, 7000), 1, 2, cfg)
+    p := rudp_connect(cli, srv.addr, 0)
+    s := Side{}
+    c := Side{}
+    ev: RudpEvent
+    msg: [1200]u8
+    start := -1
+    k := 0
+    loop {
+        net.now += MS
+        c.now = net.now
+        while rudp_service(srv, 0, &ev) {
+            on_server(&s, srv, &ev)
+        }
+        while rudp_service(cli, 0, &ev) {
+            on_client(&c, cli, &ev)
+        }
+        if s.peer == nil || p.state != RudpConnected {
+            continue
+        }
+        if start < 0 {
+            start = net.now
+        }
+        t := net.now - start
+        if t >= DURATION {
+            break
+        }
+        if t % (50 * MS) == 0 {
+            msg[0] = u8(k >> 24)
+            msg[1] = u8(k >> 16)
+            msg[2] = u8(k >> 8)
+            msg[3] = u8(k)
+            rudp_send(s.peer, 1, RUDP_SEQUENCED, msg[..snapshot_size(k)])
+            s.sent_at.push(net.now)
+            k += 1
+        }
+        if t % (33 * MS) == 0 {
+            rudp_send(p, 1, RUDP_SEQUENCED, msg[..40])
+        }
+        if t % SEC == 0 {
+            rudp_send(s.peer, 0, RUDP_RELIABLE, "chat: a line of text")
+            rudp_send(p, 0, RUDP_RELIABLE, "chat: a line of text")
+        }
+    }
+    // a few hundred milliseconds more for what is under way
+    for _ in 0..1000 {
+        net.now += MS
+        c.now = net.now
+        while rudp_service(srv, 0, &ev) {}
+        while rudp_service(cli, 0, &ev) {
+            on_client(&c, cli, &ev)
+        }
+    }
+    while c.got_at.len < s.sent_at.len {
+        c.got_at.push(-1)
+    }
+    return newest_delays(s.sent_at.items(), c.got_at.items())
+}
+
+// for each snapshot: when the client first held it or a newer one, minus when it was sent
+// (snapshots that nothing newer replaced before the end are left out)
+fn newest_delays(sent: []i64, got: []i64) -> Vec[i64] {
+    out := vec[i64]()
+    best := -1
+    for k in len(sent) - 1..=0 by -1 {
+        if got[k] >= 0 && (best < 0 || got[k] < best) {
+            best = got[k]
+        }
+        if best >= 0 {
+            out.push(best - sent[k])
+        }
+    }
+    return out
+}
+
+// ---------- TCP (model) ----------
+struct Seg {
+    snap: i64               // the snapshot whose last segment this is, -1 if not the last
+    first_sent: i64
+}
+
+struct Arrival {
+    at: i64
+    seq: i64                // a segment (data) or the cumulative ack (next expected)
+}
+
+fn tcp_run(loss: f64) -> Vec[i64] {
+    r := rng(77)
+    segs := vec[Seg]()
+    sent_at := vec[i64]()
+    got_at := vec[i64]()
+    to_rx := vec[Arrival]()             // segments in flight to the client
+    to_tx := vec[Arrival]()             // acks in flight to the server
+    received := vec[bool]()
+    next_rx := 0                        // receiver: next segment expected
+    una := 0                            // sender: oldest unacknowledged
+    next_tx := 0                        // next segment to send for the first time
+    dupacks := 0
+    fast_done := -1                     // the hole a fast retransmit was made for
+    srtt := 0
+    rttvar := 0
+    have_rtt := false
+    backoff := 0
+    last_ack_at := 0
+    last_send := 0
+    rto_at := 0
+    seg_sent := vec[i64]()
+    seg_resent := vec[bool]()
+    now := 0
+    k := 0
+    fn send(seq: i64, now: i64, loss: f64, r: *Rng, to_rx: *Vec[Arrival]) {
+        if !lost(r, loss) {
+            to_rx.push(Arrival{at: now + link_delay(r), seq: seq})
+        }
+    }
+    for t in 0..(DURATION + SEC) / MS {
+        now = t * MS
+        // the server writes a snapshot
+        if now < DURATION && now % (50 * MS) == 0 {
+            n := snapshot_size(k)
+            nseg := (n + 1199) / 1200
+            for i in 0..nseg {
+                segs.push(Seg{snap: if i == nseg - 1 { k } else { -1 }})
+                seg_sent.push(0)
+                seg_resent.push(false)
+                received.push(false)
+            }
+            sent_at.push(now)
+            got_at.push(-1)
+            k += 1
+        }
+        // segments arriving at the client: in-order delivery, an ack for each
+        i := 0
+        while i < to_rx.len {
+            a := to_rx[i]
+            if a.at > now {
+                i += 1
+                continue
+            }
+            to_rx.swap_remove(i)
+            received[a.seq] = true
+            while next_rx < received.len && received[next_rx] {
+                if segs[next_rx].snap >= 0 {
+                    got_at[segs[next_rx].snap] = now
+                }
+                next_rx += 1
+            }
+            if !lost(&r, loss) {
+                to_tx.push(Arrival{at: now + link_delay(&r), seq: next_rx})
+            }
+        }
+        // acks arriving at the server
+        i = 0
+        while i < to_tx.len {
+            a := to_tx[i]
+            if a.at > now {
+                i += 1
+                continue
+            }
+            to_tx.swap_remove(i)
+            if a.seq > una {
+                if !seg_resent[a.seq - 1] {         // Karn: no sample from a resent segment
+                    sample := now - seg_sent[a.seq - 1]
+                    if !have_rtt {
+                        srtt = sample
+                        rttvar = sample / 2
+                        have_rtt = true
+                    } else {
+                        rttvar = (3 * rttvar + abs(srtt - sample)) / 4
+                        srtt = (7 * srtt + sample) / 8
+                    }
+                }
+                una = a.seq
+                dupacks = 0
+                backoff = 0
+                last_ack_at = now
+                rto_at = 0
+            } else if a.seq == una && una < next_tx {
+                dupacks += 1
+                if dupacks >= 3 && fast_done != una {
+                    fast_done = una
+                    seg_resent[una] = true
+                    send(una, now, loss, &r, &to_rx)
+                }
+            }
+        }
+        // new segments go out at once
+        while next_tx < segs.len {
+            seg_sent[next_tx] = now
+            send(next_tx, now, loss, &r, &to_rx)
+            next_tx += 1
+            last_send = now
+        }
+        // timers for the oldest unacknowledged segment
+        if una < next_tx {
+            rto := max(200 * MS, if have_rtt { srtt + 4 * rttvar } else { SEC }) << min(backoff, 6)
+            if rto_at == 0 {
+                rto_at = max(last_ack_at, seg_sent[una]) + rto
+            }
+            pto := max(2 * srtt, 10 * MS)
+            if have_rtt && backoff == 0 && now - max(last_ack_at, last_send) >= pto && !seg_resent[una] {
+                seg_resent[una] = true              // the probe: resend the oldest
+                send(una, now, loss, &r, &to_rx)
+                last_send = now
+            } else if now >= rto_at {
+                seg_resent[una] = true
+                send(una, now, loss, &r, &to_rx)
+                backoff += 1
+                rto_at = now + (max(200 * MS, if have_rtt { srtt + 4 * rttvar } else { SEC }) << min(backoff, 6))
+            }
+        }
+    }
+    return newest_delays(sent_at.items(), got_at.items())
+}
+
+fn pct(v: []i64, p: i64) -> f64 {
+    i := min(len(v) - 1, (len(v) * p + 99) / 100 - 1)
+    return f64(v[max(i, 0)]) / 1e6
+}
+
+fn row(name: str, loss: f64, d: *Vec[i64]) {
+    v := d.items()
+    sort(v)
+    print(fmt("| ", name, " | ", fmtf(loss, 0), "% | ", fmtf(pct(v, 50), 1), " | ", fmtf(pct(v, 95), 1), " | ",
+        fmtf(pct(v, 99), 1), " | ", fmtf(f64(v[len(v) - 1]) / 1e6, 1), " |"))
+}
+
+fn main() {
+    print("Delay until the client holds a snapshot at least as new (ms), 20 snapshots/s, RTT 60 ms:")
+    print("")
+    print("| transport | loss | p50 | p95 | p99 | max |")
+    print("|---|---|---|---|---|---|")
+    for loss in []f64{0.0, 2.0, 5.0} {
+        a := rudp_run(loss)
+        row("std.rudp (sequenced)", loss, &a)
+        b := tcp_run(loss)
+        row("TCP (model)", loss, &b)
+    }
+}
