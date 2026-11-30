@@ -1,0 +1,8 @@
+connect into loss: 1 RudpTimeout RudpFree
+timed out next to a busy peer: RudpFree 1 RudpTimeout busy peer intact: RudpConnected 20
+ended while connecting: RudpFree RudpFree events 1 RudpLocal
+established peer timed out: RudpTimeout RudpFree server side: 1 RudpTimeout server buffers back: true
+slot reused: RudpConnected message through: 1
+1000 dead connects: 501 memory steady: true peers 0
+states: RudpZombie RudpConnected RudpDisconnecting RudpConnecting
+destroyed; a destroyed host answers nothing: false true

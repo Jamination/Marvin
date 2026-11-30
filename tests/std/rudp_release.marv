@@ -1,0 +1,155 @@
+// std.rudp releasing peers in every state (in-memory network, injected clock): a connect that
+// times out under total loss (fresh slots and reused ones, with buffers of other peers in use),
+// rudp_disconnect / rudp_disconnect_now during the handshake, a time-out of an established peer
+// with reliable, fragmented and unreliable data queued and in flight, a slot reused after a
+// time-out, host destruction with peers in every state, and 1000 connects to a dead address
+// without memory growth.
+use std.rudp
+use std.net
+use "rudp/harness.marv"
+
+struct Log {
+    connects: i64
+    disconnects: i64
+    reason: RudpReason
+    got: i64
+    peer: *RudpPeer
+}
+
+fn on_event(l: *Log, h: *RudpHost, ev: *RudpEvent) {
+    match ev.kind {
+        RudpConnect => {
+            l.connects += 1
+            l.peer = ev.peer
+        }
+        RudpDisconnect => {
+            l.disconnects += 1
+            l.reason = ev.reason
+        }
+        RudpReceive => l.got += 1
+        _ => {}
+    }
+}
+
+fn run(net: *RudpNet, hosts: []*RudpHost, logs: []*Log, ms: i64) {
+    for _ in 0..ms {
+        net.now += MS_NS
+        for i in 0..len(hosts) {
+            drain(hosts[i], logs[i], on_event)
+        }
+    }
+}
+
+fn main() {
+    net := rudp_net(8)
+    cfg := rudp_config()
+    cfg.seed = 2
+    cfg.timeout_ms = 1000
+    cfg.connect_timeout_ms = 500
+    // ---- a connect into total loss times out (a fresh slot, no buffer ever allocated)
+    dead := cfg
+    dead.sim.enabled = true
+    dead.sim.loss_pct = 100.0
+    cli := mk_host(net, 1, 0, 4, 3, dead)
+    cl := Log{}
+    p := rudp_connect(cli, ipv4(10, 9, 9, 9, 1), 0)
+    run(net, []*RudpHost{cli}, []*Log{&cl}, 700)
+    print("connect into loss:", cl.disconnects, cl.reason, p.state)
+    // ---- the same with a server reachable, buffers of an established peer in use, and the
+    // connect timing out on a fresh slot next to it
+    srv := mk_host(net, 2, 7000, 4, 3, cfg)
+    sl := Log{}
+    c2 := mk_host(net, 3, 0, 4, 3, cfg)
+    l2 := Log{}
+    good := rudp_connect(c2, srv.addr, 0)
+    run(net, []*RudpHost{srv, c2}, []*Log{&sl, &l2}, 50)
+    big := alloc[u8](100_000)
+    for i in 0..20 {
+        rudp_send(good, i % 3, RUDP_RELIABLE, big[..1000 + i * 3000])
+    }
+    run(net, []*RudpHost{srv, c2}, []*Log{&sl, &l2}, 5)
+    nowhere := rudp_connect(c2, ipv4(10, 9, 9, 9, 2), 0)
+    run(net, []*RudpHost{srv, c2}, []*Log{&sl, &l2}, 700)
+    print("timed out next to a busy peer:", nowhere.state, l2.disconnects, l2.reason, "busy peer intact:", good.state, sl.got)
+    // ---- disconnect and disconnect_now during the handshake
+    a := rudp_connect(c2, ipv4(10, 9, 9, 9, 3), 0)
+    b := rudp_connect(c2, ipv4(10, 9, 9, 9, 4), 0)
+    run(net, []*RudpHost{srv, c2}, []*Log{&sl, &l2}, 2)
+    before := l2.disconnects
+    rudp_disconnect(a, 0)
+    rudp_disconnect_now(b, 0)
+    run(net, []*RudpHost{srv, c2}, []*Log{&sl, &l2}, 5)
+    print("ended while connecting:", a.state, b.state, "events", l2.disconnects - before, l2.reason)
+    // ---- an established peer times out with data queued and in flight both ways
+    lossy := cfg
+    lossy.sim.enabled = true
+    lossy.sim.seed = 4
+    c3 := mk_host(net, 4, 0, 1, 3, lossy)
+    l3 := Log{}
+    p3 := rudp_connect(c3, srv.addr, 0)
+    run(net, []*RudpHost{srv, c3}, []*Log{&sl, &l3}, 50)
+    sp := sl.peer
+    for i in 0..10 {
+        rudp_send(p3, 0, RUDP_RELIABLE, big[..50_000])
+        rudp_send(p3, 1, RUDP_UNRELIABLE, big[..5000])
+        rudp_send(sp, 2, RUDP_RELIABLE, big[..30_000 + i])
+        rudp_send(sp, 1, RUDP_SEQUENCED, big[..3000])
+    }
+    run(net, []*RudpHost{srv, c3}, []*Log{&sl, &l3}, 3)
+    c3.cfg.sim.loss_pct = 100.0
+    for i in 0..10 {
+        rudp_send(p3, 0, RUDP_RELIABLE, big[..40_000])
+    }
+    before3 := sl.disconnects
+    run(net, []*RudpHost{srv, c2, c3}, []*Log{&sl, &l2, &l3}, 1500)
+    print("established peer timed out:", l3.reason, p3.state, "server side:", sl.disconnects - before3, sl.reason, "server buffers back:", sp.stats.send_queue >= 0)
+    // ---- the slot is reused after the time-out, data flows again
+    c3.cfg.sim.loss_pct = 0.0
+    p3 = rudp_connect(c3, srv.addr, 0)
+    run(net, []*RudpHost{srv, c2, c3}, []*Log{&sl, &l2, &l3}, 50)
+    got := sl.got
+    rudp_send(p3, 0, RUDP_RELIABLE, big[..60_000])
+    run(net, []*RudpHost{srv, c2, c3}, []*Log{&sl, &l2, &l3}, 200)
+    print("slot reused:", p3.state, "message through:", sl.got - got)
+    // ---- 1000 connects to a dead address: memory stays put after the first ones
+    mem := 0
+    for i in 0..1000 {
+        q := rudp_connect(cli, ipv4(10, 9, 9, 9, 5), 0)
+        assert q != nil
+        if i % 2 == 0 {
+            run(net, []*RudpHost{cli}, []*Log{&cl}, 600)            // time-out
+        } else {
+            run(net, []*RudpHost{cli}, []*Log{&cl}, 3)
+            rudp_disconnect_now(q, 0)
+        }
+        if i == 10 {
+            mem = rudp_memory(cli)
+        }
+    }
+    print("1000 dead connects:", cl.disconnects, "memory steady:", rudp_memory(cli) == mem, "peers", cli.stats.peers)
+    // ---- destroy hosts with peers in every state: connecting, connected, disconnecting, zombie
+    run(net, []*RudpHost{srv, c2}, []*Log{&sl, &l2}, 1100)    // (c2's old peer times out: nobody serviced it)
+    good = rudp_connect(c2, srv.addr, 0)
+    z1 := rudp_connect(c2, ipv4(10, 9, 9, 9, 6), 0)
+    c4 := mk_host(net, 5, 0, 1, 3, cfg)
+    l4 := Log{}
+    p4 := rudp_connect(c4, srv.addr, 0)
+    run(net, []*RudpHost{srv, c2, c4}, []*Log{&sl, &l2, &l4}, 30)
+    rudp_disconnect(p4, 0)                                      // disconnecting
+    rudp_send(sl.peer, 0, RUDP_RELIABLE, big[..10_000])
+    rudp_send(good, 0, RUDP_RELIABLE, big[..20_000])
+    ev: RudpEvent
+    net.now += 600 * MS_NS
+    rudp_flush(c2)                                              // z1 times out: a zombie whose event is not taken
+    c5 := mk_host(net, 6, 0, 1, 3, cfg)
+    p5 := rudp_connect(c5, ipv4(10, 9, 9, 9, 7), 0)            // connecting
+    print("states:", z1.state, good.state, p4.state, p5.state)
+    rudp_host_destroy(c5)
+    rudp_host_destroy(c2)
+    rudp_host_destroy(c4)
+    rudp_host_destroy(cli)
+    rudp_host_destroy(c3)
+    run(net, []*RudpHost{srv}, []*Log{&sl}, 20)
+    rudp_host_destroy(srv)
+    print("destroyed; a destroyed host answers nothing:", rudp_service(srv, 0, &ev), rudp_connect(srv, ipv4(1, 2, 3, 4, 5), 0) == nil)
+}

@@ -29,6 +29,14 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   rules name the `marvin query` commands. Antigravity plugins cannot register a language server.
 
 ### Fixed
+- **std.rudp: a connection that ended before its handshake finished corrupted the buffer pool
+  or panicked** (`index out of bounds` in `blk_free`, from a `rudp_connect` that timed out,
+  was rejected or was ended with `rudp_disconnect` / `rudp_disconnect_now`). The channels of a
+  peer slot were set up only when a connection was made; a slot never connected before had
+  zeroed channels, which name buffer block 0 everywhere, so releasing the peer freed block 0
+  hundreds of times: a panic when the host had no buffers yet, else the same buffer handed out
+  to several users. Channels are now empty from the start, and freeing a block that is not in
+  use stops the program as an internal error instead of corrupting the pool.
 - **std.window, X11: `WindowDesc{fullscreen: true}` did not start fullscreen under Hyprland.**
   Hyprland ignores the `_NET_WM_STATE` property of an XWayland window that is not mapped yet,
   so the window came up tiled. The fullscreen request is now repeated as a client message when

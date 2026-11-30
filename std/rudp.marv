@@ -198,6 +198,7 @@ priv struct Blk {
     last_sent: i64
     sends: i64
     fast: bool              // due for a fast retransmit
+    used: bool              // handed out by blk_alloc and not freed since
 }
 
 // reassembly of one fragmented unreliable or sequenced message
@@ -569,7 +570,7 @@ priv fn blk_alloc(h: *RudpHost) -> i64 {
         h.stats.memory += CHUNK * h.blk_size
     }
     b := h.free.pop()
-    h.meta[b] = Blk{next: -1, owner: -1}
+    h.meta[b] = Blk{next: -1, owner: -1, used: true}
     return b
 }
 
@@ -599,8 +600,14 @@ priv fn blk_own(h: *RudpHost, b: i64, p: *RudpPeer, cat: i64) {
     charge(p, cat, h.blk_size)
 }
 
+// gives block b back. Freeing a block twice, or one never handed out, would corrupt the pool
+// (two owners of one buffer): it stops the program as an internal error instead.
 priv fn blk_free(h: *RudpHost, b: i64) {
+    if b < 0 || b >= h.meta.len || !h.meta[b].used {
+        panic(fmt("std.rudp: internal error: block ", b, " freed but not in use"))
+    }
     m := &h.meta[b]
+    m.used = false
     if m.owner >= 0 {
         p := &h.peers[m.owner]
         if p.gen == m.gen {
@@ -893,6 +900,9 @@ priv fn peer_init(h: *RudpHost, i: i64, a: Addr) -> *RudpPeer {
     gen := p.gen + 1
     *p = RudpPeer{}
     p.ch = chans
+    for c in 0..len(p.ch) {
+        chan_reset(&p.ch[c], 0, 0)      // empty: released at once if the handshake fails
+    }
     p.gen = gen
     p.index = i
     p.host = h
@@ -2643,6 +2653,9 @@ fn rudp_host_create(bind: Addr, max_peers: i64, channels: i64, cfg: RudpConfig) 
         p.index = i
         p.host = h
         p.ch = alloc[Chan](channels)
+        for c in 0..channels {
+            chan_reset(&p.ch[c], 0, 0)  // (a zeroed Chan would name block 0 everywhere)
+        }
         p.u_head = -1
         p.u_tail = -1
     }
