@@ -82,7 +82,7 @@ struct RudpConfig {
     mtu: i64                // largest datagram (UDP payload) sent, 256..=65507; default 1200
     max_message: i64        // largest reliable message, default 1 MiB
     max_unreliable: i64     // largest unreliable / sequenced message (fragmented above the MTU), default 16 KiB
-    max_send_queue: i64     // bytes of buffers queued and unacknowledged per peer before rudp_send refuses, default 4 MiB
+    max_send_queue: i64     // bytes of reliable buffers queued or unacknowledged per peer before rudp_send refuses (unreliable: a quarter of it), default 4 MiB
     max_recv_buffer: i64    // bytes of buffers held for one peer's incoming data, default 4 MiB
     max_memory: i64         // bytes of message buffers of the whole host, default 256 MiB
     max_cwnd: i64           // largest congestion window in bytes, default 1 MiB
@@ -193,7 +193,7 @@ priv struct Blk {
     total: i64
     owner: i64              // peer index the block is charged to, -1
     gen: i64                // that peer's generation
-    rx: bool                // charged as received data (else as data to send)
+    cat: i64                // what it is charged as: CAT_RX, CAT_REL or CAT_UNREL
     first_sent: i64
     last_sent: i64
     sends: i64
@@ -309,8 +309,9 @@ struct RudpPeer {
     rr: i64
     u_head: i64
     u_tail: i64
-    tx_bytes: i64
-    rx_bytes: i64
+    tx_bytes: i64           // buffers of reliable data queued or unacknowledged
+    u_bytes: i64            // buffers of unreliable data waiting for the next flush
+    rx_bytes: i64           // buffers of received data
     tx_seq: i64
     sent_any: bool
     sent: [SENT]SentSlot
@@ -578,16 +579,24 @@ priv fn blk_data(h: *RudpHost, b: i64) -> []u8 {
 }
 
 // charges block b to peer p (received data, or data to send)
-priv fn blk_own(h: *RudpHost, b: i64, p: *RudpPeer, rx: bool) {
+priv const CAT_RX = 0
+priv const CAT_REL = 1
+priv const CAT_UNREL = 2
+
+priv fn charge(p: *RudpPeer, cat: i64, n: i64) {
+    match cat {
+        CAT_RX => p.rx_bytes += n
+        CAT_REL => p.tx_bytes += n
+        _ => p.u_bytes += n
+    }
+}
+
+priv fn blk_own(h: *RudpHost, b: i64, p: *RudpPeer, cat: i64) {
     m := &h.meta[b]
     m.owner = p.index
     m.gen = p.gen
-    m.rx = rx
-    if rx {
-        p.rx_bytes += h.blk_size
-    } else {
-        p.tx_bytes += h.blk_size
-    }
+    m.cat = cat
+    charge(p, cat, h.blk_size)
 }
 
 priv fn blk_free(h: *RudpHost, b: i64) {
@@ -595,11 +604,7 @@ priv fn blk_free(h: *RudpHost, b: i64) {
     if m.owner >= 0 {
         p := &h.peers[m.owner]
         if p.gen == m.gen {
-            if m.rx {
-                p.rx_bytes -= h.blk_size
-            } else {
-                p.tx_bytes -= h.blk_size
-            }
+            charge(p, m.cat, -h.blk_size)
         }
     }
     m.owner = -1
@@ -1365,8 +1370,8 @@ priv fn room(h: *RudpHost, p: *RudpPeer, n: i64) {
     }
 }
 
-// may an ack-eliciting frame of n bytes go out now (congestion window, bandwidth)? New
-// reliable data (bulk) may fill only 3/4 of the window: the rest stays for unreliable and
+// may an ack-eliciting frame of n bytes go out now (congestion window, bandwidth)? Reliable
+// fragments (bulk) may fill only 3/4 of the window: the rest stays for unreliable and
 // sequenced messages, which are dropped when they cannot go out at once.
 priv fn data_ok(h: *RudpHost, p: *RudpPeer, n: i64, bulk: bool) -> bool {
     room(h, p, n)
@@ -1553,7 +1558,7 @@ priv fn flush_peer(h: *RudpHost, p: *RudpPeer) {
                 }
                 at := m.last_sent + backoff(h, p, m.sends)
                 if m.fast || now >= at {
-                    if !data_ok(h, p, frame_size(h, b), false) {
+                    if !data_ok(h, p, frame_size(h, b), true) {
                         break
                     }
                     m = &h.meta[b]
@@ -1638,7 +1643,7 @@ priv fn flush_peer(h: *RudpHost, p: *RudpPeer) {
 }
 
 priv fn gauges(p: *RudpPeer, h: *RudpHost) {
-    p.stats.send_queue = p.tx_bytes
+    p.stats.send_queue = p.tx_bytes + p.u_bytes
     p.stats.recv_buffered = p.rx_bytes
     p.stats.in_flight = p.in_flight
     p.stats.cwnd = p.cwnd
@@ -2147,7 +2152,7 @@ priv fn rx_block(h: *RudpHost, p: *RudpPeer, data: []u8) -> i64 {
     if b < 0 {
         return -1
     }
-    blk_own(h, b, p, true)
+    blk_own(h, b, p, CAT_RX)
     copy(blk_data(h, b), data)
     h.meta[b].len = len(data)
     return b
@@ -2701,6 +2706,7 @@ fn rudp_host_destroy(h: *RudpHost) {
         close(h.sock)
     }
     h.destroyed = true
+    h.sock = Socket{}                   // (its state lived in the region)
     if !h.inside {
         region_free(&h.mem)
     }
@@ -2867,7 +2873,13 @@ priv fn queue_message(h: *RudpHost, p: *RudpPeer, ci: i64, kind: i64, data: []u8
     } else if n > min(h.cfg.max_unreliable, p.peer_max_unrel) || count > MAX_FRAGS_UNREL {
         return false
     }
-    if p.tx_bytes + count * h.blk_size > h.cfg.max_send_queue {
+    // the queue limit: reliable data on its own, so that a backlog of it never holds up
+    // unreliable messages, which wait at most until the next flush
+    cat := if kind == RUDP_RELIABLE { CAT_REL } else { CAT_UNREL }
+    if kind == RUDP_RELIABLE && p.tx_bytes + count * h.blk_size > h.cfg.max_send_queue {
+        return false
+    }
+    if kind != RUDP_RELIABLE && p.u_bytes + count * h.blk_size > max(h.cfg.max_send_queue / 4, (MAX_FRAGS_UNREL + 1) * h.blk_size) {
         return false
     }
     c := &p.ch[ci]
@@ -2884,7 +2896,7 @@ priv fn queue_message(h: *RudpHost, p: *RudpPeer, ci: i64, kind: i64, data: []u8
             chain_free(h, head)
             return false
         }
-        blk_own(h, b, p, false)
+        blk_own(h, b, p, cat)
         lo := if count == 1 { 0 } else { i * capf }
         hi := if count == 1 { n } else { min(n, lo + capf) }
         copy(blk_data(h, b), data[lo..hi])
@@ -2920,7 +2932,7 @@ priv fn queue_message(h: *RudpHost, p: *RudpPeer, ci: i64, kind: i64, data: []u8
         p.u_tail = tail
     }
     p.stats.messages_sent += 1
-    p.stats.send_queue = p.tx_bytes
+    p.stats.send_queue = p.tx_bytes + p.u_bytes
     return true
 }
 
