@@ -25,6 +25,7 @@ names). Ranges and edge cases are in the pages below.
 | `std.cli` | command-line flag, option, and positional argument parser with auto-generated `--help` text | nothing | [std/cli.md](std/cli.md) |
 | `std.crypto` | SHA-256 (one-shot and streaming), HMAC-SHA256, constant-time equality, Hex and Base64 / Base64URL codecs, OS CSPRNG (`random_bytes`, `random_u64`) | nothing (Windows: `advapi32.dll` for `random_bytes`) | [std/crypto.md](std/crypto.md) |
 | `std.net` | TCP and UDP sockets (IPv4 / IPv6), non-blocking use and poll for game loops, blocking calls with time limits, name resolution (Linux: /etc/hosts and its own DNS client), a minimal HTTP/1.1 client (no TLS) | nothing (Windows: `ws2_32.dll`) | [std/net.md](std/net.md) |
+| `std.rudp` | reliable UDP for real-time games (in the manner of ENet): connections with a cookie handshake, reliable / unreliable / sequenced channels, fragmentation, congestion control, poll-driven events; a link simulator and an in-memory network for tests | nothing (Windows: `ws2_32.dll`, through `std.net`) | [std/rudp.md](std/rudp.md) |
 | `std.image` | images, PNG, BMP and JPEG load / save, inflate / deflate, CRC | nothing | [std/image.md](std/image.md) |
 | `std.font` | TrueType fonts, glyph rasterisation, atlases, text layout and drawing | nothing | [std/font.md](std/font.md) |
 | `std.input` | per-frame key / mouse / gamepad state, action maps | nothing (Windows: `xinput1_4.dll` or `xinput9_1_0.dll`, loaded when a gamepad is opened) | [std/input.md](std/input.md) |
@@ -43,7 +44,7 @@ dynamically linked executable that needs only the libraries of the functions it 
 For example a game that uses `std.audio` only to mix into a buffer stays static.
 
 Built with `--target windows` ([DETAILS.md](DETAILS.md#windows)), the core library and
-`std.asset`, `std.os`, `std.net`, `std.image`, `std.font`, `std.input`, `std.window`,
+`std.asset`, `std.os`, `std.net`, `std.rudp`, `std.image`, `std.font`, `std.input`, `std.window`,
 `std.audio` (its device through WASAPI) and `std.vk` (through
 `vulkan-1.dll`) work the same on Windows (the differences are in their pages); `std.libc`
 binds `msvcrt.dll` there and `std.shaderc` the `shaderc_shared.dll` of the Vulkan SDK.

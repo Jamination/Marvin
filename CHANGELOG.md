@@ -9,6 +9,17 @@ can break a program is listed under **Breaking**. A patch version never breaks o
 ## [Unreleased]
 
 ### Added
+- **std.rudp**: reliable UDP for real-time games, in the manner of ENet, in pure Marvin on
+  std.net's UDP sockets (Linux and Windows). Hosts with hundreds of peers; a stateless-cookie
+  handshake (no allocation and no amplification for spoofed addresses); per message reliable
+  (ordered per channel), unreliable or sequenced delivery on up to 64 channels; fragmentation
+  (reliable messages up to 1 MiB by default) and aggregation; selective acks, RTT estimation,
+  retransmission with back-off and fast retransmit, a congestion window and an optional
+  bandwidth limit, keep-alives and time-outs; poll-driven events (`rudp_service`), per-peer
+  statistics, `rudp_socket` for the program's own poll set. A link simulator (loss,
+  duplication, reordering, latency, bandwidth) and an in-memory network with an injected clock
+  make tests deterministic. docs/std/rudp.md (with the wire format and a comparison with TCP),
+  examples/rudp_echo.marv, bench/net/rudp_vs_tcp.marv.
 - A Claude Code plugin, `marvin-lsp` (`editors/claude`, listed by `.claude-plugin/marketplace.json`),
   that registers `marvin lsp` for `.marv` files: `/plugin marketplace add Jamination/Marvin`, then
   `/plugin install marvin-lsp@marvin`. The `.lsp.json` at the root of the repository alone did not
