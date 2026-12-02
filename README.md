@@ -1,4 +1,9 @@
-<p align="center"><img src="docs/logo.svg" width="160" alt="Marvin logo: a robot with its head sunk between shoulders that form the letter M"></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img src="docs/logo.svg" width="420" alt="Marvin: a round-headed robot looking at the ground, beside the word marvin">
+  </picture>
+</p>
 
 # Marvin
 
