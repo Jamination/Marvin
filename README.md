@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
-    <img src="docs/logo.svg" width="420" alt="Marvin: a round-headed robot looking at the ground, beside the word marvin">
+    <img src="docs/logo.svg" width="200" alt="Marvin: a round robot head with a ring around it, above the word marvin">
   </picture>
 </p>
 
