@@ -4,8 +4,8 @@
   <rect width="256" height="256" rx="56" fill="#141a2e"/>
   <path d="M48 218V130l80 68 80-68v88" fill="none" stroke="#5b6b8c" stroke-width="30"
         stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="128" cy="96" r="66" fill="#dfe6ee" stroke="#141a2e" stroke-width="10"/>
-  <path d="M74 116 112 102a21 21 0 0 1-38 14z" fill="#35d07f"/>
-  <path d="M182 116 144 102a21 21 0 0 0 38 14z" fill="#35d07f"/>
-  <path d="M115 144h26" fill="none" stroke="#141a2e" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="128" cy="102" r="72" fill="#dfe6ee" stroke="#141a2e" stroke-width="10"/>
+  <path d="M70 122 110 108a21 21 0 0 1-40 14z" fill="#35d07f"/>
+  <path d="M186 122 146 108a21 21 0 0 0 40 14z" fill="#35d07f"/>
+  <path d="M114 152h28" fill="none" stroke="#141a2e" stroke-width="7" stroke-linecap="round"/>
 </svg>
