@@ -3,6 +3,13 @@
   <rect x="66" y="52" width="1216" height="1166" rx="192" fill="#1a1a1a"/>
   <ellipse cx="677.4" cy="610.1" rx="575.9" ry="222.4" transform="rotate(155.15 677.4 610.1)" fill="none" stroke="#f6f4ee" stroke-width="30.0"/>
   <circle cx="669.6" cy="633.6" r="370.7" fill="#f6f4ee" stroke="#1a1a1a" stroke-width="22"/>
+  <!-- the near half of the ring passes in front of the head -->
+  <clipPath id="front"><rect x="-10" y="610.1" width="1400" height="400" transform="rotate(155.15 677.4 610.1)"/></clipPath>
+  <clipPath id="disc"><circle cx="669.6" cy="633.6" r="370.7"/></clipPath>
+  <g clip-path="url(#front)">
+    <g clip-path="url(#disc)"><ellipse cx="677.4" cy="610.1" rx="575.9" ry="222.4" transform="rotate(155.15 677.4 610.1)" fill="none" stroke="#1a1a1a" stroke-width="74"/></g>
+    <ellipse cx="677.4" cy="610.1" rx="575.9" ry="222.4" transform="rotate(155.15 677.4 610.1)" fill="none" stroke="#f6f4ee" stroke-width="30"/>
+  </g>
   <circle cx="1029.6" cy="298.4" r="50.3" fill="#5ad11b"/>
   <clipPath id="p"><circle cx="669.6" cy="633.6" r="359.7"/></clipPath>
   <g clip-path="url(#p)">
