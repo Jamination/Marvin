@@ -1,9 +1,8 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
-    <img src="docs/logo.svg" width="200" alt="Marvin: a round robot head with a ring around it, above the word marvin">
-  </picture>
+  <img src="docs/logo.svg" width="160" alt="Marvin logo: a round robot head with green eyes and a ring around it">
 </p>
+
+# Marvin
 
 Marvin is a small, statically typed language that compiles to native code in milliseconds.
 `marvin` is its compiler: one 6 MB executable with no LLVM, assembler, linker or libc behind it.
