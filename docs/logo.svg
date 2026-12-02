@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="t">
+  <title id="t">Marvin</title>
+  <!-- A robot with its head sunk between its shoulders; the shoulders and arms are the letter M. -->
+  <rect width="256" height="256" rx="56" fill="#141a2e"/>
+  <path d="M48 218V130l80 68 80-68v88" fill="none" stroke="#5b6b8c" stroke-width="30"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="128" cy="96" r="66" fill="#dfe6ee" stroke="#141a2e" stroke-width="10"/>
+  <path d="M74 116 112 102a21 21 0 0 1-38 14z" fill="#35d07f"/>
+  <path d="M182 116 144 102a21 21 0 0 0 38 14z" fill="#35d07f"/>
+  <path d="M115 144h26" fill="none" stroke="#141a2e" stroke-width="7" stroke-linecap="round"/>
+</svg>

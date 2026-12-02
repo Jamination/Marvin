@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.svg" width="160" alt="Marvin logo: a robot with its head sunk between shoulders that form the letter M"></p>
+
 # Marvin
 
 Marvin is a small, statically typed language that compiles to native code in milliseconds.
