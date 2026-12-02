@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/logo.svg" width="160" alt="Marvin logo: a round robot head with green eyes and a ring around it">
+  <img src="docs/logo/marvin-icon-blue.svg" width="160" alt="Marvin logo: a round blue robot head with a ring around it">
 </p>
 
 # Marvin
