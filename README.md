@@ -5,8 +5,6 @@
   </picture>
 </p>
 
-# Marvin
-
 Marvin is a small, statically typed language that compiles to native code in milliseconds.
 `marvin` is its compiler: one 6 MB executable with no LLVM, assembler, linker or libc behind it.
 
