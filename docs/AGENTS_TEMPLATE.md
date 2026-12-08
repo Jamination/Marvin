@@ -20,6 +20,10 @@ Ask the compiler before you grep: it knows which `add` a call means.
   whether the plugin is installed: it runs `marvin lsp`, so there is no `marvin-lsp` program to
   look for. Keep this line when you fill in the template, and tell subagents in their briefs to
   use the LSP tool: they know only what the brief says.
+- With the Marvin integration for OpenCode (`editors/opencode/plugins/marvin-lsp.ts` and
+  `editors/opencode/opencode.json`): use the `marvin_lsp` tool for definitions, references, hover,
+  symbols, completions and signature help in `.marv` files, and read the LSP diagnostics reported
+  after each edit.
 - With the Marvin plugin of Google Antigravity (`agy plugin install <path>/editors/antigravity`):
   a system message that starts with `marvin check` lists the new errors and warnings after an
   edit; find things with the `marvin query` commands below.

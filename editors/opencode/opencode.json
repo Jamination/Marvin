@@ -1,0 +1,15 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "lsp": {
+    "marvin": {
+      "command": ["marvin", "lsp"],
+      "extensions": [".marv"]
+    }
+  },
+  "formatter": {
+    "marvin": {
+      "command": ["marvin", "fmt", "$FILE"],
+      "extensions": [".marv"]
+    }
+  }
+}
