@@ -148,7 +148,10 @@ when TARGET_OS == Windows { ... } else { ... }   // compile-time choice: see `wh
 - **One namespace**: all top-level names of a program are visible in all its files, whatever
   file they are in (except `priv` ones). `use` only adds a file to the program: a file included
   several times is included once, and a file need not `use` the file whose names it refers to
-  as long as some file of the program includes it.
+  as long as some file of the program includes it. Two files may therefore call each other's
+  functions without a `use` in either (`world.marv` calls `draw_enemy` of `render.marv`, which
+  calls `enemy_at` of `world.marv`; `main.marv` has `use "world.marv"` and `use "render.marv"`),
+  and a `use` of each other in both is allowed too.
 - A user declaration may reuse a library name, also one of a `use`d module (your own `push`,
   `Vec`, `Sound`): your code sees yours, the library keeps its own (types, functions, constants).
 - **Overloading**: a function name may be defined several times with different parameter types
@@ -445,7 +448,12 @@ Operators, from tightest to loosest binding (all binary operators are left-assoc
 | `<<  >>` | `>>` is arithmetic for signed types; the count (any integer type) is taken modulo the bit width |
 | `&`, then `^`, then `\|` | bitwise; they bind tighter than comparisons: `x & 1 == 0` is `(x & 1) == 0` |
 | `==  !=  <  <=  >  >=` | |
-| `&&`, then `\|\|` | short-circuit |
+| `&&`, then `\|\|` | short-circuit; `a && b \|\| c` is `(a && b) \|\| c`, and `-W` asks for those parentheses |
+
+Operands and arguments are evaluated left to right, each once: `vec3(next(r), next(r), next(r))`
+reads three values of a stream in order. Float arithmetic is done as written, one IEEE-754
+operation at a time, and gives the same bits on every run and on Linux and Windows:
+[SEMANTICS.md](SEMANTICS.md).
 
 - `==` / `!=` work on numbers, `bool`, pointers (the address), and **by content** on `str`,
   slices, arrays, structs, tuples and enums. `<  <=  >  >=` work on numbers only; strings are
@@ -791,6 +799,7 @@ to_base(x: u64, base: i64) -> str          // the digits in base 2..36 (0-9, a-z
 parse_i64(s: str) -> (i64, bool)           // the whole of s must be [+-]digits (no spaces, no 0x, no _) and fit in an i64; else (0, false)
 parse_i64(s: str, base: i64) -> (i64, bool)   // the same in base 2..36 (letters of either case; no prefix): parse_i64("ff", 16). Base 0: 0x / 0b / 0o after the sign decide, else decimal ("-0x1F", "017" is 17); other bases: panic. parse_u64(s), parse_u64(s, base) -> (u64, bool): the same for 0 ..= 2^64 - 1 ("+" allowed, any "-" fails)
 parse_f64(s: str) -> (f64, bool)           // [+-]digits[.digits][e[+-]digits] (also ".5", "5.", "1e3"); no spaces, inf, nan. parse_f32: the same to f32, rounded once from the text
+parse_i32(s: str) -> (i32, bool)           // as parse_i64, (0, false) if it does not fit in an i32.  parse_i64_or(s, default) / parse_i32_or / parse_f64_or / parse_f32_or: the number, or `default` if s is not one
 is_digit(c: u8) -> bool   is_alpha  is_alnum  is_upper  is_lower  is_space: the same   // ASCII; '_' is none of them; is_space: the white space of trim
 // ---- Opt[T]: a value that may be absent.  enum Opt[T] { None, Some(T) }  (zero value: None)
 is_some(o: Opt[T]) -> bool   is_none(o: Opt[T]) -> bool   unwrap(o: Opt[T]) -> T   or(o: Opt[T], default: T) -> T   // unwrap / or: the value; if None: "panic: unwrap of None" / default
@@ -844,11 +853,11 @@ fn main() {
 ```
 marvin build file.marv [-o out]     compile; the executable is the source path without `.marv`
 marvin run file.marv [-- args...]   compile (writing the executable as build does) and run; exit status of the program
-marvin test file.marv               run each `test` block in its own process (`main` need not exist): its output, `ok   name` / `FAIL name`; status 1 if any failed (`--filter <pat>`, `--json`)
-marvin check file.marv              type-check only; `main` need not exist (check one file of a program alone); `--all-targets`: once per target; `-W` / `--deny-warnings`
+marvin test file.marv               run each `test` block in its own process (`main` need not exist): its output, `ok   name` / `FAIL name`; status 1 if any failed (`--filter <pat>`, `--json`); the tests of every included file run too: `--only file.marv` runs those of that file alone; `-o build/t` keeps the test program, which runs again by itself (`MARVIN_TEST_FILTER=<pat> build/t`) without compiling
+marvin check file.marv              type-check only; `main` need not exist (check one file of a program alone); `--all-targets`: once per target; `-W` / `--deny-warnings`; `--only src/world.marv`: the warnings of that file only (check the program's entry file, name the file you work on)
 marvin sigs file.marv [--std]       one line per declaration: `file:line: signature  // first line of its comment`; `--std` (or `-- std`) adds the library's; `--pub`, `--filter <pat>`, `--json`
 marvin fmt [--check] file.marv dir/ rewrite in the one canonical layout (white space only; `// marvin fmt: off` .. `// marvin fmt: on`); `--check`: list files that would change
-options: -o path (build, run, test: e.g. `-o build/game` keeps executables out of the source folder)  -D NAME=VALUE (a constant: see `when`)  -W / --warn  --deny-warnings  --unchecked  -O0  --json  --emit-ir  --emit-asm  --help  --target windows (a Windows executable `file.exe`; run/test use Wine if MARVIN_WINE=1)  for a Windows target (the default on Windows): --gui (no console window)  --icon app.ico  --version-info NAME=VALUE: DETAILS.md#windows
+options: -o path (build, run, test: e.g. `-o build/game` keeps executables out of the source folder)  -D NAME=VALUE (a constant of any basic type, also a float: `-D GRAVITY=9.5`; see `when`)  -W / --warn  --deny-warnings  --unchecked  -O0  --json  --emit-ir  --emit-asm  --help  --target windows (a Windows executable `file.exe`; run/test use Wine if MARVIN_WINE=1)  for a Windows target (the default on Windows): --gui (no console window)  --icon app.ico  --version-info NAME=VALUE: DETAILS.md#windows
 ```
 
 Diagnostics list every error (and with `-W`, warning) found, sorted by position: `file:line:col: error: message` (`col`

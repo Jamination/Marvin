@@ -1073,6 +1073,8 @@ priv fn stmt_k(self: *Fx, s: *Stmt) {
             if names.len == 1 {
                 if v.ty == T_UNIT || v.ty == T_NEVER {
                     self.err(s.pos, fmt("cannot bind `", names[0], "` to an expression without a value"))
+                    // the name is declared all the same: its uses are not "unknown identifier"
+                    self.declare(names[0], T_ERR, s.pos)
                     return
                 }
                 addr := self.declare(names[0], v.ty, s.pos)
@@ -1081,10 +1083,15 @@ priv fn stmt_k(self: *Fx, s: *Stmt) {
             } else {
                 tys := match self.cx.types.k(v.ty) {
                     Tuple(ts) if ts.len == names.len => ts
-                    Err => return
                     _ => {
-                        tn := self.tyname(v.ty)
-                        self.err(s.pos, fmt("cannot destructure ", tn, " into ", names.len, " names"))
+                        if v.ty != T_ERR {
+                            tn := self.tyname(v.ty)
+                            self.err(s.pos, fmt("cannot destructure ", tn, " into ", names.len, " names"))
+                        }
+                        // the names are declared all the same: their uses are not "unknown identifier"
+                        for i in 0..names.len {
+                            self.declare(names[i], T_ERR, s.pos)
+                        }
                         return
                     }
                 }
@@ -1151,6 +1158,7 @@ priv fn stmt_k(self: *Fx, s: *Stmt) {
                     }
                     if v.ty == T_UNIT || v.ty == T_NEVER {
                         self.err(s.pos, fmt("cannot bind `", name, "` to an expression without a value"))
+                        self.declare(name, T_ERR, s.pos)
                         return
                     }
                     addr := self.declare(name, v.ty, s.pos)
@@ -1425,6 +1433,9 @@ fn if_value(self: *Fx, c: *Expr, t: *Block, e: *Block, want: bool, expect: Opt[i
                     } else if v1.ty == T_UNIT {
                         tn := self.tyname(v2.ty)
                         self.err(b2.end, fmt("`if` branches have different types: () and ", tn))
+                    } else if v1.ty == T_ERR {
+                        // the first branch failed to check: that error was reported
+                        res = val_err()
                     }
                 } else if v1.ty == T_ERR || v2.ty == T_ERR {
                     res = val_err()

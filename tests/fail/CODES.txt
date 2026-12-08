@@ -1,3 +1,6 @@
+binding_followon.marv 4:10 E0303
+binding_followon.marv 21:5 E0406
+binding_followon.marv 22:5 E0408
 clone_pointer.marv 8:15 E0804
 clone_pointer.marv 9:15 E0804
 clone_pointer.marv 10:17 E0804

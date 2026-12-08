@@ -841,3 +841,123 @@ fn __os_wait_ns(pid: i64, handle: i64, ns: i64) -> i64 {
 
 // the processor of this layer (see enum Arch in prelude.marv)
 const TARGET_ARCH = Arch.Arm64
+
+// ---------- std.asset: open files and file information; std.os: a pipe to a child ----------
+// (as in src/prelude_linux.marv, where each function is described)
+priv extern SYS fn pwrite(fd: i32, p: i64, n: u64, off: i64) -> i64
+priv extern SYS fn fsync(fd: i32) -> i32
+priv extern SYS fn lstat(path: *u8, st: *u8) -> i32
+priv extern SYS fn chmod(path: *u8, mode: u16) -> i32
+priv extern SYS fn fchmod(fd: i32, mode: u16) -> i32
+priv extern SYS fn utimensat(dir: i32, path: *u8, times: *i64, flags: i32) -> i32
+
+fn __os_open_as(path: *u8, how: i64, perm: i64) -> i64 {
+    // O_RDONLY, O_WRONLY | O_CREAT | O_TRUNC, O_WRONLY | O_CREAT | O_APPEND; all with O_CLOEXEC
+    flags := if how == 0 { 0x1000000 } else if how == 1 { 0x1000601 } else { 0x1000209 }
+    fd := -4
+    while fd == -4 {
+        fd = sys(i64(open(path, i32(flags), i32(perm))))
+    }
+    if fd >= 0 && how != 0 {
+        st: [18]i64
+        if fstat(i32(fd), cast[*u8](&st[0])) == 0 && ((st[0] >> 32) & 0x1FF & ~perm) != 0 {
+            fchmod(i32(fd), u16((st[0] >> 32) & 0xFFF & perm))
+        }
+    }
+    return fd
+}
+
+fn __os_pwrite(fd: i64, p: i64, n: i64, off: i64) -> i64 {
+    while n > 0 {
+        r := sys(pwrite(i32(fd), p, u64(n), off))
+        if r == -4 {
+            continue
+        }
+        if r <= 0 {
+            return if r < 0 { r } else { -5 }
+        }
+        p += r
+        n -= r
+        off += r
+    }
+    return 0
+}
+
+fn __os_fsync(fd: i64) -> i64 {
+    loop {
+        // F_FULLFSYNC (51): through the drive's cache too, which fsync leaves out on macOS; a
+        // file system that does not have it gets fsync
+        r := sys(i64(fcntl(i32(fd), 51, i32(0))))
+        if r < 0 && r != -4 {
+            r = sys(i64(fsync(i32(fd))))
+        }
+        if r != -4 {
+            return r
+        }
+    }
+}
+
+fn __os_dir_sync(path: *u8) -> i64 {
+    fd := sys(i64(open(path, 0x1100000)))                          // O_DIRECTORY | O_CLOEXEC
+    if fd < 0 {
+        return fd
+    }
+    r := sys(i64(fsync(i32(fd))))
+    close(i32(fd))
+    return r
+}
+
+// struct stat: st_dev (4 bytes) at 0, st_mode (2 bytes) at 4, st_mtimespec at 48, st_size at 96
+fn __os_stat_full(path: *u8, follow: bool, out: []i64) -> i64 {
+    st: [18]i64
+    r := sys(i64(if follow { stat(path, cast[*u8](&st[0])) } else { lstat(path, cast[*u8](&st[0])) }))
+    if r != 0 {
+        return r
+    }
+    mode := (st[0] >> 32) & 0xFFFF
+    out[0] = match mode & 0xF000 {
+        0x8000 => 1
+        0x4000 => 2
+        0xA000 => 3
+        _ => 0
+    }
+    out[1] = st[12]
+    out[2] = st[6] * 1000000000 + st[7]
+    out[3] = mode & 0xFFF
+    out[4] = st[0] & 0xFFFFFFFF
+    return 0
+}
+
+fn __os_chmod(path: *u8, mode: i64) -> i64 {
+    return sys(i64(chmod(path, u16(mode & 0xFFF))))
+}
+
+fn __os_set_mtime(path: *u8, ns: i64) -> i64 {
+    // utimensat(AT_FDCWD (-2), path, {access time: UTIME_OMIT (-2), modification time}, 0)
+    ts: [4]i64
+    ts[1] = -2
+    ts[2] = ns / 1000000000
+    ts[3] = ns % 1000000000
+    if ts[3] < 0 {
+        ts[2] -= 1
+        ts[3] += 1000000000
+    }
+    return sys(i64(utimensat(-2, path, &ts[0], 0)))
+}
+
+// (size is not used: a pipe of macOS grows as needed, up to 64 KiB)
+fn __os_pipe_in(size: i64) -> (str, i64, i64) {
+    fds: [2]i32
+    r := sys(i64(pipe(&fds[0])))
+    if r < 0 {
+        return ("", r, -1)
+    }
+    fcntl(fds[0], 2, i32(1))                                       // F_SETFD, FD_CLOEXEC
+    fcntl(fds[1], 2, i32(1))
+    fcntl(fds[1], 73, i32(1))                                      // F_SETNOSIGPIPE
+    return (fmt("/dev/fd/", fds[0]), i64(fds[1]), i64(fds[0]))
+}
+
+fn __os_pipe_write(fd: i64, p: i64, n: i64) -> i64 {
+    return -__write_all(fd, p, n)
+}

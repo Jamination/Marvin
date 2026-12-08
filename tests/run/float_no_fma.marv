@@ -1,0 +1,35 @@
+// float arithmetic is done one operation at a time: a product is rounded before it is added
+// (a fused multiply-add would give -2^-54 and -2^-26 here), at run time as in constants
+noinline fn mul_add(a: f64, b: f64, c: f64) -> f64 {
+    a * b + c
+}
+
+noinline fn mul_add32(a: f32, b: f32, c: f32) -> f32 {
+    a * b + c
+}
+
+noinline fn dot(a: []f64, b: []f64) -> f64 {
+    s: f64 = 0.0
+    for i in 0..len(a) {
+        s += a[i] * b[i]
+    }
+    s
+}
+
+const E: f64 = 1.0 / 134217728.0
+const FOLDED: f64 = (1.0 + E) * (1.0 - E) + -1.0
+
+fn main() {
+    e: f64 = 1.0 / 134217728.0                   // 2^-27
+    print(mul_add(1.0 + e, 1.0 - e, -1.0), FOLDED)
+    e32: f32 = 1.0 / 8192.0                     // 2^-13
+    print(mul_add32(1.0 + e32, 1.0 - e32, -1.0))
+    xs := []f64{1.0 + e, 3.0, 1.0 + e, 5.0, 1.0 + e}
+    ys := []f64{1.0 - e, 0.0, 1.0 - e, 0.0, -(1.0 - e)}
+    print(dot(xs, ys))
+    // sums are not reordered: (big + 1) - big loses the 1, big - big + 1 keeps it
+    big: f64 = 9007199254740992.0
+    zs := []f64{big, 1.0, -big}
+    ones := []f64{1.0, 1.0, 1.0}
+    print(dot(zs, ones))
+}

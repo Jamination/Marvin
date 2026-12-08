@@ -287,3 +287,7 @@ A `match` statement does not cover every case. Add `_ => {}` if that is intended
 ### W0005 no-effect
 
 A statement computes a value that is not used.
+
+### W0006 mixed-logical-operators
+
+`&&` and `||` are mixed without parentheses. `&&` binds tighter: `a && b || c` means `(a && b) || c`. Parenthesize the `&&` part.

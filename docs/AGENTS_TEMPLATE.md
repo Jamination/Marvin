@@ -31,7 +31,9 @@ Ask the compiler before you grep: it knows which `add` a call means.
   `marvin query refs <file:line:col>`, `marvin query hover <file:line:col>`,
   `marvin query symbols <file.marv>`; all print JSON.
 - Errors and warnings as JSON: `marvin check --json -W src/main.marv`; what a code means:
-  `marvin explain E0401`.
+  `marvin explain E0401`. Add `--only src/<file>.marv` for the warnings of the file you work
+  on alone, and to `marvin test` for the tests of that file alone (not those of every file
+  it includes).
 
 ## Read first, in this order
 

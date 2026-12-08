@@ -20,6 +20,7 @@ table as JSON (`semantics`); the full rules are in the [language reference](LANG
 | Implicit conversions | None between types. An untyped literal takes the type its context asks for | `i + 1.5` with `i: i64` is a compile error |
 | Integer to narrower integer | Keeps the low bits | `i8(200)` is -56 |
 | Integer to wider integer | The source type decides: signed sign-extends, unsigned zero-extends | `i64(u8(200))` is 200 |
+| Float arithmetic | Each `+ - * /`, `sqrt` and conversion is one IEEE-754 operation, rounded to nearest (ties to even), in the order written. No fused multiply-add, no reordering, no extended precision, at every optimisation level and for constants computed by the compiler. `sin`, `cos`, `exp`, `pow` and the rest of [std.math](std/math.md) are Marvin code made of these, not the system's libm. The same program gives the same bits on Linux and Windows (x86-64) | `a * b + c` rounds the product, then the sum |
 | Float to integer | Truncates toward zero; NaN and values beyond `i64` give `0x8000000000000000` | `i64(-3.9)` is -3 |
 | Char signedness | There is no char type: a character literal and a byte of a `str` are `u8` | |
 | Size of int | There is no `int`. `i8` to `i64` and `u8` to `u64` have the same size on every target; an untyped integer literal is `i64`, a float literal `f32` | |

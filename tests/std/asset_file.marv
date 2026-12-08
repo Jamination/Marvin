@@ -1,0 +1,150 @@
+// std.asset: open files (file_create, file_append, file_open, file_read, file_write,
+// file_write_at, file_sync, file_close, dir_sync), file_info, set_permissions,
+// set_modified_time, walk_dir (works in tmp/asset_file_<pid>)
+use std.os
+
+fn report(what: str, ok: bool) {
+    print(what, ok, io_error(), error_text(io_error()))
+}
+
+fn kind_of(path: str, follow: bool) -> FileKind {
+    info, _ := file_info(path, follow)
+    return info.kind
+}
+
+fn main() {
+    d := fmt("tmp/asset_file_", process_id())
+    make_dir(path_join(d, "sub/deep"))
+    a := path_join(d, "a.bin")
+
+    // written piece by piece, a part filled in afterwards
+    f, ok := file_create(a, 0o600)
+    report("create", ok)
+    report("write", file_write(&f, "....hello"))
+    for i in 0..1000 {
+        file_write(&f, " world")
+    }
+    report("write_at", file_write_at(&f, "HEAD", 0))
+    report("write after write_at", file_write(&f, "!"))
+    report("sync", file_sync(&f))
+    report("close", file_close(&f))
+    report("close again", file_close(&f))
+    report("write closed", file_write(&f, "x"))
+    report("dir_sync", dir_sync(d))
+    report("dir_sync missing", dir_sync(path_join(d, "nope")))
+    data, _ := read_bytes(a)
+    print(len(data), data[..15], data[len(data) - 7..])
+
+    // read back in pieces
+    r, rok := file_open(a)
+    report("open", rok)
+    buf: [4096]u8
+    total := 0
+    pieces := 0
+    loop {
+        n := file_read(&r, buf[..])
+        if n <= 0 {
+            print("last read", n)
+            break
+        }
+        if pieces == 0 {
+            print(buf[..9])
+        }
+        total += n
+        pieces += 1
+    }
+    print(total, pieces)
+    print("write to a file open for reading", file_write(&r, "x"))
+    file_close(&r)
+    print("read closed", file_read(&r, buf[..]), io_error())
+    none: File
+    print("read no file", file_read(&none, buf[..]), io_error())
+
+    // file_create empties, file_append adds
+    f, _ = file_create(a, 0o600)
+    file_write(&f, "one\n")
+    file_close(&f)
+    for i in 0..2 {
+        f, ok = file_append(a, 0o600)
+        file_write(&f, fmt("more ", i, "\n"))
+        file_close(&f)
+    }
+    data, _ = read_bytes(a)
+    print(data)
+    f, ok = file_append(path_join(d, "new.log"), 0o644)
+    report("append creates", ok && file_write(&f, "x") && file_close(&f))
+    _, ok = file_open(path_join(d, "missing"))
+    report("open missing", ok)
+    _, ok = file_create(path_join(d, "nope/x"), 0o600)
+    report("create in a missing directory", ok)
+    _, ok = file_create(d, 0o600)
+    report("create over a directory", ok)
+
+    // information
+    info, iok := file_info(a, true)
+    print(iok, info.kind, info.size, info.mtime > 1_600_000_000_000_000_000)
+    dinfo, _ := file_info(d, false)
+    print(dinfo.kind, dinfo.device == info.device)
+    minfo, mok := file_info(path_join(d, "missing"), true)
+    print(mok, io_error(), minfo.kind, minfo.size)
+    report("set_modified_time", set_modified_time(a, 1_700_000_000_123_456_700))
+    print(modified_time(a))
+    info, _ = file_info(a, true)
+    print(info.mtime)
+    report("set_modified_time missing", set_modified_time(path_join(d, "missing"), 0))
+
+    // permissions: nobody but the owner from the first byte on; read-only
+    when TARGET_OS == Windows {
+        print("0o600 0o600 0o644")
+    } else {
+        f, _ = file_create(path_join(d, "tight"), 0o600)
+        t1, _ := file_info(path_join(d, "tight"), true)
+        file_close(&f)
+        // a file that is there loses what the new permissions do not have
+        write_bytes(path_join(d, "loose"), "x")
+        set_permissions(path_join(d, "loose"), 0o664)
+        f, _ = file_create(path_join(d, "loose"), 0o600)
+        file_close(&f)
+        t2, _ := file_info(path_join(d, "loose"), true)
+        set_permissions(path_join(d, "loose"), 0o644)
+        t3, _ := file_info(path_join(d, "loose"), true)
+        print(fmt("0o", to_base(u64(t1.mode), 8)), fmt("0o", to_base(u64(t2.mode), 8)), fmt("0o", to_base(u64(t3.mode), 8)))
+        remove_file(path_join(d, "tight"))
+        remove_file(path_join(d, "loose"))
+    }
+    report("read-only", set_permissions(a, 0o444))
+    info, _ = file_info(a, true)
+    print(info.mode & 0o200)
+    _, ok = file_append(a, 0o600)
+    print("append to a read-only file", ok)
+    report("writable", set_permissions(a, 0o644))
+    info, _ = file_info(a, true)
+    print(info.mode & 0o200 != 0)
+    report("set_permissions missing", set_permissions(path_join(d, "missing"), 0o600))
+
+    // links and what is not a file (Linux)
+    when TARGET_OS == Windows {
+        print("Symlink Regular Symlink false Other")
+    } else {
+        run([]str{"ln", "-s", "a.bin", path_join(d, "link")})
+        run([]str{"ln", "-s", "gone", path_join(d, "dangling")})
+        run([]str{"ln", "-s", "sub", path_join(d, "dirlink")})
+        _, dok := file_info(path_join(d, "dangling"), true)
+        print(kind_of(path_join(d, "link"), false), kind_of(path_join(d, "link"), true), kind_of(path_join(d, "dangling"), false), dok, kind_of("/dev/null", true))
+    }
+
+    // the files below a directory
+    write_bytes(path_join(d, "sub/b.txt"), "b")
+    write_bytes(path_join(d, "sub/deep/c.txt"), "c")
+    write_bytes(path_join(d, "sub/deep/a.txt"), "a")
+    print(walk_dir(d))
+    print(walk_dir(path_join(d, "sub")))
+    print(walk_dir(path_join(d, "missing")), walk_dir(a))
+
+    for n in []str{"link", "dangling", "dirlink", "sub/deep/a.txt", "sub/deep/c.txt", "sub/b.txt", "new.log", "a.bin"} {
+        remove_file(path_join(d, n))
+    }
+    remove_dir(path_join(d, "sub/deep"))
+    remove_dir(path_join(d, "sub"))
+    print(remove_dir(d))
+}

@@ -1,0 +1,20 @@
+// std.time: utc_date, utc_seconds, utc_text, floor_div; the prelude's parse_i32 and parse_*_or
+fn main() {
+    for t in []i64{0, 1, -1, 86399, 86400, 951782400, 951868800, 1796770085, -2208988800, 253402300799, -62167219200, 4107542400} {
+        d := utc_date(t)
+        print(t, utc_text(t), d.weekday, utc_seconds(d) == t)
+    }
+    print(utc_seconds(UtcDate{year: 2026, month: 13, day: 0, hour: 24}), utc_text(utc_seconds(UtcDate{year: 2026, month: 13, day: 0, hour: 24})))
+    print(floor_div(-7, 2), floor_div(7, 2), floor_div(-8, 2), floor_div(0, 5))
+    bad := 0
+    t := -80_000_000_000
+    while t < 80_000_000_000 {
+        if utc_seconds(utc_date(t)) != t {
+            bad += 1
+        }
+        t += 86_399 * 37 + 11
+    }
+    print("round trips that fail", bad)
+    print(parse_i32("2147483647"), parse_i32("2147483648"), parse_i32("-2147483648"), parse_i32("x"))
+    print(parse_i64_or("12", 5), parse_i64_or("", 5), parse_i32_or("9999999999", -1), parse_f32_or("1.5", 0.0), parse_f32_or("abc", 0.25), parse_f64_or("1e3", 0.0), parse_f64_or("", 2.5))
+}

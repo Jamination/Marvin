@@ -450,6 +450,8 @@ struct Launch {
     group: bool             // the program starts a process group of its own (Windows: a job),
                             // which the processes it starts belong to as well: `kill` then
                             // reaches all of them
+    pipe_size: i64          // `spawn_piped`: how many bytes the pipe holds before a write
+                            // waits (0: what the system gives, 64 KiB on Linux)
 }
 
 // the file that is always empty when read and drops what is written to it: as Launch.stdin
@@ -519,4 +521,67 @@ fn wait(p: Process, timeout_ns: i64) -> (i64, bool) {
     }
     __io_result(0)
     return (i64(p.state.status), true)
+}
+
+// ---------- a pipe to the standard input of a process ----------
+// The writing end of a pipe that a process of `spawn_piped` reads as its standard input.
+// The zero value is no pipe.
+struct Pipe {
+    fd: i64
+    open: bool
+}
+
+// `spawn` with a pipe as the program's standard input (`how.stdin` must be empty; the other
+// fields of `how` as for `spawn`): (the process, the pipe, true), or (Process{}, Pipe{},
+// false) if the program could not be started (`io_error()`). Write the program's input with
+// `pipe_write`, then `pipe_close`: the program reads the end of its input only then, so
+// `wait` before `pipe_close` waits forever for a program that reads to the end.
+fn spawn_piped(argv: []str, how: Launch) -> (Process, Pipe, bool) {
+    if len(how.stdin) != 0 {
+        __io_result(-22)
+        return (Process{}, Pipe{}, false)
+    }
+    m := mark()
+    path, w, r := __os_pipe_in(how.pipe_size)
+    if w < 0 {
+        release(m)
+        __io_result(w)
+        return (Process{}, Pipe{}, false)
+    }
+    how.stdin = path
+    p, ok := spawn(argv, how)
+    e := io_error()
+    release(m)
+    if r >= 0 {
+        __os_close(r)
+    }
+    if !ok {
+        __os_close(w)
+        __io_result(-e)
+        return (Process{}, Pipe{}, false)
+    }
+    __io_result(0)
+    return (p, Pipe{fd: w, open: true}, true)
+}
+
+// Writes all of data to the pipe, waiting while the pipe is full and the program has not
+// read on. false on failure: `io_error()` is 32 (broken pipe) once the program has ended or
+// closed its input, which is no reason for this process to end (it gets no SIGPIPE).
+fn pipe_write(p: *Pipe, data: []u8) -> bool {
+    if !p.open {
+        return __io_result(-9) == 0
+    }
+    return __io_result(__os_pipe_write(p.fd, cast[i64](ptr(data)), len(data))) == 0
+}
+
+// Closes the pipe: the program reads the end of its input after what was written. p is no
+// pipe afterwards. false if p was none.
+fn pipe_close(p: *Pipe) -> bool {
+    if !p.open {
+        return __io_result(-9) == 0
+    }
+    p.open = false
+    fd := p.fd
+    p.fd = 0
+    return __io_result(__os_close(fd)) == 0
 }

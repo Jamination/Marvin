@@ -112,11 +112,12 @@ fn main() {
 
 | Declaration | Description |
 |-------------|-------------|
-| `struct Launch { stdin: str, stdout: str, stderr: str, env: []str, group: bool }` | How a program is started when the streams or the environment of this process do not fit, or when it must be ended together with what it starts. The zero value changes nothing. |
+| `struct Launch { stdin: str, stdout: str, stderr: str, env: []str, group: bool, pipe_size: i64 }` | How a program is started when the streams or the environment of this process do not fit, or when it must be ended together with what it starts. The zero value changes nothing. |
 | `run(argv: []str, how: Launch) -> i64` | `run` that way: the status, or -1 with `io_error()` if the program could not be started. |
 | `spawn(argv: []str, how: Launch) -> (Process, bool)` | `spawn` that way. |
 | `const NULL_DEVICE` | The file that is always empty and swallows what is written (`"/dev/null"`; Windows: `"NUL"`). |
 
+- `pipe_size` is read by `spawn_piped` only: see [A pipe to standard input](#a-pipe-to-standard-input).
 - `stdin` is the path of the file the program reads as its standard input; `stdout` and
   `stderr` are files that take what it writes, created or emptied when it starts. `""` leaves
   a stream as that of this process. The same path for `stdout` and `stderr` gives one file
@@ -161,6 +162,36 @@ fn main() {
 }
 ```
 
+## A pipe to standard input
+
+For a program that is fed while it runs: frames to an encoder, lines to a filter.
+
+| Declaration | Description |
+|-------------|-------------|
+| `struct Pipe { fd: i64, open: bool }` | The writing end of a pipe. The zero value is no pipe. |
+| `spawn_piped(argv: []str, how: Launch) -> (Process, Pipe, bool)` | `spawn` with a pipe as the program's standard input (`how.stdin` must be `""`; the rest of `how` as for `spawn`, so its output can go to files). `(Process{}, Pipe{}, false)` with `io_error()` if the program could not be started. |
+| `pipe_write(p: *Pipe, data: []u8) -> bool` | Writes all of `data`, waiting while the pipe is full. `false` with `io_error()` 32 (broken pipe) once the program has ended or closed its input; this process goes on (no `SIGPIPE`). |
+| `pipe_close(p: *Pipe) -> bool` | Closes the pipe: the program reads the end of its input after what was written. |
+
+- Close the pipe before `wait`: a program that reads to the end of its input does not end
+  before that.
+- `how.pipe_size` is the number of bytes the pipe holds before `pipe_write` waits for the
+  program to read (0: the system's, 64 KiB on Linux; Linux rounds up to a page and limits it
+  by `/proc/sys/fs/pipe-max-size`; macOS ignores it). A larger pipe evens out a reader that
+  takes its input in bursts.
+- The program's own children inherit the reading end, not the writing end.
+- Linux needs `/proc` (the reading end is handed over as `/proc/self/fd/N`); Windows uses a
+  named pipe.
+
+```
+p, pipe, ok := spawn_piped([]str{"ffmpeg", "-f", "rawvideo", "-s", "640x360", "-i", "-", "out.mp4"}, Launch{stderr: NULL_DEVICE})
+for frame in frames {
+    if !pipe_write(&pipe, frame) { break }        // ffmpeg ended: its status says why
+}
+pipe_close(&pipe)
+status := wait(p)
+```
+
 ## Shared memory
 
 Memory that another process maps as well, for example the pixels of a Wayland `wl_shm` buffer
@@ -202,9 +233,13 @@ through their result and `io_error()`, none panics.
 | delete | `remove_file(path) -> bool`, `remove_dir(path) -> bool` (an empty directory); `false` with `io_error()` 2 if it is missing |
 | path text | `path_join(a, b)`, `path_dir(p)`, `path_base(p)`, `path_ext(p)`, `path_stem(p)` |
 
-Not there: changing the working directory or the environment of this process, feeding the
-standard input of a program from a string (write a file and name it in `Launch`), walking a
-directory tree (`list_dir` and `is_dir`, level by level).
+| read or write piece by piece, sync to disk, permissions | `file_open`, `file_create(path, perm)`, `file_append`, `file_read`, `file_write`, `file_write_at`, `file_sync`, `file_close`, `dir_sync`: [asset.md](asset.md#open-files) |
+| kind, size, time, permissions, device of a path | `file_info(path, follow) -> (FileInfo, bool)`, `set_permissions`, `set_modified_time`: [asset.md](asset.md#file-information-and-permissions) |
+| every file below a directory | `walk_dir(path) -> []str` |
+
+Not there: changing the working directory or the environment of this process. `write_file`
+does not wait for the disk; `file_exists`, `is_dir`, `file_size` and `modified_time` follow
+symbolic links (`file_info(path, false)` does not).
 
 ## Threads
 
@@ -213,6 +248,7 @@ directory tree (`list_dir` and `is_dir`, level by level).
 | `thread_spawn[C](f: fn(C), ctx: C) -> (Thread, bool)` | Starts a thread that runs `f(ctx)`; `ctx` is copied (as `sort_by`'s context; what its slices and pointers refer to is shared). `f` may be a top-level, nested or anonymous function. `(Thread{}, false)` if it cannot be started, with `io_error()` (12: no memory; 38: a dynamically linked program whose libraries lack the C library's `pthread_create`). Stack: 8 MiB, reserved and committed as used, with a guard page. |
 | `thread_spawn[C](f: fn(C), ctx: C, stack: i64) -> (Thread, bool)` | The same with a stack of `stack` bytes (at least 64 KiB). |
 | `thread_join(t: *Thread)` | Waits until the thread has ended. Then `t.region` holds everything the thread allocated: an ordinary `Region` of the caller, valid until `region_free(&t.region)`. Joining twice (also through a copy of the `Thread`), joining `Thread{}` or the calling thread panics. |
+| | `thread_spawn` and `thread_join` allocate nothing in the arena or region of the calling thread: the thread's record, its stack and the copy of `ctx` are mapped from the system and given back at `thread_join`. They may be called inside a region that is reset or freed while the thread still runs; a `Thread` is a plain value that can be kept anywhere. |
 | `thread_id() -> i64` | The calling thread's id: 0 in the main thread, then 1, 2, ... in the order threads were started (`t.id` of a `Thread`). |
 | `cpu_count() -> i64` | The CPUs this process may use (Linux: its affinity mask), at least 1: how many workers to start. |
 | `struct Mutex` | A lock; the zero value is unlocked (a field of a struct needs no setup). Not recursive; must not be copied while in use. |

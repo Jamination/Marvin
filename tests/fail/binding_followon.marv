@@ -1,0 +1,28 @@
+// one unknown type: the bindings that depend on it report nothing more, and the names they
+// declare are known afterwards
+struct Ui {
+    cl: *Missing
+}
+
+hui: Ui
+
+fn two() -> (i64, i64) {
+    (1, 2)
+}
+
+fn nothing() {
+}
+
+fn pick() -> i64 {
+    cl := hui.cl
+    ar := cl.plan
+    room := if ar.kind == 1 { ar.room } else { -1 }
+    a, b := ar.pair
+    c, d, e := two()
+    n := nothing()
+    room + a + b + c + d + e + n
+}
+
+fn main() -> i64 {
+    pick()
+}

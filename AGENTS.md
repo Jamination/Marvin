@@ -8,11 +8,11 @@ Prefer `marvin`'s machine-readable CLI commands and built-in LSP/semantic querie
 
 | Task | Command |
 |---|---|
-| Type-check & lint (JSON) | `marvin check --json -W <file.marv>` (add `--deny-warnings` to fail on warnings; `--all-targets` to check Linux + Windows) |
+| Type-check & lint (JSON) | `marvin check --json -W <file.marv>` (add `--deny-warnings` to fail on warnings; `--all-targets` to check Linux + Windows; `--only <file.marv>` for the warnings of one file of the program) |
 | List declarations & docs (JSON) | `marvin sigs --json --pub <file.marv>` (add `--std` for stdlib, `--filter <pat>` to narrow) |
 | What a diagnostic `code` means | `marvin explain E0401` (all codes: `docs/DIAGNOSTICS.md`; each diagnostic also has `end_line`, `end_col` and, where the message gives advice, `fix`) |
 | The whole language surface (JSON) | `marvin capabilities` (keywords, builtin types, modules, limits, defined behaviour, diagnostic codes); the language on one screen: `docs/AGENT_CARD.md` |
-| Run unit tests (JSON) | `marvin test --json <file.marv>` (add `--filter <pat>` to run a subset) |
+| Run unit tests (JSON) | `marvin test --json <file.marv>` (add `--filter <pat>` to run a subset, `--only <file.marv>` for the tests of one file, not those of the files it includes) |
 | Build / run | `marvin build <file.marv> -o <out>` / `marvin run <file.marv> -- [args]` |
 | Format code | `marvin fmt <file.marv | dir/>` (`--check` to verify without modifying; `// marvin fmt: off` .. `// marvin fmt: on` for opt-out ranges) |
 | One-shot semantic queries (JSON) | `marvin query hover <file:line:col>`, `marvin query def <file:line:col>`, `marvin query refs <file:line:col>`, `marvin query complete <file:line:col>`, `marvin query symbols <file.marv>` |

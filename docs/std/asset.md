@@ -44,6 +44,66 @@ allocate from the arena in use (see [mem](mem.md)); wrap temporary work in
 Typed data round-trips through the byte views of [mem](mem.md):
 `write_bytes(path, as_bytes(vertices))` and `from_bytes[Vertex](data)`.
 
+`file_exists`, `is_dir`, `file_size` and `modified_time` follow symbolic links: they tell
+about what a link points to (a link to nothing does not exist). `list_dir` gives the names in
+the directory, links among them, as they are. `write_bytes` and `write_file` write the whole
+file in one go, do not wait for the disk (no sync) and create the file readable by everybody
+(0o644 less the umask); for anything else see the next section.
+
+## Open files
+
+For files too large to hold in memory, files written as the data arrives, files that must not
+be readable by others, and files that have to survive a crash.
+
+| Declaration | Description |
+|-------------|-------------|
+| `struct File { fd: i64, open: bool }` | An open file. The zero value is no file: every function then fails with `io_error()` 9. Copies are the same open file. |
+| `file_open(path: str) -> (File, bool)` | Opens a file for reading from its start. |
+| `file_create(path: str, perm: i64) -> (File, bool)` | Creates the file, or empties the one that is there, for writing. `perm` are its permission bits, in effect before the first byte is written: `0o600` only the owner reads and writes, `0o644` everybody reads. A new file gets them less the umask; a file that existed loses the bits that are not in `perm`. |
+| `file_append(path: str, perm: i64) -> (File, bool)` | Opens for writing at the end, creating the file if it is missing. Every write goes to the end, also when other processes write to the file (a log). |
+| `file_read(f: *File, buf: []u8) -> i64` | Reads up to `len(buf)` bytes after what was read before: the number read (less than `len(buf)` only at the end of a file on disk), 0 at the end, -1 on failure. |
+| `file_write(f: *File, data: []u8) -> bool` | Writes all of `data` after what was written before. |
+| `file_write_at(f: *File, data: []u8, offset: i64) -> bool` | Writes all of `data` at byte `offset`, leaving the place of `file_write` alone: for parts filled in later, like the sizes in a header. Not for a file of `file_append`. |
+| `file_sync(f: *File) -> bool` | Waits until what was written is on the disk (Linux `fsync`, macOS `F_FULLFSYNC`, Windows `FlushFileBuffers`). Takes milliseconds. |
+| `file_close(f: *File) -> bool` | Closes the file; `f` is no file afterwards. Does not sync. |
+| `dir_sync(path: str) -> bool` | Waits until the entries of a directory are on the disk: what was created, removed or renamed in it. Windows: only checks that the directory is there (NTFS journals directory changes itself). |
+
+All return `false` / -1 with `io_error()` on failure; none panics. A file that is not closed
+stays open until the program ends.
+
+To replace a file so that after a crash either the old or the new content is there, never a
+part: write the new content to a temporary file in the same directory, `file_sync` and
+`file_close` it, `rename` it over the old file, then `dir_sync` the directory.
+
+```
+fn save(path: str, data: []u8) -> bool {
+    tmp := concat(path, ".tmp")
+    f, ok := file_create(tmp, 0o600)
+    if !ok { return false }
+    ok = file_write(&f, data) && file_sync(&f)
+    ok = file_close(&f) && ok
+    return ok && rename(tmp, path) && dir_sync(path_dir(path))
+}
+```
+
+## File information and permissions
+
+| Declaration | Description |
+|-------------|-------------|
+| `enum FileKind { Missing, Regular, Directory, Symlink, Other }` | What a path names. `Other`: a pipe (FIFO), socket or device; reading one as a file may wait forever. `Missing` is the zero value. |
+| `struct FileInfo { kind: FileKind, size: i64, mtime: i64, mode: i64, device: i64 }` | `mtime`: nanoseconds since 1970. `mode`: the permission bits (`0o644`). `device`: the file system; two paths with the same `device` are on the same one (a `rename` between them works). |
+| `file_info(path: str, follow: bool) -> (FileInfo, bool)` | `(FileInfo{}, false)` if there is nothing or it cannot be looked at. `follow`: for a symbolic link tell about what it points to; without it about the link itself (`Symlink`). |
+| `set_permissions(path: str, mode: i64) -> bool` | Sets the permission bits (following links). |
+| `set_modified_time(path: str, ns: i64) -> bool` | Sets the time of the last modification: for tests of code that looks at the age of files. |
+| `walk_dir(path: str) -> []str` | The regular files in a directory and all directories below it, as paths relative to `path` with `/` between the parts, each directory in the order of `list_dir`. Symbolic links, pipes, sockets and devices are left out, links to directories are not entered, what cannot be read is skipped. |
+
+**Windows** has no permission bits. `perm` / `mode` without `0o200` (the owner may write) makes
+the file read-only (the attribute), with it writable; `FileInfo.mode` is `0o666` or `0o444`
+(a directory `0o777` or `0o555`). Who may open a file is decided by its access control list,
+inherited from the directory: in a user's own directories (see
+[Per-user directories](#per-user-directories)) that is the user, administrators and the
+system. `device` is the volume's serial number.
+
 ## Per-user directories
 
 | Declaration | Description |

@@ -2127,3 +2127,167 @@ priv fn bt_long_name(h: i64) -> i64 {
     }
     return k
 }
+
+// ---------- std.asset: open files and file information; std.os: a pipe to a child ----------
+// (at the end: nothing above moves; each function is described in src/prelude_linux.marv)
+priv extern "kernel32.dll" fn FlushFileBuffers(h: i64) -> i32
+priv extern "kernel32.dll" fn SetFilePointerEx(h: i64, distance: i64, new_pos: *i64, method: u32) -> i32
+priv extern "kernel32.dll" fn SetFileAttributesW(name: *u16, attrs: u32) -> i32
+priv extern "kernel32.dll" fn SetFileTime(h: i64, creation: i64, access: i64, write: *i64) -> i32
+priv extern "kernel32.dll" fn CreateNamedPipeW(name: *u16, open_mode: u32, pipe_mode: u32, instances: u32, out_size: u32, in_size: u32, timeout_ms: u32, security: i64) -> i64
+
+// Windows has no permission bits. perm without the bit for the owner's writing (0o200) makes
+// a file that is created read-only (the attribute); who may open a file is decided by the
+// access control list it inherits from its directory, which in a user's own directories
+// admits that user, administrators and the system only.
+fn __os_open_as(path: *u8, how: i64, perm: i64) -> i64 {
+    if how == 0 {
+        return __os_open(path, false)
+    }
+    h := 0
+    if how == 1 {
+        h = __os_open(path, true)
+    } else {
+        buf: [1024]u16
+        w := wide_path(buf[..], path)
+        // FILE_APPEND_DATA | SYNCHRONIZE, FILE_SHARE_READ | WRITE | DELETE, OPEN_ALWAYS
+        h = CreateFileW(w, 0x100004, 7, 0, 4, 0x80, 0)
+        if h == INVALID_HANDLE {
+            e := GetLastError()
+            if is_dir_w(w) {
+                return -21
+            }
+            return path_error(w, e)
+        }
+    }
+    if h >= 0 && perm & 0o200 == 0 {
+        __os_chmod(path, perm)
+    }
+    return h
+}
+
+fn __os_pwrite(fd: i64, p: i64, n: i64, off: i64) -> i64 {
+    h := handle(fd)
+    // (a write at an offset leaves the position of the file after it: it is put back)
+    pos: i64
+    if SetFilePointerEx(h, 0, &pos, 1) == 0 {
+        return last_error()
+    }
+    defer { SetFilePointerEx(h, pos, nil, 0) }
+    while n > 0 {
+        // OVERLAPPED: Internal, InternalHigh, Offset (low, high), hEvent
+        ov: [4]i64
+        ov[2] = off
+        done: u32
+        if WriteFile(h, p, u32(min(n, 1 << 30)), &done, cast[i64](&ov[0])) == 0 {
+            return last_error()
+        }
+        if done == 0 {
+            return -5
+        }
+        p += i64(done)
+        n -= i64(done)
+        off += i64(done)
+    }
+    return 0
+}
+
+fn __os_fsync(fd: i64) -> i64 {
+    if FlushFileBuffers(handle(fd)) == 0 {
+        return last_error()
+    }
+    return 0
+}
+
+// (NTFS records the changes of a directory in its journal as they are made: nothing to do
+// but to say whether the directory is there)
+fn __os_dir_sync(path: *u8) -> i64 {
+    buf: [4096]u16
+    w := wide_path(buf[..], path)
+    a := GetFileAttributesW(w)
+    if a == 0xFFFFFFFF {
+        return path_error(w, GetLastError())
+    }
+    return if a & 0x10 != 0 { 0 } else { -20 }
+}
+
+// permission bits: 0o666 (a directory: 0o777) without the bits for writing if the file is
+// read-only; the device is the serial number of the volume
+fn __os_stat_full(path: *u8, follow: bool, out: []i64) -> i64 {
+    buf: [4096]u16
+    w := wide_path(buf[..], path)
+    // no access needed; FILE_FLAG_BACKUP_SEMANTICS opens directories too, and
+    // FILE_FLAG_OPEN_REPARSE_POINT the link itself
+    h := CreateFileW(w, 0, 7, 0, 3, if follow { 0x02000000 } else { 0x02200000 }, 0)
+    if h == INVALID_HANDLE {
+        return path_error(w, GetLastError())
+    }
+    // BY_HANDLE_FILE_INFORMATION: attributes, 3 FILETIMEs (creation, access, write), volume
+    // serial number, size high, low, ...
+    d: [13]u32
+    ok := GetFileInformationByHandle(h, &d[0])
+    e := GetLastError()
+    CloseHandle(h)
+    if ok == 0 {
+        return -errno_of(e)
+    }
+    attrs := d[0]
+    out[0] = if !follow && attrs & 0x400 != 0 { 3 } else if attrs & 0x10 != 0 { 2 } else if attrs & 0x40 != 0 { 0 } else { 1 }
+    out[1] = (i64(d[8]) << 32) | i64(d[9])
+    out[2] = ft_ns(&d[0], 5)
+    out[3] = (if attrs & 0x10 != 0 { 0o777 } else { 0o666 }) & (if attrs & 1 != 0 { 0o555 } else { 0o777 })
+    out[4] = i64(d[7])
+    return 0
+}
+
+// (the read-only attribute follows the bit for the owner's writing, 0o200; nothing else of
+// mode has a meaning on Windows)
+fn __os_chmod(path: *u8, mode: i64) -> i64 {
+    buf: [4096]u16
+    w := wide_path(buf[..], path)
+    a := GetFileAttributesW(w)
+    if a == 0xFFFFFFFF {
+        return path_error(w, GetLastError())
+    }
+    want := if mode & 0o200 == 0 { a | 1 } else { a & 0xFFFFFFFE }
+    if want != a && SetFileAttributesW(w, want) == 0 {
+        return last_error()
+    }
+    return 0
+}
+
+fn __os_set_mtime(path: *u8, ns: i64) -> i64 {
+    buf: [4096]u16
+    w := wide_path(buf[..], path)
+    // FILE_WRITE_ATTRIBUTES; FILE_FLAG_BACKUP_SEMANTICS: also a directory
+    h := CreateFileW(w, 0x100, 7, 0, 3, 0x02000000, 0)
+    if h == INVALID_HANDLE {
+        return path_error(w, GetLastError())
+    }
+    ft: [1]i64
+    ft[0] = ns / 100 + EPOCH_FT
+    ok := SetFileTime(h, 0, 0, &ft[0])
+    e := GetLastError()
+    CloseHandle(h)
+    return if ok == 0 { -errno_of(e) } else { 0 }
+}
+
+priv pipe_seq: i64
+
+// (a named pipe, which the child's side opens by its name like a file; there is no
+// descriptor to close afterwards)
+fn __os_pipe_in(size: i64) -> (str, i64, i64) {
+    name := fmt("\\\\.\\pipe\\marvin-", GetCurrentProcessId(), "-", atomic_add(&pipe_seq, 1))
+    buf: [128]u16
+    // PIPE_ACCESS_OUTBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE; PIPE_TYPE_BYTE | PIPE_WAIT |
+    // PIPE_REJECT_REMOTE_CLIENTS; one instance
+    h := CreateNamedPipeW(wide_c(buf[..], cstr(name)), 0x00080002, 8, 1, u32(if size > 0 { min(size, 1 << 30) } else { 65536 }), 0, 0, 0)
+    if h == INVALID_HANDLE {
+        return ("", last_error(), -1)
+    }
+    return (name, h, -1)
+}
+
+fn __os_pipe_write(fd: i64, p: i64, n: i64) -> i64 {
+    return -__write_all(fd, p, n)
+}

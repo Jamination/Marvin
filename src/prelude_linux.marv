@@ -1683,3 +1683,138 @@ fn __os_wait_ns(pid: i64, handle: i64, ns: i64) -> i64 {
 
 // the processor of this layer (see enum Arch in prelude.marv; at the end: nothing above moves)
 const TARGET_ARCH = Arch.X86_64
+
+// ---------- std.asset: open files and file information; std.os: a pipe to a child ----------
+// (at the end: nothing above moves)
+
+// Opens a file. how: 0 for reading; 1 created or emptied, for writing; 2 created if it is
+// missing, for writing at its end. perm: the permission bits of a file that is created (the
+// umask may take some away); an existing file that has more than these loses the others, so
+// the file never grants what perm does not. A descriptor or -errno.
+fn __os_open_as(path: *u8, how: i64, perm: i64) -> i64 {
+    // O_RDONLY, O_WRONLY | O_CREAT | O_TRUNC, O_WRONLY | O_CREAT | O_APPEND; all with O_CLOEXEC
+    flags := if how == 0 { 0x80000 } else if how == 1 { 0x80241 } else { 0x80441 }
+    fd := -4
+    while fd == -4 {
+        fd = syscall(2, path, flags, perm)
+    }
+    if fd >= 0 && how != 0 {
+        st: [18]i64
+        if syscall(5, fd, ptr(st)) == 0 && (st[3] & 0x1FF & ~perm) != 0 {
+            syscall(91, fd, st[3] & 0xFFF & perm)                  // fchmod
+        }
+    }
+    return fd
+}
+
+// writes n bytes at the offset off of the file (not moving its position): 0 or -errno
+fn __os_pwrite(fd: i64, p: i64, n: i64, off: i64) -> i64 {
+    while n > 0 {
+        r := syscall(18, fd, p, n, off)
+        if r == -4 {
+            continue
+        }
+        if r <= 0 {
+            return if r < 0 { r } else { -5 }
+        }
+        p += r
+        n -= r
+        off += r
+    }
+    return 0
+}
+
+// what was written to the file is on the disk when this returns: 0 or -errno
+fn __os_fsync(fd: i64) -> i64 {
+    loop {
+        r := syscall(74, fd)
+        if r != -4 {
+            return r
+        }
+    }
+}
+
+// the same for a directory: the names created, removed or renamed in it
+fn __os_dir_sync(path: *u8) -> i64 {
+    fd := syscall(2, path, 0x90000, 0)                             // O_DIRECTORY | O_CLOEXEC
+    if fd < 0 {
+        return fd
+    }
+    r := __os_fsync(fd)
+    syscall(3, fd)
+    return r
+}
+
+// What path names, the link itself if it is one and `follow` is false. out: kind (1 regular
+// file, 2 directory, 3 symbolic link, 0 anything else), size, modification time in ns since
+// 1970, permission bits, the number of the device (file system) it is on. 0 or -errno.
+fn __os_stat_full(path: *u8, follow: bool, out: []i64) -> i64 {
+    st: [18]i64
+    r := syscall(if follow { 4 } else { 6 }, path, ptr(st))
+    if r != 0 {
+        return r
+    }
+    out[0] = match st[3] & 0xF000 {
+        0x8000 => 1
+        0x4000 => 2
+        0xA000 => 3
+        _ => 0
+    }
+    out[1] = st[6]
+    out[2] = st[11] * 1000000000 + st[12]
+    out[3] = st[3] & 0xFFF
+    out[4] = st[0]
+    return 0
+}
+
+// sets the permission bits of what path names: 0 or -errno
+fn __os_chmod(path: *u8, mode: i64) -> i64 {
+    return syscall(90, path, mode & 0xFFF)
+}
+
+// sets the modification time (ns since 1970) of what path names: 0 or -errno
+fn __os_set_mtime(path: *u8, ns: i64) -> i64 {
+    // utimensat(AT_FDCWD, path, {access time: UTIME_OMIT, modification time}, 0)
+    ts: [4]i64
+    ts[1] = 0x3FFFFFFE
+    ts[2] = ns / 1000000000
+    ts[3] = ns % 1000000000
+    if ts[3] < 0 {
+        ts[2] -= 1
+        ts[3] += 1000000000
+    }
+    return syscall(280, -100, path, ptr(ts), 0)
+}
+
+// A pipe that a child reads as its standard input: (the path under which __os_spawn_files
+// opens the reading end as `sin`, the descriptor to write to, the descriptor to close once
+// the child is started or -1), all close-on-exec; ("", -errno, -1) if there is none. size > 0
+// asks for a buffer of that many bytes.
+fn __os_pipe_in(size: i64) -> (str, i64, i64) {
+    fds: [2]i32
+    r := syscall(293, ptr(fds), 0x80000)
+    if r < 0 {
+        return ("", r, -1)
+    }
+    if size > 0 {
+        syscall(72, i64(fds[1]), 1031, size)                       // F_SETPIPE_SZ
+    }
+    return (fmt("/proc/self/fd/", fds[0]), i64(fds[1]), i64(fds[0]))
+}
+
+// writes n bytes to a pipe of __os_pipe_in: 0 or -errno; -32 (EPIPE) once nothing reads it
+// any more, without the signal SIGPIPE that ends a process which writes to such a pipe
+fn __os_pipe_write(fd: i64, p: i64, n: i64) -> i64 {
+    // SIGPIPE (13) is blocked in this thread while it writes, and taken back if it came
+    set: [1]u64
+    old: [1]u64
+    set[0] = 1 << 12
+    syscall(14, 0, ptr(set), ptr(old), 8)
+    e := __write_all(fd, p, n)
+    if e == 32 {
+        ts: [2]i64
+        syscall(128, ptr(set), 0, ptr(ts), 8)                      // rt_sigtimedwait, no wait
+    }
+    syscall(14, 2, ptr(old), 0, 8)
+    return -e
+}

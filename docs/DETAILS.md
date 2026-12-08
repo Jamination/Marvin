@@ -791,7 +791,14 @@ fn main() {
   `mem := mkslice[u8](p, nbytes)` and work with slices, which are bounds-checked: a typed view at
   a byte offset is `cast[[]T](mem[a..b])` (its length is `(b - a) / sizeof(T)`; leftover bytes
   are dropped), a pointer at an offset for C is `ptr(mem[a..])`. Alignment is not checked: keep
-  views of `T` at offsets that are multiples of `T`'s alignment.
+  views of `T` at offsets that are multiples of `T`'s alignment. The other way,
+  `cast[[]u8](xs)` of a `[]f32` is the same memory as bytes, with the length in bytes
+  (`len(xs) * 4`).
+- The bits of a float: `cast[u32](x)` of an `f32` and `cast[u64](x)` of an `f64` are its
+  IEEE-754 bits, and `cast[f32](bits)` / `cast[f64](bits)` give back exactly that value (also
+  -0.0, infinities and every NaN). Write those integers to a file or a network message to
+  move a float without changing it; text (`fmt`, `parse_f32`) round-trips every finite value
+  too, since `fmt` prints the shortest text that reads back as the same float.
 - A plain `extern` binds a library's default symbol version as the loader resolves an
   unversioned reference, which for some versioned C symbols is the OLDEST one (ALSA's pre-1.0
   `snd_pcm_hw_params_get_*`): check the library's documentation when a function has versions.

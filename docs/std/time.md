@@ -2,7 +2,7 @@
 
 Always available (no `use`). Source: `std/time.marv`.
 
-Times are `f64` seconds unless the name ends in `_ns` or `_ms`. Nothing here allocates, and
+Times are `f64` seconds unless the name ends in `_ns` or `_ms`. Nothing here allocates (except `utc_text`), and
 everything goes through raw system calls (`clock_gettime`, `nanosleep`; with `--target windows`
 `QueryPerformanceCounter`, `GetSystemTimeAsFileTime` and a high-resolution waitable timer).
 
@@ -25,6 +25,19 @@ the numbers they are given. Keep it that way in a game: read the clock once per 
 Sleeping is accurate to a fraction of a millisecond on an idle machine, never shorter than
 asked. (Windows: where the high-resolution timer is missing, before Windows 10 1803, sleeping
 falls back to `Sleep` and its 1 to 16 ms granularity.)
+
+## Calendar dates (UTC)
+
+| Declaration | Description |
+|-------------|-------------|
+| `struct UtcDate { year, month, day, hour, minute, second, weekday: i64 }` | A date and time of day in UTC. `month` 1 to 12, `day` 1 to 31, `weekday` 0 (Monday) to 6 (Sunday). Proleptic Gregorian calendar, no leap seconds (as `wall_time`). |
+| `utc_date(t: i64) -> UtcDate` | The date of `t` seconds since 1970-01-01 00:00:00 UTC, also for negative `t`. For nanoseconds (`modified_time`): `utc_date(ns / 1_000_000_000)`. |
+| `utc_seconds(d: UtcDate) -> i64` | The reverse. Fields out of range carry over (month 13 is January of the next year, day 0 the last day of the month before, hour 24 the next day), so `d.day += 30` is date arithmetic; `weekday` is not read. |
+| `utc_text(t: i64) -> str` | `"2026-12-08T22:48:05Z"` (ISO 8601 / RFC 3339). Allocates the text. |
+| `floor_div(a: i64, b: i64) -> i64` | Division that rounds down (`/` rounds toward zero): `floor_div(-7, 2)` is -4. `b > 0`. |
+
+There are no time zones: local time needs the zone rules of the system, which the library does
+not read.
 
 ## Stopwatch
 

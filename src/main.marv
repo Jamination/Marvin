@@ -278,11 +278,42 @@ priv struct Args {
 }
 
 priv deny_warnings: bool
+priv warn_on: bool
+
+// `--only <file>` (check: the warnings, test: the tests of these files only); empty: all
+priv only_paths: Vec[str]
+priv only_known: Map[i64, bool]
+
+// is file `file` one that `--only` names? (true without `--only`)
+priv fn only_has(names: *Vec[str], file: i64) -> bool {
+    if only_paths.is_empty() {
+        return true
+    }
+    if file < 0 || file >= names.len {
+        return false
+    }
+    known, found := only_known.get(file)
+    if found {
+        return known
+    }
+    // by identity, as files are recognised when they are included: also through links and
+    // by another spelling of the path
+    id, exists := file_id(names[file])
+    hit := false
+    for p in only_paths {
+        pid, pexists := file_id(p)
+        if p == names[file] || (exists && pexists && pid == id) {
+            hit = true
+        }
+    }
+    only_known.set(file, hit)
+    return hit
+}
 
 priv fn usage_text() -> str {
     return concat("usage: marvin <command> <file.marv> [options]\n       marvin --version [--json]\n       marvin --help\n",
-        concat("commands:\n  build   compile to a static x86-64 executable (Linux ELF, or Windows PE with --target windows)\n  run     build and run (arguments after `--` are passed on)\n  test    build and run all `test` blocks (`--filter <pat>`, `--json`)\n  check   type-check only (`main` need not exist: one file of a program can be checked alone)\n  sigs    list the declarations of a file (`--std`, `--pub`, `--filter <pat>`, `--json`)\n  fmt     rewrite files in the canonical layout (`marvin fmt --check` lists those that would change)\n  lsp     run the Language Server Protocol (LSP) server over stdio\n  query   one-shot JSON semantic queries (`hover`, `def`, `refs`, `complete`, `symbols`)\n  capabilities  describe the language and compiler as one JSON object (keywords, types,\n          modules, limits, defined behaviour, diagnostic codes)\n  explain print what a diagnostic code means: `marvin explain E0401`\n  version print the compiler's version and default target (also --version)\n  help    print this help message (also --help, -h)\n",
-            "options:\n  -o <path>       output path (default: input without .marv; with .exe for windows)\n  --target <os>   linux or windows (default: the system marvin runs on); linux-arm64 (experimental:\n                  AArch64, see docs/ARM64_TEST.md); macos (experimental:\n                  arm64, never run: see docs/MACOS_TEST.md)\n  --all-targets   check: type-check once for every target\n  -D NAME=VALUE   set the program's constant NAME (-D NAME: a bool constant set to true)\n  -W, --warn      enable compiler warnings (unused locals, unreachable code, self-assignment)\n  --deny-warnings treat warnings as errors (implies -W)\n  --std           sigs: include the standard library (same as `-- std`)\n  --pub           sigs: omit `priv` declarations\n  --filter <pat>  sigs / test: only declarations or tests whose name contains <pat>\n  --gui           windows: a GUI program (no console window of its own)\n  --icon <ico>    windows: the icon of the executable (an .ico file)\n  --version-info NAME=VALUE\n                  windows: version information (FileDescription, ProductName, CompanyName,\n                  FileVersion, LegalCopyright, ...), once per name\n  --unchecked     disable bounds/division checks\n  -O0, -O1, -O2   optimization level (default: -O2; -O0 disables optimizations)\n  -g              debug information for debuggers and profilers (DWARF; Windows: also a .pdb)\n  --json          print diagnostics, sigs, test results or version as JSON on stdout\n  --emit-ir       print optimized IR to stdout\n  --emit-asm      print the selected machine code to stdout\n  --version       print the compiler's version and default target\n  -h, --help      print this help message\n"))
+        concat("commands:\n  build   compile to a static x86-64 executable (Linux ELF, or Windows PE with --target windows)\n  run     build and run (arguments after `--` are passed on)\n  test    build and run all `test` blocks (`--filter <pat>`, `--only <file>`, `--json`)\n  check   type-check only (`main` need not exist: one file of a program can be checked alone)\n  sigs    list the declarations of a file (`--std`, `--pub`, `--filter <pat>`, `--json`)\n  fmt     rewrite files in the canonical layout (`marvin fmt --check` lists those that would change)\n  lsp     run the Language Server Protocol (LSP) server over stdio\n  query   one-shot JSON semantic queries (`hover`, `def`, `refs`, `complete`, `symbols`)\n  capabilities  describe the language and compiler as one JSON object (keywords, types,\n          modules, limits, defined behaviour, diagnostic codes)\n  explain print what a diagnostic code means: `marvin explain E0401`\n  version print the compiler's version and default target (also --version)\n  help    print this help message (also --help, -h)\n",
+            "options:\n  -o <path>       output path (default: input without .marv; with .exe for windows)\n  --target <os>   linux or windows (default: the system marvin runs on); linux-arm64 (experimental:\n                  AArch64, see docs/ARM64_TEST.md); macos (experimental:\n                  arm64, never run: see docs/MACOS_TEST.md)\n  --all-targets   check: type-check once for every target\n  -D NAME=VALUE   set the program's constant NAME (-D NAME: a bool constant set to true)\n  -W, --warn      enable compiler warnings (unused locals, unreachable code, self-assignment)\n  --deny-warnings treat warnings as errors (implies -W)\n  --std           sigs: include the standard library (same as `-- std`)\n  --pub           sigs: omit `priv` declarations\n  --filter <pat>  sigs / test: only declarations or tests whose name contains <pat>\n  --only <file>   check: the warnings of <file> only; test: the tests of <file> only\n                  (may be given several times)\n  --gui           windows: a GUI program (no console window of its own)\n  --icon <ico>    windows: the icon of the executable (an .ico file)\n  --version-info NAME=VALUE\n                  windows: version information (FileDescription, ProductName, CompanyName,\n                  FileVersion, LegalCopyright, ...), once per name\n  --unchecked     disable bounds/division checks\n  -O0, -O1, -O2   optimization level (default: -O2; -O0 disables optimizations)\n  -g              debug information for debuggers and profilers (DWARF; Windows: also a .pdb)\n  --json          print diagnostics, sigs, test results or version as JSON on stdout\n  --emit-ir       print optimized IR to stdout\n  --emit-asm      print the selected machine code to stdout\n  --version       print the compiler's version and default target\n  -h, --help      print this help message\n"))
 }
 
 // `"a","b"`: the elements of a JSON array of strings
@@ -318,6 +349,7 @@ priv fn defined_behaviour() -> [](str, str) {
         ("implicit conversions", "none between types; an integer literal is accepted where a float is expected"),
         ("integer to narrower integer", "keeps the low bits"),
         ("integer to wider integer", "the source type decides: signed sign-extends, unsigned zero-extends"),
+        ("float arithmetic", "each + - * /, sqrt and conversion is one IEEE-754 operation rounded to nearest, in the order written: no fused multiply-add, no reordering, at every optimisation level; std.math is Marvin code made of these, so the same program gives the same bits on Linux and Windows (x86-64)"),
         ("float to integer", "truncates toward zero; NaN and values beyond i64 give 0x8000000000000000"),
         ("char signedness", "there is no char type: a character literal and a byte of a str are u8"),
         ("size of int", "there is no int: i8 to i64 and u8 to u64 have the same size on every target; an untyped integer literal is i64, a float literal f32"),
@@ -447,7 +479,7 @@ priv fn parse_args() -> Args {
         if s == "--" {
             break
         }
-        if s == "-o" || s == "--target" || s == "--icon" || s == "--version-info" || s == "-D" || s == "--filter" {
+        if s == "-o" || s == "--target" || s == "--icon" || s == "--version-info" || s == "-D" || s == "--filter" || s == "--only" {
             k += 2
             continue
         }
@@ -559,9 +591,13 @@ priv fn parse_args() -> Args {
             }
             _ if starts_with(s, "-D") => a.parse_define(s[2..])
             "--all-targets" => a.all_targets = true
-            "-W", "--warn" => a.warn = true
+            "-W", "--warn" => {
+                a.warn = true
+                warn_on = true
+            }
             "--deny-warnings" => {
                 a.warn = true
+                warn_on = true
                 a.deny_warnings = true
                 deny_warnings = true
             }
@@ -573,6 +609,13 @@ priv fn parse_args() -> Args {
                     usage("--filter needs a pattern: --filter <substring>")
                 }
                 a.filter = av[i]
+            }
+            "--only" => {
+                i += 1
+                if i >= av.len {
+                    usage("--only needs a source file: --only src/world.marv")
+                }
+                only_paths.push(av[i])
             }
             "-O1" => a.opt = 1
             "-O2" => a.opt = 2
@@ -611,6 +654,9 @@ priv fn parse_args() -> Args {
     }
     if len(a.filter) != 0 && a.cmd != "sigs" && a.cmd != "test" {
         usage("--filter is an option of `marvin sigs` and `marvin test`")
+    }
+    if !only_paths.is_empty() && a.cmd != "check" && a.cmd != "test" {
+        usage("--only is an option of `marvin check` (the warnings of that file only) and `marvin test` (its tests only)")
     }
     return a
 }
@@ -709,7 +755,9 @@ priv fn add_text(self: *Sources, name: str, text: str, dir: Opt[str], lib: bool)
         }
     }
     p := parser_new(toks, &self.errs)
+    parser_warn = warn_on && !lib
     decls := p.file()
+    parser_warn = false
     self.files.push(SrcFile{items: vec[Item](), dir: dir, lib: lib, top: decls, has_when: has_when, waiting: false})
     items := vec[Item]()
     self.process(file, &decls, &items)
@@ -968,6 +1016,19 @@ priv fn report(names: *Vec[str], errs: *Vec[Diag]) -> bool {
     while errs.len > 1 && file_name(names, errs.last().pos.file) == "<entry>" && file_name(names, errs[0].pos.file) != "<entry>" {
         errs.pop()
     }
+    if !only_paths.is_empty() {
+        // --only: the warnings of the named files (errors are reported wherever they are)
+        kept := vec[Diag]()
+        for d in errs {
+            if !d.warn || only_has(names, d.pos.file) {
+                kept.push(d)
+            }
+        }
+        *errs = kept
+        if errs.is_empty() {
+            return false
+        }
+    }
     n_err := 0
     n_warn := 0
     if json {
@@ -1218,6 +1279,8 @@ priv fn load(ar: *Args) -> (Sources, i64) {
 // for `marvin test` and `marvin check`, which write no program that starts at `main`).
 priv fn program(src: *Sources, n_prelude: i64, test_mode: bool, need_main: bool) -> Vec[Decl] {
     tests := vec[str]()
+    // (test k is run: with `--only`, the tests of the named files)
+    test_runs := vec[bool]()
     main_ret := false
     has_main := false
     has_c := false
@@ -1230,6 +1293,7 @@ priv fn program(src: *Sources, n_prelude: i64, test_mode: bool, need_main: bool)
             Test(t) => {
                 fname := fmt("__test_", tests.len)
                 tests.push(t.name)
+                test_runs.push(only_has(&src.names, t.pos.file))
                 decls.push(Fn(FnDecl{name: fname, body: t.body, pos: t.pos, inl: -1}))
             }
             Fn(f) => {
@@ -1293,6 +1357,9 @@ priv fn program(src: *Sources, n_prelude: i64, test_mode: bool, need_main: bool)
     }
     if test_mode {
         for i, name in tests {
+            if !test_runs[i] {
+                continue
+            }
             // as a string literal of the entry source: every byte that cannot stand there as it is
             // becomes a \x escape
             esc := vec[u8]()
@@ -1499,6 +1566,18 @@ priv fn real_main() -> i64 {
         return check_all(&ar)
     }
     src, n_prelude := load(&ar)
+    for p in only_paths {
+        hit := false
+        pid, pexists := file_id(p)
+        for f in n_prelude..src.names.len {
+            id, exists := file_id(src.names[f])
+            hit = hit || p == src.names[f] || (exists && pexists && pid == id)
+        }
+        if !hit && src.errs.is_empty() {
+            driver_error(p, fmt("--only: `", p, "` is not a file of the program ", ar.input, if pexists { " (nothing there includes it)" } else { " (no such file)" }))
+            return 1
+        }
+    }
     if ar.cmd == "sigs" {
         // `marvin sigs <file> --std` (or `-- std`) lists the standard library
         if report(&src.names, &src.errs) {

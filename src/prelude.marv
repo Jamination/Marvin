@@ -4517,3 +4517,35 @@ fn __net_error_text(e: i64) -> str {
 noinline fn __enum_fail(loc: str, i: i64, name: str, n: i64) -> never {
     __die("panic: not a variant at ", loc, fmt(name, "(", i, "): ", name, " has ", n, " variants, numbered 0 to ", n - 1))
 }
+
+// ---------- parsing with a narrower type or a default (at the end: nothing above moves) ----------
+// as parse_i64, for a value that fits in an i32: (0, false) if it does not
+fn parse_i32(s: str) -> (i32, bool) {
+    v, ok := parse_i64(s)
+    if !ok || v < -2147483648 || v > 2147483647 {
+        return (0, false)
+    }
+    return (i32(v), true)
+}
+
+// the number that s is, or `default` if s is not one (or does not fit): for options and
+// settings where a wrong text is not worth an error of its own
+fn parse_i64_or(s: str, default: i64) -> i64 {
+    v, ok := parse_i64(s)
+    return if ok { v } else { default }
+}
+
+fn parse_i32_or(s: str, default: i32) -> i32 {
+    v, ok := parse_i32(s)
+    return if ok { v } else { default }
+}
+
+fn parse_f64_or(s: str, default: f64) -> f64 {
+    v, ok := parse_f64(s)
+    return if ok { v } else { default }
+}
+
+fn parse_f32_or(s: str, default: f32) -> f32 {
+    v, ok := parse_f32(s)
+    return if ok { v } else { default }
+}

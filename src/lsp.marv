@@ -592,6 +592,100 @@ priv fn lsp_handle_symbols(srv: *LspServer, id_json: str, path: str) {
     region_free(&r)
 }
 
+// ---------- Workspace Symbols ----------
+priv const LSP_WS_FILES = 4000
+priv const LSP_WS_SYMBOLS = 1000
+
+// the .marv files under `dir` (names that start with `.` are skipped; links to directories
+// cannot make it endless: at most 24 levels and LSP_WS_FILES files)
+priv fn lsp_ws_walk(dir: str, depth: i64, out: *Vec[str]) {
+    if depth > 24 || out.len >= LSP_WS_FILES {
+        return
+    }
+    names := vec_of(list_dir(dir))
+    sort(names.items())
+    for n in names {
+        if len(n) == 0 || n[0] == '.' {
+            continue
+        }
+        p := path_join(dir, n)
+        if is_dir(p) {
+            lsp_ws_walk(p, depth + 1, out)
+        } else if ends_with(n, ".marv") && out.len < LSP_WS_FILES {
+            out.push(p)
+        }
+    }
+}
+
+// one SymbolInformation
+priv fn lsp_ws_item(name: str, kind: i64, uri: str, pos: Pos, q: str, items: *Vec[str]) {
+    plain := ast_plain(name)
+    if items.len >= LSP_WS_SYMBOLS || (len(q) != 0 && find(to_lower(plain), q) < 0) {
+        return
+    }
+    l0 := max(i64(pos.line) - 1, 0)
+    c0 := max(i64(pos.col) - 1, 0)
+    items.push(fmt("{\"name\":", lsp_jstr(plain), ",\"kind\":", kind, ",\"location\":{\"uri\":", lsp_jstr(uri), ",\"range\":", lsp_range_json(l0, c0, l0, c0 + len(plain)), "}}"))
+}
+
+// `workspace/symbol`: the top-level declarations of every .marv file under the workspace
+// root (without one: under the directories of the open documents) whose name contains the
+// query, whatever the case of the letters; an empty query lists all (up to LSP_WS_SYMBOLS)
+priv fn lsp_handle_ws_symbols(srv: *LspServer, id_json: str, query: str) {
+    r := region()
+    enter(&r)
+    files := vec[str]()
+    if len(srv.root_path) > 0 {
+        lsp_ws_walk(srv.root_path, 0, &files)
+    } else {
+        dirs := vec[str]()
+        for path in srv.docs.keys() {
+            d := path_parent(path).or(".")
+            if !contains(&dirs, d) {
+                dirs.push(d)
+                lsp_ws_walk(d, 0, &files)
+            }
+        }
+    }
+    q := to_lower(query)
+    items := vec[str]()
+    seen := map[str, bool]()
+    for f in files {
+        norm := lsp_abs_path(f)
+        if seen.has(norm) || items.len >= LSP_WS_SYMBOLS {
+            continue
+        }
+        seen.set(norm, true)
+        text, ok := srv.docs.get(norm)
+        if !ok {
+            text, ok = read_file(f)
+            if !ok {
+                continue
+            }
+        }
+        uri := lsp_uri_for(srv, norm)
+        errs := vec[Diag]()
+        toks := lexer_lex(text, 0, &errs)
+        p := parser_new(toks, &errs)
+        decls := p.file()
+        for d in decls {
+            match d {
+                Fn(fd) => lsp_ws_item(fd.name, 12, uri, fd.pos, q, &items)
+                Struct(sd) => lsp_ws_item(sd.name, 23, uri, sd.pos, q, &items)
+                Enum(ed) => lsp_ws_item(ed.name, 10, uri, ed.pos, q, &items)
+                Const(cd) => lsp_ws_item(cd.name, 14, uri, cd.pos, q, &items)
+                Global(gd) => lsp_ws_item(gd.name, 13, uri, gd.pos, q, &items)
+                Test(td) => lsp_ws_item(fmt("test \"", td.name, "\""), 12, uri, td.pos, q, &items)
+                Use(_, _), When(_) => {}
+            }
+        }
+        lsp_reset_frontend()
+    }
+    lsp_ok(id_json, fmt("[", join(items.items(), ","), "]"))
+    leave()
+    region_free(&r)
+}
+
 // ---------- Hit & Declaration Lookup Helpers ----------
 // Finds the most specific LspHit covering 1-based (line1, col1) in `cur_file`, or -1.
 priv fn lsp_find_hit(cx: *Cx, cur_file: i64, line1: i64, col1: i64) -> i64 {
@@ -1285,7 +1379,7 @@ fn lsp_main(argv: []str) -> i64 {
                         srv.root_path = lsp_norm_path(rp)
                     }
                 }
-                caps := "{\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":{\"includeText\":true}},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"documentSymbolProvider\":true,\"documentFormattingProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\",\":\"]},\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]}}"
+                caps := "{\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":{\"includeText\":true}},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"documentSymbolProvider\":true,\"workspaceSymbolProvider\":true,\"documentFormattingProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\",\":\"]},\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]}}"
                 info := fmt("{\"name\":\"marvin\",\"version\":", lsp_jstr(lsp_version()), "}")
                 lsp_ok(id_json, fmt("{\"capabilities\":", caps, ",\"serverInfo\":", info, "}"))
             }
@@ -1351,6 +1445,9 @@ fn lsp_main(argv: []str) -> i64 {
             "textDocument/documentSymbol" => {
                 uri := params.get("textDocument").get("uri").as_str("")
                 lsp_handle_symbols(&srv, id_json, lsp_uri_to_path(uri))
+            }
+            "workspace/symbol" => {
+                lsp_handle_ws_symbols(&srv, id_json, params.get("query").as_str(""))
             }
             "textDocument/hover" => {
                 uri := params.get("textDocument").get("uri").as_str("")

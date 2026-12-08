@@ -17,6 +17,9 @@ priv struct Parser {
     cost_peak: i64
     budget: i64
     too_deep: bool
+    // the operator that made the expression `bin_chain` returned last (its precedence), or 0
+    // if that expression is a single operand (also one in parentheses)
+    top_prec: i64
     // `marvin fmt` (src/fmt.marv): when non-nil, records `{` positions of literals (`Name{...}`,
     // `[]T{...}`) and contextual keywords (`in`, `by`, `test`)
     lits: *Vec[Pos]
@@ -1323,6 +1326,10 @@ priv fn ty_in(p: *Parser) -> (TypeAst, bool) {
 // ---------- statements ----------
 // Lists are collected on these stacks (each list on top of the ones that enclose it) and then
 // copied into a Vec of their exact length
+// -W, in a file of the program: warnings the parser gives (set by the driver before a file is
+// parsed)
+parser_warn: bool
+
 priv stmt_stack: Vec[Stmt]
 priv expr_stack: Vec[Expr]
 priv lit_stack: Vec[(Opt[str], Expr)]
@@ -1919,6 +1926,7 @@ priv fn bin_chain(p: *Parser, min_prec: i64) -> *Expr {
         return nil
     }
     p.below_operand(saved)
+    top := 0
     loop {
         op, prec := match p.binop() {
             Some((o, pr)) if pr >= min_prec => (o, pr)
@@ -1933,8 +1941,14 @@ priv fn bin_chain(p: *Parser, min_prec: i64) -> *Expr {
         if rhs == nil {
             return nil
         }
+        if parser_warn && prec == 1 && (top == 2 || p.top_prec == 2) {
+            // `a && b || c`: correct as written or not, the reader has to know the precedence
+            p.errs.push(Diag{pos: pos, msg: "`&&` binds tighter than `||`: put the `&&` part in parentheses to show the grouping (`a && b || c` means `(a && b) || c`)", warn: true})
+        }
         lhs = node(Bin(op, lhs, rhs), pos)
+        top = prec
     }
+    p.top_prec = top
     return lhs
 }
 

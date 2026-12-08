@@ -68,8 +68,8 @@ fn diag_errors() -> []DiagKind {
         // ---------- E04: types ----------
         DiagKind{code: "E0402", name: "operand-types", what: "The operands of an operator have different types, or a type the operator does not work on. Marvin has no implicit conversions: convert one operand explicitly.", pats: []str{"^operands ", "work on numbers only", "needs two integers of the same type", "cannot be compared"}},
         DiagKind{code: "E0405", name: "invalid-conversion", what: "A conversion `T(x)` between these types does not exist. `cast[T](x)` reinterprets bits; an enum converts from an integer only if no variant has data.", pats: []str{"^cannot convert", " variants, numbered "}},
-        DiagKind{code: "E0406", name: "invalid-operation", what: "A value is indexed, sliced, iterated or called and its type does not allow it; or an index is not an integer or is known to be out of range.", pats: []str{"^cannot index", "^cannot iterate", "is not callable", "needs a slice, array, str, Vec or Map", "index must be an integer", "slice bound must be", "is out of bounds for length", "too many elements in array literal"}},
-        DiagKind{code: "E0408", name: "missing-value", what: "A function that declares a result does not return one on every path, or an expression without a value is used as one.", pats: []str{"does not return a value", "must return a value", "needs a value; this expression has none"}},
+        DiagKind{code: "E0406", name: "invalid-operation", what: "A value is indexed, sliced, iterated or called and its type does not allow it; or an index is not an integer or is known to be out of range.", pats: []str{"^cannot destructure", "^cannot index", "^cannot iterate", "is not callable", "needs a slice, array, str, Vec or Map", "index must be an integer", "slice bound must be", "is out of bounds for length", "too many elements in array literal"}},
+        DiagKind{code: "E0408", name: "missing-value", what: "A function that declares a result does not return one on every path, or an expression without a value is used as one.", pats: []str{"does not return a value", "must return a value", "needs a value; this expression has none", "to an expression without a value"}},
         DiagKind{code: "E0409", name: "condition-not-bool", what: "The condition of `if`, `while` or `assert` is not a `bool`. Integers are not truthy: write `x != 0`.", pats: []str{"must be a bool"}},
         DiagKind{code: "E0404", name: "cannot-infer-type", what: "The type of an expression cannot be inferred here. Annotate the variable (`x: T = ...`) or write the type arguments.", pats: []str{"^cannot infer"}},
         DiagKind{code: "E0401", name: "type-mismatch", what: "A value has another type than the place it is used in expects. The message gives both types.", pats: []str{"^type mismatch", "does not match its declared type", "but its value has type"}},
@@ -93,6 +93,7 @@ fn diag_warnings() -> []DiagKind {
         DiagKind{code: "W0003", name: "self-assignment", what: "A variable is assigned to itself.", pats: []str{"^self-assignment"}},
         DiagKind{code: "W0004", name: "non-exhaustive-match", what: "A `match` statement does not cover every case. Add `_ => {}` if that is intended.", pats: []str{"^non-exhaustive `match`"}},
         DiagKind{code: "W0005", name: "no-effect", what: "A statement computes a value that is not used.", pats: []str{"has no effect"}},
+        DiagKind{code: "W0006", name: "mixed-logical-operators", what: "`&&` and `||` are mixed without parentheses. `&&` binds tighter: `a && b || c` means `(a && b) || c`. Parenthesize the `&&` part.", pats: []str{"binds tighter than `||`"}},
         DiagKind{code: "W0000", name: "other", what: "A warning that has no code of its own yet.", pats: []str{}},
     }
 }

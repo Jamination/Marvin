@@ -148,6 +148,17 @@ assert "Point" in sym_names and "Color" in sym_names and "add_points" in sym_nam
 pt_sym = [s for s in syms if s["name"] == "Point"][0]
 assert [c["name"] for c in pt_sym["children"]] == ["x", "y"], pt_sym
 
+# 3b. workspace/symbol: declarations of every file under the root, by a part of the name
+assert caps["workspaceSymbolProvider"] is True
+ws = request(20, "workspace/symbol", {"query": "POINT"})["result"]
+ws_names = sorted(s["name"] for s in ws)
+assert ws_names == ["Point", "add_points"], ws
+assert all(s["location"]["uri"] == helper_uri for s in ws), ws
+ws_pt = [s for s in ws if s["name"] == "Point"][0]
+assert ws_pt["kind"] == 23 and ws_pt["location"]["range"]["start"] == {"line": 1, "character": 0}, ws_pt
+ws_all = [s["name"] for s in request(21, "workspace/symbol", {"query": ""})["result"]]
+assert "compute" in ws_all and "scale" in ws_all and "Color" in ws_all, ws_all
+
 # 4. hover on `add_points` call (line 9, col 10) -> signature + doc comment
 hov = request(3, "textDocument/hover", {"textDocument": {"uri": main_uri}, "position": {"line": 9, "character": 12}})
 assert hov["result"] is not None, hov

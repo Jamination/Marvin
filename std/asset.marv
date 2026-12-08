@@ -1068,3 +1068,212 @@ fn json_stringify_pretty(v: *Json, indent: i64) -> str {
     json_write(&o, v, max(indent, 0), 0)
     return o.items()
 }
+
+// ---------- open files: reading and writing piece by piece ----------
+// (at the end of the file: the lines above are where they were)
+
+// A file that is open for reading or for writing. The zero value is no file: every function
+// then returns false / -1 with io_error() 9. Close it with `file_close`; copies of a File
+// are the same open file.
+struct File {
+    fd: i64
+    open: bool
+}
+
+priv fn file_open_as(path: str, how: i64, perm: i64) -> (File, bool) {
+    buf: [4096]u8
+    if !__asset_cpath(buf[..], path, "") {
+        __io_result(-36)
+        return (File{}, false)
+    }
+    fd := __io_result(__os_open_as(ptr(buf), how, perm))
+    if fd < 0 {
+        return (File{}, false)
+    }
+    return (File{fd: fd, open: true}, true)
+}
+
+// Opens a file for reading from its start: (File{}, false) if that failed (`io_error()`).
+fn file_open(path: str) -> (File, bool) {
+    return file_open_as(path, 0, 0)
+}
+
+// Creates a file, or empties the one that is there, for writing. `perm` are its permission
+// bits, in effect before the first byte is written: 0o600 is a file only its owner reads and
+// writes, 0o644 one that everybody reads. A new file has these bits less those of the
+// process's umask; a file that existed keeps its own but loses those that are not in `perm`.
+// (Windows has no such bits: without 0o200 the file becomes read-only, see `set_permissions`.)
+// (File{}, false) if that failed (`io_error()`).
+fn file_create(path: str, perm: i64) -> (File, bool) {
+    return file_open_as(path, 1, perm)
+}
+
+// Opens a file for writing at its end, creating it (with `perm`, as `file_create`) if it is
+// missing. Every `file_write` adds to the end, also when other processes write to the file.
+fn file_append(path: str, perm: i64) -> (File, bool) {
+    return file_open_as(path, 2, perm)
+}
+
+// Reads up to len(buf) bytes into buf, from where the last read ended: the number of bytes
+// read (less than len(buf) only at the end of a file on disk; a pipe or device gives what it
+// has), 0 at the end, -1 on failure (`io_error()`).
+fn file_read(f: *File, buf: []u8) -> i64 {
+    if !f.open {
+        __io_result(-9)
+        return -1
+    }
+    n := 0
+    while n < len(buf) {
+        r := __io_result(__os_read(f.fd, cast[i64](ptr(buf)) + n, len(buf) - n))
+        if r < 0 {
+            return -1
+        }
+        if r == 0 {
+            break
+        }
+        n += r
+        _, regular := __os_fstat(f.fd)
+        if !regular {
+            break
+        }
+    }
+    __io_result(0)
+    return n
+}
+
+// Writes all of data after what was written before; false on failure (`io_error()`: the
+// file may then hold a part of data).
+fn file_write(f: *File, data: []u8) -> bool {
+    if !f.open {
+        return __io_result(-9) == 0
+    }
+    return __io_result(-__write_all(f.fd, cast[i64](ptr(data)), len(data))) == 0
+}
+
+// Writes all of data at the byte `offset` of the file, wherever `file_write` is: for a part
+// that is filled in later, like the sizes in a header. The file grows if it has to. Not for a
+// file of `file_append` (Linux writes at the end all the same). false on failure.
+fn file_write_at(f: *File, data: []u8, offset: i64) -> bool {
+    if !f.open || offset < 0 {
+        return __io_result(if f.open { -22 } else { -9 }) == 0
+    }
+    return __io_result(__os_pwrite(f.fd, cast[i64](ptr(data)), len(data), offset)) == 0
+}
+
+// Waits until everything written to the file is on the disk, as far as the system can tell:
+// after a true result the content survives a crash or loss of power. (A new file's name is
+// safe only after `dir_sync` of its directory.) Slow: milliseconds. false on failure.
+fn file_sync(f: *File) -> bool {
+    if !f.open {
+        return __io_result(-9) == 0
+    }
+    return __io_result(__os_fsync(f.fd)) == 0
+}
+
+// Closes the file; f is no file afterwards. false if the system reports a failure (data
+// written before may then not have reached the file) or f was no open file. Does not sync.
+fn file_close(f: *File) -> bool {
+    if !f.open {
+        return __io_result(-9) == 0
+    }
+    f.open = false
+    fd := f.fd
+    f.fd = 0
+    return __io_result(__os_close(fd)) == 0
+}
+
+// Waits until the entries of a directory are on the disk: files created, removed or renamed
+// in it. To replace a file so that either the old or the new content survives a crash: write
+// a temporary file in the same directory, `file_sync`, `file_close`, `rename` it over the
+// old one, `dir_sync` the directory. (Windows keeps directories safe by itself: this only
+// checks that the directory exists.) false on failure.
+fn dir_sync(path: str) -> bool {
+    return __io_result(__asset_call(__os_dir_sync, if len(path) == 0 { "." } else { path }, "")) == 0
+}
+
+// ---------- file information and permissions ----------
+// what a path names (Missing: the zero value, nothing)
+enum FileKind { Missing, Regular, Directory, Symlink, Other }
+
+// What `file_info` tells about a path. `Other` is a pipe (FIFO), socket or device: reading
+// such a thing as a file may wait forever.
+struct FileInfo {
+    kind: FileKind
+    size: i64               // bytes (a directory: whatever the system says)
+    mtime: i64              // last modification, nanoseconds since 1970
+    mode: i64               // permission bits, like 0o644 (Windows: 0o666 or 0o444, a directory 0o777 or 0o555)
+    device: i64             // the file system it is on: equal for two paths on the same one
+}
+
+// Information on what path names: (info, true), or (FileInfo{}, false) if there is nothing or
+// it cannot be looked at (`io_error()`). `follow`: for a symbolic link, tell about what it
+// points to (false if that is missing); without it, about the link itself (kind Symlink).
+fn file_info(path: str, follow: bool) -> (FileInfo, bool) {
+    buf: [4096]u8
+    if !__asset_cpath(buf[..], path, "") {
+        __io_result(-36)
+        return (FileInfo{}, false)
+    }
+    st: [5]i64
+    if __io_result(__os_stat_full(ptr(buf), follow, st[..])) < 0 {
+        return (FileInfo{}, false)
+    }
+    kind := match st[0] {
+        1 => FileKind.Regular
+        2 => FileKind.Directory
+        3 => FileKind.Symlink
+        _ => FileKind.Other
+    }
+    return (FileInfo{kind: kind, size: st[1], mtime: st[2], mode: st[3], device: st[4]}, true)
+}
+
+// Sets the permission bits of a file or directory (following links): 0o600, 0o644, 0o755.
+// Windows has only one of them: without 0o200 the file is made read-only, with it writable;
+// who may open the file is decided by its access control list, which this does not change.
+// false on failure (`io_error()`).
+fn set_permissions(path: str, mode: i64) -> bool {
+    buf: [4096]u8
+    if !__asset_cpath(buf[..], path, "") {
+        return __io_result(-36) == 0
+    }
+    return __io_result(__os_chmod(ptr(buf), mode)) == 0
+}
+
+// Sets the time of the last modification (nanoseconds since 1970, as `modified_time` and
+// `wall_time`): for tests of code that looks at the age of files. false on failure.
+fn set_modified_time(path: str, ns: i64) -> bool {
+    buf: [4096]u8
+    if !__asset_cpath(buf[..], path, "") {
+        return __io_result(-36) == 0
+    }
+    return __io_result(__os_set_mtime(ptr(buf), ns)) == 0
+}
+
+priv fn walk_into(root: str, rel: str, depth: i64, out: *Vec[str]) {
+    names := list_dir(path_join(root, rel))
+    for n in names {
+        r := if len(rel) == 0 { n } else { fmt(rel, "/", n) }
+        info, ok := file_info(path_join(root, r), false)
+        if !ok {
+            continue
+        }
+        if info.kind == FileKind.Directory {
+            if depth < 64 {
+                walk_into(root, r, depth + 1, out)
+            }
+        } else if info.kind == FileKind.Regular {
+            out.push(r)
+        }
+    }
+}
+
+// The regular files in a directory and in the directories below it, as paths relative to
+// `path` with `/` between the parts ("a.txt", "sub/b.txt"), each directory's entries in the
+// order of `list_dir`. Symbolic links, pipes, sockets and devices are left out and links to
+// directories are not entered; what cannot be read is skipped. Allocates the list.
+fn walk_dir(path: str) -> []str {
+    out := vec[str]()
+    walk_into(path, "", 0, &out)
+    __io_result(0)
+    return out.items()
+}

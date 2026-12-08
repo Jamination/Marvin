@@ -1,0 +1,45 @@
+create true 0 no error
+write true 0 no error
+write_at true 0 no error
+write after write_at true 0 no error
+sync true 0 no error
+close true 0 no error
+close again false 9 bad file descriptor
+write closed false 9 bad file descriptor
+dir_sync true 0 no error
+dir_sync missing false 2 no such file or directory
+6010 HEADhello world  world!
+open true 0 no error
+HEADhello
+last read 0
+6010 2
+write to a file open for reading false
+read closed -1 9
+read no file -1 9
+one
+more 0
+more 1
+
+append creates true 0 no error
+open missing false 2 no such file or directory
+create in a missing directory false 2 no such file or directory
+create over a directory false 21 is a directory
+true Regular 18 true
+Directory true
+false 2 Missing 0
+set_modified_time true 0 no error
+1700000000123456700
+1700000000123456700
+set_modified_time missing false 2 no such file or directory
+0o600 0o600 0o644
+read-only true 0 no error
+0
+append to a read-only file false
+writable true 0 no error
+true
+set_permissions missing false 2 no such file or directory
+Symlink Regular Symlink false Other
+[a.bin, new.log, sub/b.txt, sub/deep/a.txt, sub/deep/c.txt]
+[b.txt, deep/a.txt, deep/c.txt]
+[] []
+true

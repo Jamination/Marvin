@@ -9,6 +9,31 @@ can break a program is listed under **Breaking**. A patch version never breaks o
 ## [Unreleased]
 
 ### Added
+- **std.asset: open files.** `file_open`, `file_create(path, perm)`, `file_append`, `file_read`,
+  `file_write`, `file_write_at`, `file_sync`, `file_close` and `dir_sync` read and write a file
+  piece by piece, create it with its permissions in place (`0o600`: never readable by others,
+  not even for a moment) and wait for the disk. `file_info(path, follow)` tells kind (regular,
+  directory, symbolic link, other), size, time, permission bits and device; `set_permissions`,
+  `set_modified_time`; `walk_dir` lists every regular file below a directory. Linux, Windows
+  (permissions: the read-only attribute), linux-arm64 and macOS (these two built, not run).
+- **std.os: a pipe to a program's standard input.** `spawn_piped(argv, how) -> (Process, Pipe,
+  bool)`, `pipe_write`, `pipe_close`, and `Launch.pipe_size`. Writing to a program that has
+  ended fails with `io_error()` 32; the writer gets no `SIGPIPE`.
+- **std.time: UTC calendar dates.** `utc_date`, `utc_seconds`, `utc_text`
+  (`2026-12-08T22:48:05Z`), `floor_div`.
+- `parse_i32`, and `parse_i64_or`, `parse_i32_or`, `parse_f64_or`, `parse_f32_or`, which take a
+  default for text that is not a number.
+- `marvin check -W --only <file>` prints the warnings of that file only (errors always all), and
+  `marvin test --only <file>` runs only the tests declared in that file, not those of the files
+  it includes. The option may be given several times.
+- Warning W0006 (`-W`): `&&` and `||` mixed without parentheses (`a && b || c`).
+- `marvin lsp` answers `workspace/symbol`: the top-level declarations of every `.marv` file
+  under the workspace root whose name contains the query.
+- Documented: float arithmetic is one IEEE-754 operation at a time in the order written, never
+  a fused multiply-add, with the same bits on Linux and Windows (docs/SEMANTICS.md, with a test);
+  arguments are evaluated left to right (now also in LANGUAGE.md); `thread_spawn` and
+  `thread_join` allocate nothing in the caller's region; which file functions follow symbolic
+  links; the bits of a float through `cast`; `-D` takes float values.
 - **std.rudp**: reliable UDP for real-time games, in the manner of ENet, in pure Marvin on
   std.net's UDP sockets (Linux and Windows). Hosts with hundreds of peers; a stateless-cookie
   handshake (no allocation and no amplification for spoofed addresses); per message reliable
@@ -29,6 +54,11 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   rules name the `marvin query` commands. Antigravity plugins cannot register a language server.
 
 ### Fixed
+- One error no longer becomes many. A `:=` whose right side failed to check (an unknown type
+  further up, a field of a value of unknown type) still declares its names, so their later
+  uses are not reported as "unknown identifier", and an `if` with such a branch no longer
+  reports "cannot bind ... to an expression without a value". With a private declaration of
+  the same name in another file, each of those errors used to advise removing `priv` there.
 - **std.rudp: a connection that ended before its handshake finished corrupted the buffer pool
   or panicked** (`index out of bounds` in `blk_free`, from a `rudp_connect` that timed out,
   was rejected or was ended with `rudp_disconnect` / `rudp_disconnect_now`). The channels of a

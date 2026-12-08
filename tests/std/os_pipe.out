@@ -1,0 +1,14 @@
+spawn_piped true 0
+wrote true 0
+still reading 0 false
+close true again false 9
+write closed false 9
+status 3
+child read 3145728 971486645 expected 3145728 971486645
+spawn_piped true
+status 4
+write to a child that is gone true 32 broken pipe
+missing program false 2 false
+stdin and a pipe false 22 false
+no pipe false 9
+true

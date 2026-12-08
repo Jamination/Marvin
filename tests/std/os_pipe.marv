@@ -1,0 +1,76 @@
+// std.os: spawn_piped, pipe_write, pipe_close: a pipe to the standard input of a child (this
+// program started again; works in tmp/os_pipe_<pid>)
+use std.os
+
+fn child(mode: str) -> i64 {
+    if mode == "count" {
+        // reads its input to the end
+        data := read_all(0)
+        sum := 0
+        for c in data {
+            sum = (sum * 31 + i64(c)) % 1000000007
+        }
+        print("child read", len(data), sum)
+        return 3
+    }
+    // ends without reading
+    return 4
+}
+
+fn main() -> i64 {
+    if len(args()) >= 3 && args()[1] == "child" {
+        return child(args()[2])
+    }
+    d := fmt("tmp/os_pipe_", process_id())
+    make_dir(d)
+    out := path_join(d, "out.txt")
+
+    // 3 MiB in pieces of 4096 bytes, more than any pipe holds
+    p, pipe, ok := spawn_piped([]str{args()[0], "child", "count"}, Launch{stdout: out})
+    print("spawn_piped", ok, io_error())
+    piece: [4096]u8
+    sum := 0
+    wrote := true
+    for i in 0..768 {
+        for k in 0..len(piece) {
+            piece[k] = u8((i * 7 + k) % 251)
+            sum = (sum * 31 + i64(piece[k])) % 1000000007
+        }
+        wrote = wrote && pipe_write(&pipe, piece[..])
+    }
+    print("wrote", wrote, io_error())
+    st, done := try_wait(p)
+    print("still reading", st, done)
+    print("close", pipe_close(&pipe), "again", pipe_close(&pipe), io_error())
+    print("write closed", pipe_write(&pipe, "x"), io_error())
+    print("status", wait(p))
+    text, _ := read_file(out)
+    print(trim(text), "expected", 768 * 4096, sum)
+
+    // a pipe of a chosen size, and a child that does not read: the write fails, this
+    // process goes on
+    p, pipe, ok = spawn_piped([]str{args()[0], "child", "exit"}, Launch{pipe_size: 4096})
+    print("spawn_piped", ok)
+    print("status", wait(p))
+    broke := false
+    for i in 0..64 {
+        if !pipe_write(&pipe, piece[..]) {
+            broke = true
+            break
+        }
+    }
+    print("write to a child that is gone", broke, io_error(), error_text(io_error()))
+    pipe_close(&pipe)
+
+    // failures
+    _, pipe, ok = spawn_piped([]str{"no-such-program-xyz"}, Launch{})
+    print("missing program", ok, io_error(), pipe.open)
+    _, pipe, ok = spawn_piped([]str{args()[0], "child", "exit"}, Launch{stdin: out})
+    print("stdin and a pipe", ok, io_error(), pipe.open)
+    none: Pipe
+    print("no pipe", pipe_write(&none, "x"), io_error())
+
+    remove_file(out)
+    print(remove_dir(d))
+    return 0
+}
