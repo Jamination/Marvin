@@ -521,6 +521,7 @@ export default Plugin.define({
         description:
           "Query the Marvin Language Server (`marvin lsp`) for `.marv` files: diagnostics, hover types/signatures, go-to-definition, references, document symbols, completions, signature help, and formatting. Prefer this over grepping `.marv` files; `line` and `character` are 1-based.",
         input: MarvinLspInput,
+        output: Schema.Unknown,
         execute: async (input) => {
           const abs = resolveMarvPath(input.path)
           const label = relPath(rootDir, abs)

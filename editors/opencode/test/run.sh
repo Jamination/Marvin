@@ -80,6 +80,7 @@ module.registerHooks({
             String: make("string"),
             Number: make("number"),
             Boolean: make("boolean"),
+            Unknown: make("unknown"),
             Literals: (values) => make("literals", { values }),
             optionalKey: (inner) => make("optionalKey", { inner }),
             Struct: (fields) => make("struct", { fields }),
