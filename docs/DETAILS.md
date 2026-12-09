@@ -816,6 +816,13 @@ passes as `imports.lib`: pointers arrive as numbers (offsets into `memory`), `i6
 What differs from the other targets: a nil dereference does not fault (address 0 is memory),
 `MARVIN_CHECK_MEMORY` has no effect, a float out of an integer's range converts to the nearest
 integer, the depth of recursion is the engine's, and there are no processes or sockets.
+In a page, files are in memory (`options.files` of `run()` puts files there before the program
+starts: `{ "assets/a.bin": fetch("a.bin") }`), and what the program writes under `/home`, where
+`data_dir` and `config_dir` of std.asset are, is kept by the browser (IndexedDB) for the next
+visit; only the program's main thread has files there. The bundled modules that work in a
+page: std.window (a canvas; the main loop is `run_frames`), std.input, std.webgpu, std.audio,
+std.net (WebSocket connections), std.asset, std.crypto, and everything that needs no system.
+`tools/serve.mjs` serves a directory for trying it.
 Threads are workers on a shared memory: a page that runs a program with threads must be
 cross-origin isolated (the headers `Cross-Origin-Opener-Policy: same-origin` and
 `Cross-Origin-Embedder-Policy: require-corp`), and a library of such a program is a

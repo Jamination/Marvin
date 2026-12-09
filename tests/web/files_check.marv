@@ -1,0 +1,41 @@
+// std.asset in a browser: the program's files are in memory, and what it writes in its data
+// directory is there again when the page is loaded again. Counts its runs in a file: the
+// first visit prints `files_check: run 1`, a reload `run 2`; then `files_check: ok`.
+//
+//   marvin build --target wasm tests/web/files_check.marv -o build/web/files_check.wasm
+//   node tools/serve.mjs build/web      then open http://localhost:8080/files_check.html, twice
+use std.asset
+use std.window
+
+fn main() {
+    dir, ok := data_dir("marvin_files_check")
+    if !ok {
+        print("files_check: no data directory: ", error_text(io_error()))
+        return
+    }
+    path := path_join(dir, "runs.txt")
+    runs := 0
+    text, had := read_file(path)
+    if had {
+        runs = parse_i64_or(trim(text), 0)
+    }
+    runs += 1
+    if !write_file(path, fmt(runs, "\n")) {
+        print("files_check: cannot write ", path, ": ", error_text(io_error()))
+        return
+    }
+    // a directory, a rename, a listing, a removal
+    sub := path_join(dir, "sub")
+    make_dir(sub)
+    write_file(path_join(sub, "a.tmp"), "abc")
+    renamed := rename(path_join(sub, "a.tmp"), path_join(sub, "a.txt"))
+    names := list_dir(sub)
+    back, _ := read_file(path_join(sub, "a.txt"))
+    removed := remove_file(path_join(sub, "a.txt")) && remove_dir(sub)
+    given, has_given := read_file("assets/hello.txt")
+    print("files_check: run ", runs, " in ", dir)
+    print("files_check: ", renamed, " ", names, " ", back, " ", removed, " ", has_given, " ", trim(given))
+    if renamed && len(names) == 1 && names[0] == "a.txt" && back == "abc" && removed {
+        print("files_check: ok")
+    }
+}

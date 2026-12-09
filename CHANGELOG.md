@@ -23,6 +23,10 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   `tests/web/webgpu_check.marv` (compute, storage buffers, textures, depth, MSAA, instancing,
   readback: compared pixel by pixel), also with threads (the program in a worker with an
   OffscreenCanvas). docs/std/webgpu.md, docs/std/window.md.
+- **wasm: files in a page.** The loader gives a program in a browser a file system in memory:
+  `run({ files: { "assets/a.bin": fetch("a.bin") } })` puts files there, and what the program
+  writes under `/home` (std.asset's `data_dir` / `config_dir`) is kept in IndexedDB for the
+  next visit (`tests/web/files_check.marv`).
 - **wasm: the loop vectoriser** is on for `--target wasm` (WebAssembly SIMD), as for x86-64.
 - **wasm: std.audio and std.net.** `std.audio`'s device in a page is Web Audio (an
   AudioWorklet fed by `audio_pump`; sound starts with the user's first key or button press).

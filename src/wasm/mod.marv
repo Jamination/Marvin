@@ -244,6 +244,13 @@ fn wasm_link(m: *Module, out: *WOutput, cx: *Cx, tests: []str) -> (str, str) {
         }
     }
     sort(exts.items())
+    for x in exts {
+        lib := m.externs[x].lib
+        low := to_lower(lib)
+        if ends_with(low, ".dll") || ends_with(low, ".dylib") || ends_with(low, ".so") || find(low, ".so.") >= 0 || find(low, ".framework") >= 0 {
+            return ("", fmt("`", m.externs[x].name, "` is imported from `", lib, "`, a library of another system: a WebAssembly module imports functions of the JavaScript that loads it (--target wasm; of the bundled modules, std.webgpu is the graphics API there, and std.window, std.input, std.audio, std.net and std.asset work in a page)"))
+        }
+    }
     imp_ix := map[i64, i64]()
     for k, x in exts {
         imp_ix.set(x, k)

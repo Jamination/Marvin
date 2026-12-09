@@ -5,7 +5,8 @@
 //   node prog.mjs [arguments]        runs the program (the exit status is the program's)
 //   import { run } from "./prog.mjs" in a page or another module:
 //       const status = await run({ args: [...], env: {...}, stdout: (text) => ..., stderr: ...,
-//                                  imports: { lib: { f(...) {...} } } })
+//                                  imports: { lib: { f(...) {...} } },
+//                                  files: { "assets/a.bin": fetch("a.bin") }, canvas, threads })
 //
 // `imports` holds the functions of the program's `extern "lib" fn f(...)` declarations, by
 // library name; a library whose name ends in .js or .mjs is imported as that JavaScript module
@@ -14,8 +15,9 @@
 // per instance with `{ memory, table }` (the module's memory and its table of functions).
 //
 // Under Node.js files are the host's files, standard input and output its own. In a browser
-// there are no files (every file operation fails with ENOENT or EROFS), and output goes line
-// by line to console.log / console.error unless `stdout` / `stderr` are given.
+// the program has a file system in memory (see makeFiles: `files` puts files there, and what
+// the program writes under /home is kept by the browser), and output goes line by line to
+// console.log / console.error unless `stdout` / `stderr` are given.
 
 const WASM_FILE = "__WASM_FILE__";
 const NODE = typeof process !== "undefined" && !!(process.versions && process.versions.node);
@@ -120,6 +122,7 @@ function instantiate(module, host, shared = null, first = true) {
     __js_write(fd, p, n) {
       const data = shared ? u8().slice(p, p + n) : u8().subarray(p, p + n);
       if (fd === 1 || fd === 2) return host.write(fd, data);
+      if (host.files) return marvin.__js_file_write(fd, p, n);
       if (!fs) return 9;
       let done = 0;
       try {
@@ -256,6 +259,7 @@ function instantiate(module, host, shared = null, first = true) {
     return list.length;
   };
   // every other module: the functions the embedder gave for it
+  if (host.files) Object.assign(marvin, host.files.imports(u8, cstr, i64s, put));
   if (shared) marvin.memory = shared;
   const imports = { marvin };
   for (const imp of WebAssembly.Module.imports(module)) {
@@ -347,6 +351,246 @@ function toEnd(inst, interval) {
   });
 }
 
+// ---------- files in a page ----------
+// A page has no files: the program gets a file system in memory. What is under /home (where
+// std.asset's data_dir and config_dir are: HOME is /home) is kept in the browser's IndexedDB
+// and is there again at the next visit; `options.files` puts files there before the program
+// starts ({ "assets/level1.bin": bytes or text or a fetch() }). It belongs to the program's
+// main thread: the other threads of a program have no files.
+function makeFiles() {
+  const files = new Map(); // path -> { data, size, mtime, mode }
+  const dirs = new Set(["/", "/home", "/tmp"]);
+  const fds = [null, null, null];
+  const norm = (path) => {
+    const out = [];
+    for (const part of (path.startsWith("/") ? path : "/" + path).split("/")) {
+      if (part === "" || part === ".") continue;
+      if (part === "..") out.pop();
+      else out.push(part);
+    }
+    return "/" + out.join("/");
+  };
+  const parent = (path) => path.slice(0, Math.max(path.lastIndexOf("/"), 1)) || "/";
+  // ---- IndexedDB: what is under /home ----
+  let db = null;
+  const dirty = new Set();
+  let flushing = false;
+  const kept = (path) => path === "/home" || path.startsWith("/home/");
+  const touch = (path) => {
+    if (!db || !kept(path)) return;
+    dirty.add(path);
+    if (flushing) return;
+    flushing = true;
+    setTimeout(() => {
+      flushing = false;
+      const tx = db.transaction("files", "readwrite");
+      const store = tx.objectStore("files");
+      for (const path of dirty) {
+        const f = files.get(path);
+        if (f) store.put({ data: f.data.slice(0, f.size), mtime: f.mtime, mode: f.mode }, path);
+        else if (dirs.has(path)) store.put({ dir: true }, path);
+        else store.delete(path);
+      }
+      dirty.clear();
+    }, 0);
+  };
+  async function load(given) {
+    if (typeof indexedDB !== "undefined") {
+      try {
+        db = await new Promise((resolve, reject) => {
+          const open = indexedDB.open("marvin-files", 1);
+          open.onupgradeneeded = () => open.result.createObjectStore("files");
+          open.onsuccess = () => resolve(open.result);
+          open.onerror = () => reject(open.error);
+        });
+        await new Promise((resolve, reject) => {
+          const cursor = db.transaction("files").objectStore("files").openCursor();
+          cursor.onsuccess = () => {
+            const c = cursor.result;
+            if (!c) return resolve();
+            if (c.value.dir) dirs.add(c.key);
+            else files.set(c.key, { data: c.value.data, size: c.value.data.length, mtime: c.value.mtime, mode: c.value.mode });
+            c.continue();
+          };
+          cursor.onerror = () => reject(cursor.error);
+        });
+      } catch {
+        db = null; // (a private window, or storage is off: the files last as long as the page)
+      }
+    }
+    for (const [name, value] of Object.entries(given || {})) {
+      let v = await value;
+      if (v && typeof v.arrayBuffer === "function") v = await v.arrayBuffer();
+      const data = typeof v === "string" ? new TextEncoder().encode(v) : new Uint8Array(v);
+      const path = norm(name);
+      for (let d = parent(path); !dirs.has(d); d = parent(d)) dirs.add(d);
+      files.set(path, { data, size: data.length, mtime: Date.now(), mode: 0o644 });
+    }
+  }
+  function writeAt(f, src, at) {
+    const end = at + src.length;
+    if (end > f.data.length) {
+      const grown = new Uint8Array(Math.max(end, f.data.length * 2, 256));
+      grown.set(f.data.subarray(0, f.size));
+      f.data = grown;
+    }
+    f.data.set(src, at);
+    f.size = Math.max(f.size, end);
+    f.mtime = Date.now();
+  }
+  // the functions of the module "marvin" that deal with files (results as in instantiate)
+  const imports = (u8, cstr, i64s, put) => ({
+    __js_open(pathPtr, how, perm) {
+      const path = norm(cstr(pathPtr));
+      if (dirs.has(path)) return -21;
+      let f = files.get(path);
+      if (how === 0) {
+        if (!f) return -2;
+      } else {
+        if (!dirs.has(parent(path))) return -2;
+        if (how === 3 && f) return -17;
+        if (!f || how === 1 || how === 3) {
+          f = { data: new Uint8Array(0), size: 0, mtime: Date.now(), mode: perm & 0o7777 };
+          files.set(path, f);
+          touch(path);
+        }
+      }
+      let fd = fds.indexOf(null, 3);
+      if (fd < 0) fd = fds.length;
+      fds[fd] = { path, f, pos: how === 2 ? f.size : 0, how };
+      return fd;
+    },
+    __js_close(fd) {
+      if (!fds[fd]) return -9;
+      if (fds[fd].how !== 0) touch(fds[fd].path);
+      fds[fd] = null;
+      return 0;
+    },
+    __js_read(fd, p, n) {
+      const o = fds[fd];
+      if (!o) return fd === 0 ? 0 : -9;
+      const k = Math.max(0, Math.min(n, o.f.size - o.pos));
+      u8().set(o.f.data.subarray(o.pos, o.pos + k), p);
+      o.pos += k;
+      return k;
+    },
+    // (standard output and error are the host's: see __js_write in instantiate)
+    __js_file_write(fd, p, n) {
+      const o = fds[fd];
+      if (!o || o.how === 0) return 9;
+      if (o.how === 2) o.pos = o.f.size;
+      writeAt(o.f, u8().slice(p, p + n), o.pos);
+      o.pos += n;
+      return 0;
+    },
+    __js_pwrite(fd, p, n, off) {
+      const o = fds[fd];
+      if (!o || o.how === 0) return -9;
+      writeAt(o.f, u8().slice(p, p + n), off);
+      return 0;
+    },
+    __js_fstat(fd, out) {
+      const o = fds[fd];
+      if (!o) return -9;
+      i64s(out, [o.f.size, 1]);
+      return 0;
+    },
+    __js_stat(pathPtr, follow, out) {
+      const path = norm(cstr(pathPtr));
+      const f = files.get(path);
+      if (f) i64s(out, [1, f.size, Math.round(f.mtime * 1e6), f.mode, 1]);
+      else if (dirs.has(path)) i64s(out, [2, 0, 0, 0o755, 1]);
+      else return -2;
+      return 0;
+    },
+    __js_remove(pathPtr, dir) {
+      const path = norm(cstr(pathPtr));
+      if (dir) {
+        if (!dirs.has(path)) return files.has(path) ? -20 : -2;
+        for (const other of [...files.keys(), ...dirs]) {
+          if (other.startsWith(path + "/")) return -39;
+        }
+        dirs.delete(path);
+      } else {
+        if (!files.has(path)) return dirs.has(path) ? -21 : -2;
+        files.delete(path);
+      }
+      touch(path);
+      return 0;
+    },
+    __js_mkdir(pathPtr) {
+      const path = norm(cstr(pathPtr));
+      if (dirs.has(path) || files.has(path)) return -17;
+      if (!dirs.has(parent(path))) return -2;
+      dirs.add(path);
+      touch(path);
+      return 0;
+    },
+    __js_rename(fromPtr, toPtr) {
+      const from = norm(cstr(fromPtr));
+      const to = norm(cstr(toPtr));
+      if (!dirs.has(parent(to))) return -2;
+      if (files.has(from)) {
+        if (dirs.has(to)) return -21;
+        files.set(to, files.get(from));
+        files.delete(from);
+        for (const o of fds) if (o && o.path === from) o.path = to;
+        touch(from);
+        touch(to);
+        return 0;
+      }
+      if (!dirs.has(from)) return -2;
+      if (files.has(to)) return -20;
+      // a directory: with everything in it
+      for (const d of [...dirs]) {
+        if (d === from || d.startsWith(from + "/")) {
+          dirs.delete(d);
+          dirs.add(to + d.slice(from.length));
+          touch(d);
+          touch(to + d.slice(from.length));
+        }
+      }
+      for (const [path, f] of [...files]) {
+        if (path.startsWith(from + "/")) {
+          files.delete(path);
+          files.set(to + path.slice(from.length), f);
+          touch(path);
+          touch(to + path.slice(from.length));
+        }
+      }
+      return 0;
+    },
+    __js_list_dir(pathPtr, p, cap) {
+      const path = norm(cstr(pathPtr));
+      if (!dirs.has(path)) return files.has(path) ? -20 : -2;
+      const prefix = path === "/" ? "/" : path + "/";
+      const names = [];
+      for (const other of [...files.keys(), ...dirs]) {
+        if (other !== path && other.startsWith(prefix) && !other.slice(prefix.length).includes("/")) names.push(other.slice(prefix.length));
+      }
+      return put(new TextEncoder().encode(names.map((s) => s + "\0").join("")), p, cap);
+    },
+    __js_fsync(fd) {
+      if (!fds[fd]) return -9;
+      touch(fds[fd].path);
+      return 0;
+    },
+    __js_chmod(pathPtr, mode) {
+      const f = files.get(norm(cstr(pathPtr)));
+      if (!f) return -2;
+      f.mode = mode;
+      return 0;
+    },
+    __js_set_mtime(pathPtr, ms) {
+      const f = files.get(norm(cstr(pathPtr)));
+      if (!f) return -2;
+      f.mtime = ms;
+      return 0;
+    },
+  });
+  return { load, imports };
+}
+
 // ---------- libraries ----------
 // A library (a JavaScript module that a program's `extern` names) may export, besides its
 // functions:
@@ -408,6 +652,10 @@ async function workerMain(init) {
     for (const name of Object.keys(libs)) {
       if (libs[name].__marvin_start) await libs[name].__marvin_start();
     }
+    if (!NODE) {
+      host.files = makeFiles();
+      await host.files.load(init.files);
+    }
     const status = await toEnd(instantiate(init.module, host, init.memory, true), init.options.frameInterval);
     postUp({ t: "exit", code: status });
     forever();
@@ -453,7 +701,7 @@ async function workerMain(init) {
 }
 
 // the supervisor of a program with threads: resolves to the exit status
-function supervise(module, info, options, libs) {
+function supervise(module, info, options, libs, files) {
   return new Promise((resolve) => {
     const memory = new WebAssembly.Memory({ initial: info.pages, maximum: 65536, shared: true });
     const workers = new Map(); // by pool: the workers of a memory
@@ -511,7 +759,7 @@ function supervise(module, info, options, libs) {
         workers.delete(m.pool);
       }
     }
-    mainWorker = start({ role: "main", memory, pool: "0", libMessages: early }, "0", transfers);
+    mainWorker = start({ role: "main", memory, pool: "0", libMessages: early, files }, "0", transfers);
   });
 }
 
@@ -534,7 +782,7 @@ function makeHost(options, post, inWorker) {
   const remote = inWorker && (!NODE || options.remoteOut);
   const host = {
     args: [WASM_FILE, ...(options.args || [])],
-    env: options.env || {},
+    env: options.env || (NODE ? {} : { HOME: "/home" }),
     cwd: options.cwd || "/",
     cpus: options.cpus || (typeof navigator !== "undefined" && navigator.hardwareConcurrency) || 1,
     maxThreads: options.threads || 64,
@@ -543,7 +791,7 @@ function makeHost(options, post, inWorker) {
     // what a worker is given of the options (functions cannot be sent)
     plain: {
       args: options.args || [],
-      env: options.env || {},
+      env: options.env,
       cwd: options.cwd,
       cpus: options.cpus,
       threads: options.threads,
@@ -601,7 +849,14 @@ export async function run(options = {}) {
     }
     const page = { imports: { ...(options.imports || {}) } };
     await loadLibraries(module, page);
-    return supervise(module, info, options, page.imports);
+    // (the files of options.files, fetched here: the worker gets their bytes)
+    const files = {};
+    for (const [name, value] of Object.entries(options.files || {})) {
+      let v = await value;
+      if (v && typeof v.arrayBuffer === "function") v = await v.arrayBuffer();
+      files[name] = typeof v === "string" ? v : new Uint8Array(v);
+    }
+    return supervise(module, info, options, page.imports, files);
   }
   const host = makeHost(options, null, false);
   await loadLibraries(module, host);
@@ -614,6 +869,10 @@ export async function run(options = {}) {
   }
   for (const name of Object.keys(libs)) {
     if (libs[name].__marvin_start) await libs[name].__marvin_start();
+  }
+  if (!NODE) {
+    host.files = makeFiles();
+    await host.files.load(options.files);
   }
   const status = await toEnd(instantiate(module, host), options.frameInterval);
   host.flush();

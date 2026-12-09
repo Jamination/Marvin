@@ -342,3 +342,36 @@ into an atlas), `synth.marv` (tones, noise, sweeps and music rendered through a 
 `options.marv`. A lost sound device (`dev.lost`) is shown and recovers by itself; a removed
 GPU ends the game with a panic that names the reason. The headless run is the regression test:
 `tests/std/dx12_*_sim` prints the same checksums on Linux as `tests/sys/dx12_*` on Windows.
+
+## In a browser
+
+`marvin build --target wasm game.marv -o web/game.wasm` writes the module, its loader
+`game.mjs`, the JavaScript sides of the bundled modules it uses and a page `game.html`
+(only if there is none: edit it freely). `node tools/serve.mjs web` serves the directory;
+any web server does, and a program with threads needs the two headers that file names.
+What a game changes to run there, besides using std.webgpu for its graphics
+([std/webgpu.md](std/webgpu.md)):
+
+- **The main loop is `run_frames(frame, state)`** (std.window): the browser calls the frame
+  function once per frame of the display, and a frame is shown when it returns. Nothing in a
+  frame may wait: no sleeping to pace the loop (the display paces it), no blocking read from
+  the network. The same program still runs on Linux and Windows.
+- **Start-up work shows a blank page while it runs**; long work belongs in a thread
+  (`thread_spawn` works: a program with threads runs in a worker, its canvas with it) or
+  spread over frames. The code of a frame function is compiled to its fast form by the
+  browser after a few calls; one long call (code that `main` runs once) stays in the slow
+  form, 2 to 3 times slower.
+- **Sound starts with the first key or button press** (a browser plays nothing before), and
+  the pointer lock and fullscreen are granted the same way.
+- **The network is WebSocket**: `tcp_connect_start`, `tcp_connect_check`, a non-blocking
+  `recv`; no UDP (so no std.rudp). A server written with std.net takes such clients with
+  `ws_handshake` / `ws_decode` / `ws_encode` on the port of its TCP clients
+  ([std/net.md](std/net.md)).
+- **Files** given with `run({ files })` are read like files; saves and settings written to
+  `data_dir(app)` stay in the browser. Assets built in with `embed` need nothing.
+- **A nil dereference does not stop the program** there (it reads or writes the bottom of
+  the stack): test on Linux or Windows too.
+- **Memory**: at most 4 GiB, and less on phones; `MARVIN_CHECK_MEMORY` does not exist there.
+
+`examples/web/canvas.marv` (a software framebuffer and input) and `examples/web/triangle.marv`
+(std.webgpu) are complete programs; `tests/web/` has checks that run in a page.

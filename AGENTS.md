@@ -35,3 +35,7 @@ Use `./build/marvin` when working inside this repository (or `marvin` if the cur
 3. Note: Stage 1 of `./build.sh` compiles `src/` with `bootstrap/marvin`, so `src/` must stay compatible with the seed compiler.
 4. A new or reworded diagnostic: give it a kind in `src/diagcode.marv` (and `docs/DIAGNOSTICS.md` for a new code), then `UPDATE=1 bash tests/driver/diag_codes.sh build/marvin /tmp/dc` records the codes of `tests/fail`.
 5. Run relevant tests (`./tests/run.sh`, `tests/driver/*.sh`, `./tests/run.sh tree`).
+   For the WebAssembly target (`src/wasm/`, `src/prelude_wasm.marv`, `std/*_web.marv`, `std/web/`):
+   `./tests/run.sh --target wasm` (needs `node`). What runs only in a browser is in `tests/web/`
+   (each file says how); `std/webgpu.marv` and `std/web/marvin_webgpu.mjs` are generated:
+   edit `tools/webgpu.spec` / `tools/webgpu_glue.mjs`, then `node tools/gen_webgpu.mjs`.
