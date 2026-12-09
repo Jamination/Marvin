@@ -1,0 +1,125 @@
+// A triangle with std.webgpu: a vertex buffer, a uniform buffer that turns it, one pipeline.
+//
+//   marvin build --target wasm examples/web/triangle.marv -o build/web/triangle.wasm
+//   node tools/serve.mjs build/web      then open http://localhost:8080/triangle.html
+use std.window
+use std.webgpu
+
+const SHADER = `
+struct Uniforms { turn: vec4f }
+@group(0) @binding(0) var<uniform> u: Uniforms;
+
+struct Out {
+    @builtin(position) pos: vec4f,
+    @location(0) color: vec3f,
+}
+
+@vertex fn vs(@location(0) pos: vec2f, @location(1) color: vec3f) -> Out {
+    let p = vec2f(pos.x * u.turn.x - pos.y * u.turn.y, pos.x * u.turn.y + pos.y * u.turn.x);
+    return Out(vec4f(p * vec2f(u.turn.z, 1.0), 0.0, 1.0), color);
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4f {
+    return vec4f(in.color, 1.0);
+}
+`
+
+struct App {
+    win: *Window
+    device: *WGPUDevice
+    queue: *WGPUQueue
+    surface: *WGPUSurface
+    pipeline: *WGPURenderPipeline
+    vertices: *WGPUBuffer
+    uniforms: *WGPUBuffer
+    bind: *WGPUBindGroup
+    angle: f32
+    frames: i64
+}
+
+// f32 values as the bytes a buffer takes
+fn bytes_of(v: []f32) -> []u8 {
+    mkslice[u8](cast[*u8](ptr(v)), len(v) * 4)
+}
+
+fn frame(a: *App) -> bool {
+    poll(a.win)
+    if should_close(a.win) || key_pressed(&a.win.input, KEY_ESCAPE) {
+        return false
+    }
+    a.angle += 0.01
+    turn := []f32{cos(a.angle), sin(a.angle), f32(a.win.height) / f32(a.win.width), 0.0}
+    wgpuQueueWriteBuffer(a.queue, a.uniforms, 0, bytes_of(turn))
+
+    target := wgpuSurfaceGetCurrentTexture(a.surface)
+    view := wgpuTextureCreateView(target, nil)
+    encoder := wgpuDeviceCreateCommandEncoder(a.device, nil)
+    pass := wgpuCommandEncoderBeginRenderPass(encoder, &WGPURenderPassDescriptor{
+        colorAttachments: []WGPURenderPassColorAttachment{WGPURenderPassColorAttachment{
+            view: view,
+            loadOp: WGPULoadOp_Clear,
+            storeOp: WGPUStoreOp_Store,
+            clearValue: WGPUColor{r: 0.05, g: 0.06, b: 0.09, a: 1.0},
+        }},
+    })
+    wgpuRenderPassEncoderSetPipeline(pass, a.pipeline)
+    wgpuRenderPassEncoderSetBindGroup(pass, 0, a.bind, nil)
+    wgpuRenderPassEncoderSetVertexBuffer(pass, 0, a.vertices, 0, 0)
+    wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0)
+    wgpuRenderPassEncoderEnd(pass)
+    commands := wgpuCommandEncoderFinish(encoder)
+    wgpuQueueSubmit(a.queue, []*WGPUCommandBuffer{commands})
+
+    wgpuCommandBufferRelease(commands)
+    wgpuRenderPassEncoderRelease(pass)
+    wgpuCommandEncoderRelease(encoder)
+    wgpuTextureViewRelease(view)
+    wgpuTextureRelease(target)
+    a.frames += 1
+    true
+}
+
+fn main() {
+    w, ok := window_open(WindowDesc{title: "Marvin and WebGPU", width: 800, height: 600})
+    device := wgpuGetDevice()
+    if !ok || device == nil {
+        print("this needs a page with WebGPU")
+        return
+    }
+    a := new[App]()
+    a.win = w
+    a.device = device
+    a.queue = wgpuDeviceGetQueue(device)
+    a.surface = wgpuGetSurface()
+    format := wgpuGetPreferredCanvasFormat()
+    wgpuSurfaceConfigure(a.surface, &WGPUSurfaceConfiguration{device: device, format: format, usage: WGPUTextureUsage_RenderAttachment, alphaMode: WGPUCompositeAlphaMode_Opaque})
+
+    // x, y, then red, green, blue
+    corners := []f32{
+        0.0, 0.7, 1.0, 0.35, 0.3,
+        -0.65, -0.45, 0.3, 0.9, 0.45,
+        0.65, -0.45, 0.3, 0.5, 1.0,
+    }
+    a.vertices = wgpuDeviceCreateBuffer(device, &WGPUBufferDescriptor{usage: WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst, size: u64(len(corners) * 4)})
+    wgpuQueueWriteBuffer(a.queue, a.vertices, 0, bytes_of(corners))
+    a.uniforms = wgpuDeviceCreateBuffer(device, &WGPUBufferDescriptor{usage: WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst, size: 16})
+
+    shader := wgpuDeviceCreateShaderModule(device, &WGPUShaderModuleDescriptor{code: SHADER})
+    a.pipeline = wgpuDeviceCreateRenderPipeline(device, &WGPURenderPipelineDescriptor{
+        vertex: WGPUVertexState{
+            module: shader,
+            entryPoint: "vs",
+            buffers: []WGPUVertexBufferLayout{WGPUVertexBufferLayout{
+                arrayStride: 20,
+                attributes: []WGPUVertexAttribute{
+                    WGPUVertexAttribute{format: WGPUVertexFormat_Float32x2, offset: 0, shaderLocation: 0},
+                    WGPUVertexAttribute{format: WGPUVertexFormat_Float32x3, offset: 8, shaderLocation: 1},
+                },
+            }},
+        },
+        fragment: &WGPUFragmentState{module: shader, entryPoint: "fs", targets: []WGPUColorTargetState{WGPUColorTargetState{format: format}}},
+    })
+    layout := wgpuRenderPipelineGetBindGroupLayout(a.pipeline, 0)
+    a.bind = wgpuDeviceCreateBindGroup(device, &WGPUBindGroupDescriptor{layout: layout, entries: []WGPUBindGroupEntry{WGPUBindGroupEntry{binding: 0, buffer: a.uniforms}}})
+    run_frames(frame, a)
+}

@@ -26,7 +26,7 @@ when TARGET_OS == Windows {
 
 priv const ROOTS = [5]str{"src", "std", "examples", "tests", "bench"}
 // files of other languages that src/main.marv embeds: the copy of the tree needs them to build
-priv const EMBEDDED = [_]str{"src/wasm/loader.mjs", "src/wasm/page.html", "std/web/marvin_window.mjs"}
+priv const EMBEDDED = [_]str{"src/wasm/loader.mjs", "src/wasm/page.html", "std/web/marvin_window.mjs", "std/web/marvin_webgpu.mjs"}
 
 priv failures: i64
 

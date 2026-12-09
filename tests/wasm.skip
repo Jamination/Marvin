@@ -64,3 +64,5 @@ std/rudp_steady std.net has no WebAssembly layer yet (a browser has no sockets; 
 std/rudp_timeout std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
 std/rudp_wrap std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
 std/time_huge starts programs (std.os spawn / run): a WebAssembly module starts none
+std/window_logic the X11 translation helpers of std.window (key_from_keysym, XEvent accessors) exist only on Linux
+std/window_wayland_logic the Wayland helpers of std.window (window_systems, button_from_evdev, ...) exist only on Linux

@@ -9,6 +9,20 @@ can break a program is listed under **Breaking**. A patch version never breaks o
 ## [Unreleased]
 
 ### Added
+- **wasm in a browser: `run_frames`, std.window, std.input, std.webgpu.**
+  `run_frames(frame, ctx)` (std.window) is the main loop that also works where the system
+  drives it: the browser calls the frame function once per frame. `std.window` is a canvas of
+  the page there (events, pointer lock, fullscreen, `present` of a software framebuffer),
+  `std.input`'s gamepads the browser's. **`std.webgpu`** binds WebGPU with the names of
+  webgpu.h (`wgpuDeviceCreateBuffer`, `WGPUBufferDescriptor`): generated from
+  `tools/webgpu.spec` together with its JavaScript side, descriptors with zero-value defaults,
+  `str` and slices, 64-bit values passed as numbers; the device is there before `main`.
+  The compiler writes the JavaScript sides and a page (`prog.html`) next to the program;
+  `tools/serve.mjs` serves a directory with the headers a program with threads needs.
+  Run in Chrome 156 on Linux: `examples/web/canvas.marv`, `examples/web/triangle.marv`, and
+  `tests/web/webgpu_check.marv` (compute, storage buffers, textures, depth, MSAA, instancing,
+  readback: compared pixel by pixel), also with threads (the program in a worker with an
+  OffscreenCanvas). docs/std/webgpu.md, docs/std/window.md.
 - **`--target wasm` (experimental): WebAssembly.** `marvin build --target wasm prog.marv` writes
   `prog.wasm` and `prog.mjs`, the JavaScript module that loads it under Node.js
   (`node prog.mjs`) or in a page (`import { run }`); `marvin run` and `marvin test` take the

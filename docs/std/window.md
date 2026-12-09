@@ -661,3 +661,30 @@ fullscreen, minimizing, close requests and leaving a modal move loop;
 return, a click on the frame, an open menu, minimizing, key state after the focus came back,
 system keys, text against key events, `WM_UNICHAR` and the input method editor;
 `tests/sys/window_dx12` uses std.window together with std.dx12. All are skipped on Linux.
+
+## The frame loop: `run_frames`
+
+```
+fn run_frames[C](frame: fn(C) -> bool, ctx: C) -> never
+```
+
+calls `frame(ctx)` until it returns false, then ends the program with status 0. It is the main
+loop for a program that should also run where the system drives the loop: on Linux and Windows
+it is `loop { if !frame(ctx) { exit(0) } }`, in a page (`--target wasm`) the browser calls
+`frame` once per frame of the display and shows what was drawn when it returns. It never
+returns: what `main` would do after its loop belongs at the end of the last frame. `ctx` is
+usually a pointer to the program's state.
+
+## In a page (`--target wasm`)
+
+The window is a canvas of the page: `options.canvas` of the loader's `run()`, else the first
+`<canvas>`, else a new one (`std/window_web.marv`; its JavaScript side `marvin_window.mjs` and a
+page `prog.html` are written next to the program, the page only if there is none). `window_open`
+fails under Node.js. A window that is not resizable has the size the program asks for; a
+resizable one has the size the page gives its canvas, in device pixels, and follows it
+(`EventResize`). `set_cursor_locked` and `set_fullscreen` need a gesture of the user: they take
+effect at once shortly after a key or button press, else at the next one. Text arrives as
+`EventText` without `set_text_input`. `close` only marks the window closed. Gamepads
+(`gamepad_open` and so on in std.input) are those of the browser's Gamepad API, which shows one
+after a button on it was pressed. A program with threads runs in a worker: its canvas is an
+OffscreenCanvas, and events reach it between frames.

@@ -86,6 +86,7 @@ priv const WASM_LOADER = embed("wasm/loader.mjs")
 priv const WASM_PAGE = embed("wasm/page.html")
 priv const WASM_GLUE = [_](str, str){
     ("marvin_window.mjs", embed("../std/web/marvin_window.mjs")),
+    ("marvin_webgpu.mjs", embed("../std/web/marvin_webgpu.mjs")),
 }
 
 // bundled modules that only exist for Linux: what a program built for Windows can use instead
@@ -144,6 +145,7 @@ priv const STD_MODULES = [_](str, str){
     ("audio_windows", embed("../std/audio_windows.marv")),
     ("audio_vorbis", embed("../std/audio_vorbis.marv")),
     ("vk", embed("../std/vk.marv")),
+    ("webgpu", embed("../std/webgpu.marv")),
     ("shaderc", embed("../std/shaderc.marv")),
     ("dx12", embed("../std/dx12.marv")),
     ("metal", embed("../std/metal.marv")),

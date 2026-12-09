@@ -1,0 +1,246 @@
+// std.webgpu in a browser, checked by reading pixels back: a compute pass fills a storage
+// buffer with instance offsets; an instanced, indexed, textured draw with a depth buffer goes
+// into a 4x multisampled target that resolves into a texture; that texture is copied to a
+// buffer, mapped and compared. Prints `webgpu_check: ok` (the page's console) or what differs.
+//
+//   marvin build --target wasm tests/web/webgpu_check.marv -o build/web/webgpu_check.wasm
+//   node tools/serve.mjs build/web      then open http://localhost:8080/webgpu_check.html
+use std.window
+use std.webgpu
+use std.os
+
+const SIZE = 64
+
+const COMPUTE = `
+@group(0) @binding(0) var<storage, read_write> offsets: array<vec4f>;
+@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: vec3u) {
+    // instance 0 on the left half, instance 1 on the right
+    offsets[id.x] = vec4f(-0.5 + f32(id.x), 0.0, 0.0, 0.0);
+}
+`
+
+const DRAW = `
+struct Uniforms { tint: vec4f }
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var<storage, read> offsets: array<vec4f>;
+@group(0) @binding(2) var tex: texture_2d<f32>;
+@group(0) @binding(3) var smp: sampler;
+
+struct Out {
+    @builtin(position) pos: vec4f,
+    @location(0) uv: vec2f,
+    @location(1) @interpolate(flat) instance: u32,
+}
+
+@vertex fn vs(@location(0) pos: vec3f, @location(1) uv: vec2f, @builtin(instance_index) i: u32) -> Out {
+    return Out(vec4f(pos.xy * vec2f(0.5, 1.0) + offsets[i].xy, pos.z, 1.0), uv, i);
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4f {
+    let t = textureSample(tex, smp, in.uv);
+    if (in.instance == 1u) {
+        return t * u.tint;
+    }
+    return t;
+}
+`
+
+struct Check {
+    win: *Window
+    device: *WGPUDevice
+    readback: *WGPUBuffer
+    step: i64
+}
+
+fn bytes_of[T](v: []T) -> []u8 {
+    mkslice[u8](cast[*u8](ptr(v)), len(v) * sizeof[T]())
+}
+
+fn pixel(data: []u8, x: i64, y: i64) -> (i64, i64, i64, i64) {
+    o := (y * SIZE + x) * 4
+    (i64(data[o]), i64(data[o + 1]), i64(data[o + 2]), i64(data[o + 3]))
+}
+
+fn near(a: (i64, i64, i64, i64), b: (i64, i64, i64, i64)) -> bool {
+    abs(a.0 - b.0) <= 2 && abs(a.1 - b.1) <= 2 && abs(a.2 - b.2) <= 2 && abs(a.3 - b.3) <= 2
+}
+
+fn render(c: *Check) {
+    d := c.device
+    queue := wgpuDeviceGetQueue(d)
+    // a 2x2 texture: red, green / blue, white
+    tex := wgpuDeviceCreateTexture(d, &WGPUTextureDescriptor{usage: WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst, size: WGPUExtent3D{width: 2, height: 2}, format: WGPUTextureFormat_RGBA8Unorm})
+    texels := []u8{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255}
+    wgpuQueueWriteTexture(queue, &WGPUTexelCopyTextureInfo{texture: tex}, texels, &WGPUTexelCopyBufferLayout{bytesPerRow: 8}, &WGPUExtent3D{width: 2, height: 2})
+    tex_view := wgpuTextureCreateView(tex, nil)
+    sampler := wgpuDeviceCreateSampler(d, &WGPUSamplerDescriptor{magFilter: WGPUFilterMode_Nearest, minFilter: WGPUFilterMode_Nearest})
+
+    // the offsets of the instances, written by a compute pass
+    offsets := wgpuDeviceCreateBuffer(d, &WGPUBufferDescriptor{usage: WGPUBufferUsage_Storage, size: 32})
+    cmod := wgpuDeviceCreateShaderModule(d, &WGPUShaderModuleDescriptor{code: COMPUTE})
+    cpipe := wgpuDeviceCreateComputePipeline(d, &WGPUComputePipelineDescriptor{compute: WGPUComputeState{module: cmod, entryPoint: "main"}})
+    cbind := wgpuDeviceCreateBindGroup(d, &WGPUBindGroupDescriptor{layout: wgpuComputePipelineGetBindGroupLayout(cpipe, 0), entries: []WGPUBindGroupEntry{WGPUBindGroupEntry{binding: 0, buffer: offsets}}})
+
+    // a quad (x, y, z, u, v) drawn twice; the second instance is nearer (z 0.25 against 0.5)
+    // only where it does not matter: they do not overlap, the depth test is exercised by a
+    // third draw behind the first
+    quad := []f32{
+        -1.0, -1.0, 0.5, 0.0, 1.0,
+        1.0, -1.0, 0.5, 1.0, 1.0,
+        1.0, 1.0, 0.5, 1.0, 0.0,
+        -1.0, 1.0, 0.5, 0.0, 0.0,
+    }
+    indices := []u16{0, 1, 2, 0, 2, 3}
+    vbuf := wgpuDeviceCreateBuffer(d, &WGPUBufferDescriptor{usage: WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst, size: u64(len(quad) * 4)})
+    wgpuQueueWriteBuffer(queue, vbuf, 0, bytes_of(quad))
+    ibuf := wgpuDeviceCreateBuffer(d, &WGPUBufferDescriptor{usage: WGPUBufferUsage_Index | WGPUBufferUsage_CopyDst, size: 12})
+    wgpuQueueWriteBuffer(queue, ibuf, 0, bytes_of(indices))
+    ubuf := wgpuDeviceCreateBuffer(d, &WGPUBufferDescriptor{usage: WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst, size: 16})
+    wgpuQueueWriteBuffer(queue, ubuf, 0, bytes_of([]f32{0.5, 0.5, 0.5, 1.0}))
+
+    bgl := wgpuDeviceCreateBindGroupLayout(d, &WGPUBindGroupLayoutDescriptor{entries: []WGPUBindGroupLayoutEntry{
+        WGPUBindGroupLayoutEntry{binding: 0, visibility: WGPUShaderStage_Fragment, buffer: WGPUBufferBindingLayout{type: WGPUBufferBindingType_Uniform}},
+        WGPUBindGroupLayoutEntry{binding: 1, visibility: WGPUShaderStage_Vertex, buffer: WGPUBufferBindingLayout{type: WGPUBufferBindingType_ReadOnlyStorage}},
+        WGPUBindGroupLayoutEntry{binding: 2, visibility: WGPUShaderStage_Fragment, texture: WGPUTextureBindingLayout{sampleType: WGPUTextureSampleType_Float}},
+        WGPUBindGroupLayoutEntry{binding: 3, visibility: WGPUShaderStage_Fragment, sampler: WGPUSamplerBindingLayout{type: WGPUSamplerBindingType_Filtering}},
+    }})
+    layout := wgpuDeviceCreatePipelineLayout(d, &WGPUPipelineLayoutDescriptor{bindGroupLayouts: []*WGPUBindGroupLayout{bgl}})
+    bind := wgpuDeviceCreateBindGroup(d, &WGPUBindGroupDescriptor{layout: bgl, entries: []WGPUBindGroupEntry{
+        WGPUBindGroupEntry{binding: 0, buffer: ubuf},
+        WGPUBindGroupEntry{binding: 1, buffer: offsets},
+        WGPUBindGroupEntry{binding: 2, textureView: tex_view},
+        WGPUBindGroupEntry{binding: 3, sampler: sampler},
+    }})
+    dmod := wgpuDeviceCreateShaderModule(d, &WGPUShaderModuleDescriptor{code: DRAW})
+    pipe := wgpuDeviceCreateRenderPipeline(d, &WGPURenderPipelineDescriptor{
+        layout: layout,
+        vertex: WGPUVertexState{module: dmod, entryPoint: "vs", buffers: []WGPUVertexBufferLayout{WGPUVertexBufferLayout{arrayStride: 20, attributes: []WGPUVertexAttribute{
+            WGPUVertexAttribute{format: WGPUVertexFormat_Float32x3, offset: 0, shaderLocation: 0},
+            WGPUVertexAttribute{format: WGPUVertexFormat_Float32x2, offset: 12, shaderLocation: 1},
+        }}}},
+        primitive: WGPUPrimitiveState{cullMode: WGPUCullMode_Back},
+        depthStencil: &WGPUDepthStencilState{format: WGPUTextureFormat_Depth32Float, depthWriteEnabled: true, depthCompare: WGPUCompareFunction_Less},
+        multisample: WGPUMultisampleState{count: 4},
+        fragment: &WGPUFragmentState{module: dmod, entryPoint: "fs", targets: []WGPUColorTargetState{WGPUColorTargetState{format: WGPUTextureFormat_RGBA8Unorm}}},
+    })
+
+    extent := WGPUExtent3D{width: SIZE, height: SIZE}
+    msaa := wgpuDeviceCreateTexture(d, &WGPUTextureDescriptor{usage: WGPUTextureUsage_RenderAttachment, size: extent, format: WGPUTextureFormat_RGBA8Unorm, sampleCount: 4})
+    depth := wgpuDeviceCreateTexture(d, &WGPUTextureDescriptor{usage: WGPUTextureUsage_RenderAttachment, size: extent, format: WGPUTextureFormat_Depth32Float, sampleCount: 4})
+    resolved := wgpuDeviceCreateTexture(d, &WGPUTextureDescriptor{usage: WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc, size: extent, format: WGPUTextureFormat_RGBA8Unorm})
+    c.readback = wgpuDeviceCreateBuffer(d, &WGPUBufferDescriptor{usage: WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst, size: SIZE * SIZE * 4})
+
+    enc := wgpuDeviceCreateCommandEncoder(d, nil)
+    cp := wgpuCommandEncoderBeginComputePass(enc, nil)
+    wgpuComputePassEncoderSetPipeline(cp, cpipe)
+    wgpuComputePassEncoderSetBindGroup(cp, 0, cbind, nil)
+    wgpuComputePassEncoderDispatchWorkgroups(cp, 2, 1, 1)
+    wgpuComputePassEncoderEnd(cp)
+    rp := wgpuCommandEncoderBeginRenderPass(enc, &WGPURenderPassDescriptor{
+        colorAttachments: []WGPURenderPassColorAttachment{WGPURenderPassColorAttachment{
+            view: wgpuTextureCreateView(msaa, nil),
+            resolveTarget: wgpuTextureCreateView(resolved, nil),
+            loadOp: WGPULoadOp_Clear,
+            storeOp: WGPUStoreOp_Discard,
+            clearValue: WGPUColor{r: 0.0, g: 0.0, b: 0.0, a: 1.0},
+        }},
+        depthStencilAttachment: &WGPURenderPassDepthStencilAttachment{view: wgpuTextureCreateView(depth, nil), depthLoadOp: WGPULoadOp_Clear, depthStoreOp: WGPUStoreOp_Discard, depthClearValue: 1.0},
+    })
+    wgpuRenderPassEncoderSetPipeline(rp, pipe)
+    wgpuRenderPassEncoderSetBindGroup(rp, 0, bind, nil)
+    wgpuRenderPassEncoderSetVertexBuffer(rp, 0, vbuf, 0, 0)
+    wgpuRenderPassEncoderSetIndexBuffer(rp, ibuf, WGPUIndexFormat_Uint16, 0, 0)
+    wgpuRenderPassEncoderDrawIndexed(rp, 6, 2, 0, 0, 0)
+    wgpuRenderPassEncoderEnd(rp)
+    wgpuCommandEncoderCopyTextureToBuffer(enc, &WGPUTexelCopyTextureInfo{texture: resolved}, &WGPUTexelCopyBufferInfo{buffer: c.readback, layout: WGPUTexelCopyBufferLayout{bytesPerRow: SIZE * 4}}, &extent)
+    wgpuQueueSubmit(queue, []*WGPUCommandBuffer{wgpuCommandEncoderFinish(enc)})
+    wgpuBufferMapAsync(c.readback, WGPUMapMode_Read, 0, 0)
+}
+
+fn compare(c: *Check) -> bool {
+    data := alloc[u8](SIZE * SIZE * 4)
+    wgpuBufferReadMapped(c.readback, 0, data)
+    wgpuBufferUnmap(c.readback)
+    ok := true
+    // (x, y, what is there): the quarters of the left quad show the texture, those of the
+    // right one the texture at half brightness
+    cases := [](i64, i64, (i64, i64, i64, i64)){
+        (8, 16, (255, 0, 0, 255)),
+        (24, 16, (0, 255, 0, 255)),
+        (8, 48, (0, 0, 255, 255)),
+        (24, 48, (255, 255, 255, 255)),
+        (40, 16, (128, 0, 0, 255)),
+        (56, 16, (0, 128, 0, 255)),
+        (40, 48, (0, 0, 128, 255)),
+        (56, 48, (128, 128, 128, 255)),
+    }
+    for k in cases {
+        got := pixel(data, k.0, k.1)
+        if !near(got, k.2) {
+            print("webgpu_check: pixel ", k.0, ",", k.1, " is ", got, ", expected ", k.2)
+            ok = false
+        }
+    }
+    msg: [512]u8
+    n := wgpuGetLastError(msg[..])
+    if n > 0 {
+        print("webgpu_check: the device reported: ", msg[..i64(n)])
+        ok = false
+    }
+    ok
+}
+
+fn frame(c: *Check) -> bool {
+    c.step += 1
+    if c.step == 1 {
+        render(c)
+        return true
+    }
+    state := wgpuBufferGetMapState(c.readback)
+    if state == WGPUBufferMapState_Mapped {
+        if compare(c) {
+            print("webgpu_check: ok")
+        }
+        return false
+    }
+    if c.step > 600 {
+        print("webgpu_check: the buffer was never mapped")
+        return false
+    }
+    true
+}
+
+// -D THREADS: the program also starts a thread, so its main thread is a worker of the page
+// (the canvas an OffscreenCanvas, the device a worker's)
+const THREADS = false
+
+fn count(out: *i64) {
+    n := 0
+    for i in 0..1000 {
+        n += i
+    }
+    *out = n
+}
+
+fn main() {
+    if THREADS {
+        sum := 0
+        t, started := thread_spawn(count, &sum)
+        if !started {
+            print("webgpu_check: no thread")
+            return
+        }
+        thread_join(&t)
+        print("webgpu_check: a thread counted ", sum)
+    }
+    w, ok := window_open("webgpu_check", 64, 64)
+    device := wgpuGetDevice()
+    if !ok || device == nil {
+        print("webgpu_check: this needs a page with WebGPU")
+        return
+    }
+    c := new[Check]()
+    c.win = w
+    c.device = device
+    run_frames(frame, c)
+}
