@@ -250,3 +250,41 @@ or lookup, once per process); everything above behaves the same except:
 - `set_nodelay`, `set_broadcast` and IPv6-only sockets work as on Linux; there is no
   `SO_REUSEADDR` (on Windows it would let another program take the port).
 - **Names**: see [Names](#names): the system's resolver, without the time limit.
+
+## WebSocket: a server for programs in a browser
+
+A program built with `--target wasm` has no sockets: std.net there makes a **WebSocket** for
+every TCP connection and uses its binary messages as a stream of bytes
+(`std/net_web.marv`). To the program it is a TCP connection with these limits:
+
+- **Nothing waits.** A connection is made, and data arrives, between the frames of
+  `run_frames` (std.window). Connect with `tcp_connect_start` / `tcp_connect_check` and read
+  with `recv` from the frame function (`io_error()` 11: nothing yet). `poll` reports what is
+  ready and returns at once; `tcp_connect` and a `recv` with a time limit cannot succeed in
+  the call that starts them.
+- The URL is `ws://address:port/`, `wss://` when the page came over https (then it must be:
+  a browser allows no plain WebSocket from an https page). `resolve(name, port)` gives the
+  name an address of its own (in 240.0.0.0/4) that stands for the name, so that the browser
+  resolves it and checks a certificate against it.
+- No UDP, no listening, no local or peer address (error 95); `http_get` / `http_post` do
+  not work (they speak HTTP over a TCP connection).
+
+The other end must speak WebSocket. A server written with std.net takes such clients with
+three pure functions (no socket is touched: they fit a blocking server and a polling one):
+
+```
+ws_is_handshake(first_bytes) -> bool        // "GET ": a WebSocket client, not the server's own protocol
+ws_handshake(request) -> (response, ok)     // request: up to the empty line; send the response
+ws_decode(d: *WsDecoder, input, payload: *Vec[u8], replies: *Vec[u8]) -> bool
+ws_encode(payload, out: *Vec[u8])           // one binary message
+```
+
+After the handshake, what the socket delivers goes through `ws_decode` (it appends the bytes of
+the client's messages to `payload`, and to `replies` what must be sent back: pongs, the close
+frame; false: the connection is over) and what the server sends through `ws_encode`. The bytes
+between are the stream a TCP client would exchange, so a server can take both kinds of client
+on one port: a connection that starts with `GET ` is a WebSocket. `tests/web/ws_server.marv` is
+an echo server written this way; `tests/web/net_check.marv`, built for wasm, is its client
+(run under Node.js 26). For `wss`, put a TLS-terminating proxy in front (the functions here
+do no TLS). RFC 6455 without extensions; a frame of more than `WS_MAX_FRAME` (16 MiB) is
+refused.

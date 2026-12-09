@@ -1,7 +1,7 @@
 # Tests that are not run by `tests/run.sh --target wasm`: "dir/name reason". Everything else of
 # tests/run, tests/std and tests/unit is built as a WebAssembly module and run under Node.js.
 # What is listed is what a module cannot do (start programs, fault on address 0) and what the
-# wasm run-time library does not do yet (std.net, std.input).
+# wasm run-time library does not do there (sockets, input devices).
 run/backtrace_nil a nil dereference or a use of released memory does not fault in a linear memory (address 0 is readable; MARVIN_CHECK_MEMORY cannot take pages away)
 run/bce_range runs the compiler as a child process: a WebAssembly module starts none
 run/bce_stepped runs the compiler as a child process: a WebAssembly module starts none
@@ -35,12 +35,12 @@ std/asset_user_dirs starts programs (std.os spawn / run): a WebAssembly module s
 std/file_lock starts programs (std.os spawn / run): a WebAssembly module starts none
 std/input std.input has no WebAssembly layer yet
 std/input_gamepad_watch std.input has no WebAssembly layer yet
-std/net_dns std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
-std/net_http std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
-std/net_http_safety std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
-std/net_ipv6 std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
-std/net_tcp std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
-std/net_udp std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
+std/net_dns sockets (UDP, listening, blocking calls, a peer on this machine): std.net on wasm is WebSocket connections that never wait (tests/web/net_check.marv)
+std/net_http sockets (UDP, listening, blocking calls, a peer on this machine): std.net on wasm is WebSocket connections that never wait (tests/web/net_check.marv)
+std/net_http_safety sockets (UDP, listening, blocking calls, a peer on this machine): std.net on wasm is WebSocket connections that never wait (tests/web/net_check.marv)
+std/net_ipv6 sockets (UDP, listening, blocking calls, a peer on this machine): std.net on wasm is WebSocket connections that never wait (tests/web/net_check.marv)
+std/net_tcp sockets (UDP, listening, blocking calls, a peer on this machine): std.net on wasm is WebSocket connections that never wait (tests/web/net_check.marv)
+std/net_udp sockets (UDP, listening, blocking calls, a peer on this machine): std.net on wasm is WebSocket connections that never wait (tests/web/net_check.marv)
 std/os makes Linux system calls itself
 std/os_files starts programs (std.os spawn / run): a WebAssembly module starts none
 std/os_pipe starts programs (std.os spawn / run): a WebAssembly module starts none
@@ -51,18 +51,18 @@ std/os_spawn_threads starts programs (std.os spawn / run): a WebAssembly module 
 std/os_split starts programs (std.os spawn / run): a WebAssembly module starts none
 std/portable_launch starts programs (std.os spawn / run): a WebAssembly module starts none
 std/portable_process starts programs (std.os spawn / run): a WebAssembly module starts none
-std/rudp_channels std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
-std/rudp_fuzz std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
-std/rudp_handshake std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
-std/rudp_limits std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
-std/rudp_many std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
-std/rudp_release std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
-std/rudp_reliable std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
-std/rudp_seal std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
-std/rudp_socket std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
-std/rudp_steady std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
-std/rudp_timeout std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
-std/rudp_wrap std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
+std/rudp_channels sockets (UDP, listening, blocking calls, a peer on this machine): std.net on wasm is WebSocket connections that never wait (tests/web/net_check.marv)
+std/rudp_fuzz sockets (UDP, listening, blocking calls, a peer on this machine): std.net on wasm is WebSocket connections that never wait (tests/web/net_check.marv)
+std/rudp_handshake sockets (UDP, listening, blocking calls, a peer on this machine): std.net on wasm is WebSocket connections that never wait (tests/web/net_check.marv)
+std/rudp_limits sockets (UDP, listening, blocking calls, a peer on this machine): std.net on wasm is WebSocket connections that never wait (tests/web/net_check.marv)
+std/rudp_many sockets (UDP, listening, blocking calls, a peer on this machine): std.net on wasm is WebSocket connections that never wait (tests/web/net_check.marv)
+std/rudp_release sockets (UDP, listening, blocking calls, a peer on this machine): std.net on wasm is WebSocket connections that never wait (tests/web/net_check.marv)
+std/rudp_reliable sockets (UDP, listening, blocking calls, a peer on this machine): std.net on wasm is WebSocket connections that never wait (tests/web/net_check.marv)
+std/rudp_seal sockets (UDP, listening, blocking calls, a peer on this machine): std.net on wasm is WebSocket connections that never wait (tests/web/net_check.marv)
+std/rudp_socket sockets (UDP, listening, blocking calls, a peer on this machine): std.net on wasm is WebSocket connections that never wait (tests/web/net_check.marv)
+std/rudp_steady sockets (UDP, listening, blocking calls, a peer on this machine): std.net on wasm is WebSocket connections that never wait (tests/web/net_check.marv)
+std/rudp_timeout sockets (UDP, listening, blocking calls, a peer on this machine): std.net on wasm is WebSocket connections that never wait (tests/web/net_check.marv)
+std/rudp_wrap sockets (UDP, listening, blocking calls, a peer on this machine): std.net on wasm is WebSocket connections that never wait (tests/web/net_check.marv)
 std/time_huge starts programs (std.os spawn / run): a WebAssembly module starts none
 std/window_logic the X11 translation helpers of std.window (key_from_keysym, XEvent accessors) exist only on Linux
 std/window_wayland_logic the Wayland helpers of std.window (window_systems, button_from_evdev, ...) exist only on Linux

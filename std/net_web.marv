@@ -1,0 +1,139 @@
+// std.net, WebAssembly layer (--target wasm): the functions of std/net_linux.marv on top of
+// what a page has, which is not sockets: a TCP connection is a WebSocket (binary messages
+// taken as a stream of bytes), and that is all there is. std/web/marvin_net.mjs, written next
+// to the program, is the JavaScript side; it also runs under Node.js (22 or later).
+//
+// What that means for a program:
+// - The other end must speak WebSocket: a server of the program's own that accepts
+//   WebSocket connections, or a proxy in front of a TCP server (`websockify`). The URL is
+//   `ws://address:port/`, `wss://` when the page itself came over https (a page loaded over
+//   https may only open wss).
+// - Nothing waits. A connection is made, and data arrives, while the program is not running:
+//   between the frames of run_frames. So connect with tcp_connect_start and
+//   tcp_connect_check, and read with a non-blocking recv (io_error() 11: nothing yet) from
+//   the frame function. poll reports what is ready now and returns at once; tcp_connect and
+//   recv with a time limit cannot succeed in the call that starts them.
+// - resolve() gives a name an address of its own (in 240.0.0.0/4, which no host has) that
+//   stands for the name: the WebSocket is opened with the name, so that the browser resolves
+//   it and checks the certificate of a wss server against it.
+// - No UDP, no listening, no local or peer address: these fail with 95 (not supported).
+//   http_get and http_post speak HTTP over a TCP connection and so do not work here.
+const __NET_AF_INET6 = 10
+
+priv extern "marvin_net.mjs" fn mn_socket() -> i32
+priv extern "marvin_net.mjs" fn mn_connect(fd: i32, sockaddr: *u8) -> i32
+priv extern "marvin_net.mjs" fn mn_error(fd: i32) -> i32
+priv extern "marvin_net.mjs" fn mn_send(fd: i32, p: *u8, n: i32) -> i32
+priv extern "marvin_net.mjs" fn mn_recv(fd: i32, p: *u8, n: i32) -> i32
+priv extern "marvin_net.mjs" fn mn_ready(fd: i32) -> i32
+priv extern "marvin_net.mjs" fn mn_close(fd: i32) -> i32
+priv extern "marvin_net.mjs" fn mn_name(name: *u8, n: i32) -> i32
+priv extern "marvin_net.mjs" fn mn_random(out: *u8)
+
+fn __net_socket(v6: bool, udp: bool) -> i64 {
+    if udp {
+        return -93
+    }
+    return i64(mn_socket())
+}
+
+fn __net_close(fd: i64) -> i64 {
+    return i64(mn_close(i32(fd)))
+}
+
+// (every socket is non-blocking)
+fn __net_set_nonblocking(fd: i64, on: bool) -> i64 {
+    return 0
+}
+
+fn __net_option(fd: i64, which: i64, on: bool) -> i64 {
+    return 0
+}
+
+// the pending error of the socket, as -errno; 0 if none
+fn __net_socket_error(fd: i64) -> i64 {
+    return -i64(mn_error(i32(fd)))
+}
+
+// -115 (in progress): the WebSocket is being opened
+fn __net_connect(fd: i64, sa: *u8, n: i64) -> i64 {
+    return i64(mn_connect(i32(fd), sa))
+}
+
+fn __net_bind(fd: i64, sa: *u8, n: i64) -> i64 {
+    return -95
+}
+
+fn __net_listen(fd: i64, backlog: i64) -> i64 {
+    return -95
+}
+
+fn __net_accept(fd: i64, sa: *u8, nonblocking: bool) -> i64 {
+    return -95
+}
+
+fn __net_send(fd: i64, p: *u8, n: i64) -> i64 {
+    return i64(mn_send(i32(fd), p, i32(min(n, 1 << 24))))
+}
+
+fn __net_recv(fd: i64, p: *u8, n: i64) -> i64 {
+    return i64(mn_recv(i32(fd), p, i32(min(n, 1 << 30))))
+}
+
+fn __net_sendto(fd: i64, p: *u8, n: i64, sa: *u8, salen: i64) -> i64 {
+    return -95
+}
+
+fn __net_recvfrom(fd: i64, p: *u8, n: i64, sa: *u8) -> i64 {
+    return -95
+}
+
+fn __net_shutdown(fd: i64, how: i64) -> i64 {
+    return 0
+}
+
+// (a connection that is open has a peer, whose address the page does not tell: 0.0.0.0)
+fn __net_sockname(fd: i64, sa: *u8, peer: bool) -> i64 {
+    if !peer {
+        return -95
+    }
+    if mn_ready(i32(fd)) & 6 != 2 {
+        return -107
+    }
+    memfill(sa, 0, 16)
+    sa[0] = 2
+    return 16
+}
+
+// what is ready now (never waits: see the top): ready[i] gets POLL_READ / POLL_WRITE /
+// POLL_ERROR; the number of ready ones
+fn __net_poll(fds: []i64, want: []i64, ready: []i64, ns: i64) -> i64 {
+    count := 0
+    for i in 0..len(fds) {
+        r := i64(mn_ready(i32(fds[i])))
+        ready[i] = r & (want[i] | POLL_ERROR)
+        if ready[i] != 0 {
+            count += 1
+        }
+    }
+    return count
+}
+
+fn __net_random() -> u64 {
+    v: u64 = 0
+    mn_random(cast[*u8](&v))
+    return v
+}
+
+// the address that stands for a name (see the top); "localhost" is 127.0.0.1
+fn __net_resolve(host: str, timeout_ns: i64) -> ([]Addr, i64) {
+    name := to_lower(trim_right(host, "."))
+    if len(name) == 0 {
+        return (nil, 22)
+    }
+    if name == "localhost" {
+        return ([]Addr{localhost4(0)}, 0)
+    }
+    k := i64(mn_name(ptr(name), i32(len(name))))
+    return ([]Addr{ipv4(240 | ((k >> 24) & 15), (k >> 16) & 255, (k >> 8) & 255, k & 255, 0)}, 0)
+}

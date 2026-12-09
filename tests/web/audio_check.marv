@@ -1,0 +1,71 @@
+// std.audio in a browser: a looping tone through the mixer, pumped once per frame. After the
+// first key or button press (a browser plays nothing before) the device must take frames at
+// its rate: prints what it took in two seconds of playing, then `audio_check: ok`.
+//
+//   marvin build --target wasm tests/web/audio_check.marv -o build/web/audio_check.wasm
+//   node tools/serve.mjs build/web      then open http://localhost:8080/audio_check.html and click
+use std.window
+use std.audio
+
+const RATE = 48000
+
+struct Check {
+    win: *Window
+    dev: *AudioDevice
+    mix: *Mixer
+    first: i64     // clock_ns when the device first took frames after its initial buffer
+    start_frames: i64
+    frames: i64
+    pumps: i64
+}
+
+fn frame(c: *Check) -> bool {
+    poll(c.win)
+    n := audio_pump(c.dev, c.mix)
+    c.frames += n
+    c.pumps += 1
+    if c.first == 0 {
+        // (the first pump fills the buffer; the next one that writes means sound is running)
+        if n > 0 && c.pumps > 2 {
+            c.first = clock_ns()
+            c.start_frames = c.frames
+        } else if c.pumps > 3600 {
+            print("audio_check: nothing was played (was the page clicked?)")
+            return false
+        }
+        return true
+    }
+    elapsed := clock_ns() - c.first
+    if elapsed < 2000000000 {
+        return true
+    }
+    took := c.frames - c.start_frames
+    expect := RATE * elapsed / 1000000000
+    print("audio_check: ", took, " frames in ", elapsed / 1000000, " ms (", expect, " at the rate), underruns ", c.dev.underruns)
+    if took > expect * 9 / 10 && took < expect * 11 / 10 {
+        print("audio_check: ok")
+    } else {
+        print("audio_check: the device did not take frames at its rate")
+    }
+    audio_close(c.dev)
+    false
+}
+
+fn main() {
+    w, ok := window_open("audio_check: click to start", 320, 200)
+    if !ok {
+        print("audio_check: this needs a page")
+        return
+    }
+    dev, opened := audio_open(RATE, 2)
+    if !opened {
+        print("audio_check: ", audio_error())
+        return
+    }
+    c := new[Check]()
+    c.win = w
+    c.dev = dev
+    c.mix = mixer_new(RATE, 2, 8)
+    play(c.mix, sound_tone(RATE, 440.0, 1.0, 0.2), 1.0, 0.0, 1.0, true)
+    run_frames(frame, c)
+}

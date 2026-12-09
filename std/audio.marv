@@ -639,6 +639,8 @@ use std.audio_vorbis
 // the OS layer of the target
 when TARGET_OS == Windows {
     use std.audio_windows
+} else when TARGET_OS == Wasm {
+    use std.audio_web
 } else {
     use std.audio_linux
 }

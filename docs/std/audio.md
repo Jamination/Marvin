@@ -397,3 +397,14 @@ time, `get_*` of what was granted, `snd_pcm_hw_params_current`), the poll descri
 `snd_pcm_hw_params_get_*` functions that libasound exports in two symbol versions are bound to
 the current API (pointer arguments, error code result), not to the pre-1.0 one that an
 unversioned reference would reach.
+
+## In a page (`--target wasm`)
+
+The device is the page's Web Audio (`std/audio_web.marv`; `marvin_audio.mjs` is written next
+to the program): an AudioContext at the program's rate with an AudioWorklet that plays what
+`audio_pump` sends. Sound starts with the first key or button press of the user (a browser
+plays nothing before): until then the device takes one buffer and waits, and the mixer's clock
+with it. Nothing blocks: `audio_write` sends what the device has room for, like `audio_pump`;
+call `audio_pump` once per frame. 1 or 2 channels, 8000 to 96000 Hz, at least 20 ms of
+buffer. `tests/web/audio_check.marv` checks in a page that the device takes frames at its rate
+(run in Chrome 156: 96381 frames in 2007 ms, no underruns; nobody listened).

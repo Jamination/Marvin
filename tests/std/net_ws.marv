@@ -1,0 +1,75 @@
+// std.net: the server's side of WebSocket (ws_handshake, ws_encode, ws_decode), without a
+// socket: the handshake of RFC 6455 section 1.3, frames of every length form, a message in
+// fragments delivered byte by byte, a ping, a close, and what a server must refuse.
+use std.net
+
+// a client's frame: masked
+fn client_frame(first: u8, payload: []u8, out: *Vec[u8]) {
+    out.push(first)
+    n := len(payload)
+    if n < 126 {
+        out.push(u8(0x80 | n))
+    } else if n < 65536 {
+        out.push(0x80 | 126)
+        out.push(u8(n >> 8))
+        out.push(u8(n))
+    } else {
+        out.push(0x80 | 127)
+        for k in 0..8 {
+            out.push(u8(n >> (8 * (7 - k))))
+        }
+    }
+    mask := []u8{0x12, 0x34, 0x56, 0x78}
+    out.extend(mask)
+    for i in 0..n {
+        out.push(payload[i] ^ mask[i & 3])
+    }
+}
+
+fn main() {
+    reply, ok := ws_handshake("GET /chat HTTP/1.1\r\nHost: server.example.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+    print(ok, find(reply, "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n") > 0, starts_with(reply, "HTTP/1.1 101 "))
+    bad, okb := ws_handshake("GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+    print(okb, starts_with(bad, "HTTP/1.1 400 "), ws_is_handshake("GET / HTTP/1.1"), ws_is_handshake("\x01\x02\x03\x04"))
+
+    // what a server sends: the three length forms
+    for n in []i64{5, 300, 70000} {
+        out := vec[u8]()
+        ws_encode(alloc[u8](n), &out)
+        print(n, out.len - n, out[0], out[1])
+    }
+
+    // what a client sends, byte by byte: a message in two fragments, a ping between them, a
+    // long binary message, then a close
+    wire := vec[u8]()
+    client_frame(0x02, "hello ", &wire)
+    client_frame(0x89, "ping!", &wire)
+    client_frame(0x80, "world", &wire)
+    big := alloc[u8](70000)
+    for i in 0..len(big) {
+        big[i] = u8(i * 31)
+    }
+    client_frame(0x82, big, &wire)
+    client_frame(0x88, []u8{0x03, 0xE8}, &wire)
+    d := WsDecoder{}
+    payload := vec[u8]()
+    replies := vec[u8]()
+    alive := true
+    for i in 0..wire.len {
+        alive = ws_decode(&d, wire[i..i + 1], &payload, &replies)
+    }
+    print(alive, d.closed, payload.len, payload[..11] == "hello world", payload[11..] == big)
+    print(replies.len, replies[0], replies[1], replies[2..7] == "ping!", replies[7], replies[8], replies[9], replies[10])
+
+    // refused: a frame that is not masked, a control frame that is too long, an unknown opcode
+    e := WsDecoder{}
+    print(ws_decode(&e, []u8{0x82, 0x01, 0x41}, &payload, &replies))
+    f := WsDecoder{}
+    long := vec[u8]()
+    client_frame(0x89, alloc[u8](200), &long)
+    print(ws_decode(&f, long.items(), &payload, &replies))
+    g := WsDecoder{}
+    odd := vec[u8]()
+    client_frame(0x83, "x", &odd)
+    print(ws_decode(&g, odd.items(), &payload, &replies))
+}

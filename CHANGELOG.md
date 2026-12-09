@@ -23,6 +23,16 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   `tests/web/webgpu_check.marv` (compute, storage buffers, textures, depth, MSAA, instancing,
   readback: compared pixel by pixel), also with threads (the program in a worker with an
   OffscreenCanvas). docs/std/webgpu.md, docs/std/window.md.
+- **wasm: std.audio and std.net.** `std.audio`'s device in a page is Web Audio (an
+  AudioWorklet fed by `audio_pump`; sound starts with the user's first key or button press).
+  `std.net` there makes a WebSocket for every TCP connection (non-blocking calls only:
+  `tcp_connect_start`, `recv`; no UDP, no listening).
+- **std.net: the server's side of WebSocket**, on every target: `ws_is_handshake`,
+  `ws_handshake`, `ws_decode` (with `WsDecoder`), `ws_encode`. Pure functions that turn a
+  WebSocket client into the byte stream a TCP client would exchange, so that a server takes
+  programs in a browser on the port, and in the way, it takes its other clients
+  (`tests/std/net_ws.marv`; `tests/web/ws_server.marv` with the wasm client
+  `tests/web/net_check.marv`).
 - **`--target wasm` (experimental): WebAssembly.** `marvin build --target wasm prog.marv` writes
   `prog.wasm` and `prog.mjs`, the JavaScript module that loads it under Node.js
   (`node prog.mjs`) or in a page (`import { run }`); `marvin run` and `marvin test` take the

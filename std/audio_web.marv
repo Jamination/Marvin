@@ -1,0 +1,90 @@
+// std.audio, WebAssembly layer (--target wasm): the output device is the page's Web Audio
+// (std/web/marvin_audio.mjs, written next to the program: an AudioContext at the program's
+// rate and an AudioWorklet that plays what the program sends). Loaded by `use std.audio` for
+// --target wasm; the shared part is std/audio.marv.
+//
+// What a page does differently: sound starts with the first key or button press of the user
+// (a browser plays nothing before; until then the device takes one buffer and waits), and
+// nothing here blocks: audio_write sends as many frames as the device has room for, like
+// audio_pump. Call audio_pump once per frame. Under Node.js audio_open fails.
+priv extern "marvin_audio.mjs" fn ma_open(rate: i32, channels: i32, buffer_frames: i32) -> i32
+priv extern "marvin_audio.mjs" fn ma_avail() -> i32
+priv extern "marvin_audio.mjs" fn ma_write(samples: *i16, frames: i32)
+priv extern "marvin_audio.mjs" fn ma_underruns() -> i32
+priv extern "marvin_audio.mjs" fn ma_close()
+
+// the web part of an AudioDevice: the 16-bit staging buffer (one device buffer long)
+struct AudioOs {
+    open: bool
+    buf: []i16
+}
+
+priv __tls_audio_err: str
+
+// Why the last audio_open failed; "" after a successful open.
+fn audio_error() -> str {
+    __tls_audio_err
+}
+
+// Opens the page's audio output (`name` is not used: a page has one) with `latency_ms` of
+// buffering, at least 20 ms.
+fn audio_open(name: str, rate: i64, channels: i64, latency_ms: i64) -> (*AudioDevice, bool) {
+    if channels < 1 || channels > 2 || rate < 8000 || rate > 96000 {
+        __tls_audio_err = "the page's audio takes 1 or 2 channels at 8000 to 96000 Hz"
+        return (nil, false)
+    }
+    frames := rate * max(latency_ms, 20) / 1000
+    if ma_open(i32(rate), i32(channels), i32(frames)) == 0 {
+        __tls_audio_err = "no audio here (not in a page, or the page has no Web Audio)"
+        return (nil, false)
+    }
+    __tls_audio_err = ""
+    d := new[AudioDevice]()
+    d.os.open = true
+    d.rate = rate
+    d.channels = channels
+    d.buffer_frames = frames
+    d.period_frames = 128
+    d.os.buf = alloc[i16](frames * channels)
+    (d, true)
+}
+
+// Mixes and sends up to `count` frames: as many as the device has room for (it does not wait
+// for more room in a page). Returns the frames written. Does nothing for a nil device.
+fn audio_write(d: *AudioDevice, m: *Mixer, count: i64) -> i64 {
+    if d == nil || !d.os.open {
+        return 0
+    }
+    assert m.rate == d.rate && m.channels == d.channels, "audio_write: mixer and device formats differ"
+    n := min(min(count, i64(ma_avail())), d.buffer_frames)
+    if n <= 0 {
+        return 0
+    }
+    mix_i16(m, d.os.buf, n)
+    ma_write(ptr(d.os.buf), i32(n))
+    d.underruns = i64(ma_underruns())
+    n
+}
+
+// Tops the device buffer up with as many frames as it accepts right now. Call it once per
+// frame; returns the frames written. Does nothing for a nil device.
+fn audio_pump(d: *AudioDevice, m: *Mixer) -> i64 {
+    if d == nil {
+        return 0
+    }
+    audio_write(d, m, d.buffer_frames)
+}
+
+// Stops playback at once and closes the device.
+fn audio_close(d: *AudioDevice) {
+    if d == nil || !d.os.open {
+        return
+    }
+    d.os.open = false
+    ma_close()
+}
+
+// The one device of a page.
+fn audio_devices() -> []str {
+    []str{"default"}
+}

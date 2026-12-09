@@ -1,0 +1,77 @@
+// std.net on --target wasm: a TCP connection that is a WebSocket, against the echo server
+// tests/web/ws_echo.mjs. Runs under Node.js and in a page:
+//
+//   node tests/web/ws_echo.mjs 8765 &
+//   marvin run --target wasm tests/web/net_check.marv            (prints `net_check: ok`)
+use std.net
+use std.window
+
+struct Check {
+    s: Socket
+    step: i64
+    frames: i64
+    got: Vec[u8]
+    sent: []u8
+}
+
+fn frame(c: *Check) -> bool {
+    c.frames += 1
+    if c.frames > 2000 {
+        print("net_check: timed out at step ", c.step, " (is tests/web/ws_echo.mjs running?)")
+        return false
+    }
+    if c.step == 0 {
+        if !tcp_connect_check(c.s) {
+            if io_error() != 115 {
+                print("net_check: the connection failed: ", error_text(io_error()))
+                return false
+            }
+            return true
+        }
+        // 70000 bytes: more than one WebSocket frame length form, and several reads
+        c.sent = alloc[u8](70000)
+        for i in 0..len(c.sent) {
+            c.sent[i] = u8(i * 7 + i / 251)
+        }
+        if !send_all(c.s, c.sent) {
+            print("net_check: send failed: ", error_text(io_error()))
+            return false
+        }
+        c.step = 1
+        return true
+    }
+    buf: [4096]u8
+    loop {
+        n := recv(c.s, buf[..])
+        if n <= 0 {
+            break
+        }
+        c.got.extend(buf[..n])
+    }
+    if c.got.len < len(c.sent) {
+        return true
+    }
+    if c.got.items() == c.sent {
+        print("net_check: ok")
+    } else {
+        print("net_check: the echo differs (", c.got.len, " bytes)")
+    }
+    close(c.s)
+    false
+}
+
+fn main() {
+    addrs, ok := resolve("localhost", 8765)
+    if !ok || len(addrs) == 0 {
+        print("net_check: resolve failed")
+        return
+    }
+    s, started := tcp_connect_start(addrs[0])
+    if !started {
+        print("net_check: no socket: ", error_text(io_error()))
+        return
+    }
+    c := new[Check]()
+    c.s = s
+    run_frames(frame, c)
+}

@@ -1,0 +1,56 @@
+// A WebSocket echo server written with std.net (ws_handshake, ws_decode, ws_encode): what
+// tests/web/ws_echo.mjs is in JavaScript. One client, then it ends.
+//
+//   marvin run tests/web/ws_server.marv &          (listens on 8765)
+//   marvin run --target wasm tests/web/net_check.marv
+use std.net
+
+fn main() {
+    l, ok := tcp_listen(localhost4(8765))
+    if !ok {
+        print("ws_server: cannot listen: ", error_text(io_error()))
+        exit(1)
+    }
+    print("ws_server: listening on 8765")
+    s, _, accepted := accept(l)
+    if !accepted {
+        exit(1)
+    }
+    // the handshake: the request up to its empty line
+    request := vec[u8]()
+    buf := alloc[u8](65536)
+    while find(request.items(), "\r\n\r\n") < 0 {
+        n := recv(s, buf)
+        if n <= 0 {
+            exit(1)
+        }
+        request.extend(buf[..n])
+    }
+    reply, is_ws := ws_handshake(request.items())
+    send_all(s, reply)
+    if !is_ws {
+        exit(1)
+    }
+    d := WsDecoder{}
+    total := 0
+    loop {
+        n := recv(s, buf)
+        if n <= 0 {
+            break
+        }
+        payload := vec[u8]()
+        out := vec[u8]()
+        alive := ws_decode(&d, buf[..n], &payload, &out)
+        total += payload.len
+        if !payload.is_empty() {
+            ws_encode(payload.items(), &out)
+        }
+        send_all(s, out.items())
+        if !alive {
+            break
+        }
+    }
+    print("ws_server: echoed ", total, " bytes")
+    close(s)
+    close(l)
+}

@@ -87,6 +87,8 @@ priv const WASM_PAGE = embed("wasm/page.html")
 priv const WASM_GLUE = [_](str, str){
     ("marvin_window.mjs", embed("../std/web/marvin_window.mjs")),
     ("marvin_webgpu.mjs", embed("../std/web/marvin_webgpu.mjs")),
+    ("marvin_audio.mjs", embed("../std/web/marvin_audio.mjs")),
+    ("marvin_net.mjs", embed("../std/web/marvin_net.mjs")),
 }
 
 // bundled modules that only exist for Linux: what a program built for Windows can use instead
@@ -143,6 +145,7 @@ priv const STD_MODULES = [_](str, str){
     ("audio", embed("../std/audio.marv")),
     ("audio_linux", embed("../std/audio_linux.marv")),
     ("audio_windows", embed("../std/audio_windows.marv")),
+    ("audio_web", embed("../std/audio_web.marv")),
     ("audio_vorbis", embed("../std/audio_vorbis.marv")),
     ("vk", embed("../std/vk.marv")),
     ("webgpu", embed("../std/webgpu.marv")),
@@ -151,6 +154,7 @@ priv const STD_MODULES = [_](str, str){
     ("metal", embed("../std/metal.marv")),
     ("net", embed("../std/net.marv")),
     ("net_linux", embed("../std/net_linux.marv")),
+    ("net_web", embed("../std/net_web.marv")),
     ("net_windows", embed("../std/net_windows.marv")),
     ("crypto", embed("../std/crypto.marv")),
     ("cli", embed("../std/cli.marv")),
