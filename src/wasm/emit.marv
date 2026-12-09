@@ -799,6 +799,7 @@ priv fn vbin_op(kind: i64, e: T) -> i64 {
         VK_MUL => match e {
             I16 => 0x95
             I32 => 0xB5
+            I64 => 0xD5
             F64 => 0xF2
             F32 => 0xE6
             _ => 0
@@ -814,12 +815,14 @@ priv fn vbin_op(kind: i64, e: T) -> i64 {
             I8 => 0x23
             I16 => 0x2D
             I32 => 0x37
+            I64 => 0xD6
             _ => 0
         }
         VK_CGT => match e {
             I8 => 0x27
             I16 => 0x31
             I32 => 0x3B
+            I64 => 0xD9
             _ => 0
         }
         VK_CGTU => match e {
@@ -886,6 +889,99 @@ priv fn vbin(self: *W, v: i64) {
             self.val(i.args[2])
             self.val(i.args[0])
             self.b2(0xFD, 0x52)
+        }
+        VK_BSRL => {
+            // the bytes moved down by `imm`, zeros from above: a shuffle with a zero vector
+            self.val(i.args[0])
+            self.b2(0xFD, 0x0C)
+            for k in 0..16 {
+                self.b(0)
+            }
+            self.b2(0xFD, 0x0D)
+            for k in 0..16 {
+                self.b(if k + imm < 16 { k + imm } else { 16 })
+            }
+        }
+        VK_ZLO, VK_ZHI, VK_SLO, VK_SHI => {
+            // the lower / upper half of the lanes, extended to twice their size
+            self.val(i.args[0])
+            base := match e {
+                I16 => 0x87
+                I32 => 0xA7
+                _ => 0xC7
+            }
+            o := match kind {
+                VK_SLO => 0
+                VK_SHI => 1
+                VK_ZLO => 2
+                _ => 3
+            }
+            self.b(0xFD)
+            self.uleb(base + o)
+        }
+        VK_TRUNC => {
+            // the low half of every lane of a, then of b
+            self.val(i.args[0])
+            self.val(i.args[1])
+            self.b2(0xFD, 0x0D)
+            es := e.size()
+            for j in 0..16 / es {
+                for k in 0..es {
+                    self.b(j * 2 * es + k)
+                }
+            }
+        }
+        VK_SAD => {
+            // the sums of bytes 0-7 and 8-15 as two i64 lanes: pairs of bytes, pairs of those,
+            // then lanes 0 + 1 and 2 + 3 of the four sums
+            t := self.new_local(WT_V128)
+            self.val(i.args[0])
+            self.b2(0xFD, 0x7D)
+            self.b2(0xFD, 0x7F)
+            self.ltee(t)
+            self.lget(t)
+            self.b2(0xFD, 0x0D)
+            for k in 0..16 {
+                self.b(if k < 4 { k } else if k < 8 { k + 4 } else { 0 })
+            }
+            self.b(0xFD)
+            self.uleb(0xC9)
+            self.lget(t)
+            self.lget(t)
+            self.b2(0xFD, 0x0D)
+            for k in 0..16 {
+                self.b(if k < 4 { k + 4 } else if k < 8 { k + 8 } else { 0 })
+            }
+            self.b(0xFD)
+            self.uleb(0xC9)
+            self.b(0xFD)
+            self.uleb(0xCE)
+            self.free_local(t)
+        }
+        VK_MULHU, VK_MULHS => {
+            // the products of the lower and of the upper lanes at twice the size, and of each
+            // its upper half
+            x := self.in_local(i.args[0])
+            y := self.in_local(i.args[1])
+            signed := kind == VK_MULHS
+            lo := if e == I16 { if signed { 0xBC } else { 0xBE } } else { if signed { 0xDC } else { 0xDE } }
+            self.lget(x)
+            self.lget(y)
+            self.b(0xFD)
+            self.uleb(lo)
+            self.lget(x)
+            self.lget(y)
+            self.b(0xFD)
+            self.uleb(lo + 1)
+            self.b2(0xFD, 0x0D)
+            es := e.size()
+            for j in 0..16 / es {
+                for k in 0..es {
+                    self.b(j * 2 * es + es + k)
+                }
+            }
+            self.done_local(i.args[0], x)
+            self.done_local(i.args[1], y)
         }
         _ => {
             o := vbin_op(kind, e)
@@ -1307,8 +1403,18 @@ priv fn op(self: *W, v: i64) {
             self.b(0x00)
         }
         VSplat => {
-            self.val(i.args[0])
-            self.b2(0xFD, 0x13)
+            // every lane the scalar: of the lane type of the result
+            e := t.vec_elem()
+            self.val_as(i.args[0], wasm_type(e), true)
+            self.b(0xFD)
+            self.uleb(match e {
+                I8 => 0x0F
+                I16 => 0x10
+                I32 => 0x11
+                I64 => 0x12
+                F64 => 0x14
+                _ => 0x13
+            })
         }
         VBuild => {
             self.b2(0xFD, 0x0C)
@@ -1328,8 +1434,17 @@ priv fn op(self: *W, v: i64) {
             }
         }
         VExt => {
+            // a lane as the scalar type of the result (narrow integers sign-extended)
             self.val(i.args[0])
-            self.b2(0xFD, 0x1F)
+            self.b(0xFD)
+            self.uleb(match t {
+                I8 => 0x15
+                I16 => 0x18
+                I32 => 0x1B
+                I64 => 0x1D
+                F64 => 0x21
+                _ => 0x1F
+            })
             self.b(i.k)
         }
         VIns => {

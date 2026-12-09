@@ -23,6 +23,7 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   `tests/web/webgpu_check.marv` (compute, storage buffers, textures, depth, MSAA, instancing,
   readback: compared pixel by pixel), also with threads (the program in a worker with an
   OffscreenCanvas). docs/std/webgpu.md, docs/std/window.md.
+- **wasm: the loop vectoriser** is on for `--target wasm` (WebAssembly SIMD), as for x86-64.
 - **wasm: std.audio and std.net.** `std.audio`'s device in a page is Web Audio (an
   AudioWorklet fed by `audio_pump`; sound starts with the user's first key or button press).
   `std.net` there makes a WebSocket for every TCP connection (non-blocking calls only:

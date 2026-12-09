@@ -889,7 +889,7 @@ a page imports `run` from it. Experimental: the language, the core library, thre
 traces, files (under Node.js) and `marvin test` work; `-g` and the bundled modules that talk
 to a system (std.window, std.net, std.audio, std.input, std.vk, ...) do not yet.
 `TARGET_OS == Wasm`, `TARGET_ARCH == Wasm32`. The front end and the optimiser are the ones of
-the other targets (the loop vectoriser is x86-64 only for now); the differences:
+the other targets, the loop vectoriser included; the differences:
 
 - **Back end** (`src/wasm/emit.marv`). No machine IR and no register allocation: the engine
   that runs the module allocates registers. A value with one use in its block is computed
@@ -965,6 +965,18 @@ the other targets (the loop vectoriser is x86-64 only for now); the differences:
   records a line entry per instruction it emits where it stands, and for an operation that
   can trap inside an expression. The table comes last in memory: only the start of the heap
   depends on its size (`WR_HEAP`, 5 bytes whatever the value).
+- **Loop vectoriser**: on, as for x86-64 (`vec_enabled`, `src/opt/vec.marv`); its operations
+  are WebAssembly SIMD instructions one for one, except four that are made of two or three:
+  the byte sums (`VK_SAD`: two pairwise widening additions, then a shuffle and an addition),
+  the high halves of products (`VK_MULHU` / `VK_MULHS`: the widening multiplications of both
+  halves and a shuffle), the narrowing `VK_TRUNC` and the byte shift `VK_BSRL` (a shuffle each).
+- **Speed** (measured once, Node.js 26 / V8, x86-64: four small loops over floats, bytes,
+  vec3 and a Map): the code V8's optimising compiler makes of a module runs within about 10%
+  of the native executable (one case 35% behind), and gives the same results bit for bit. V8
+  first runs every function in its baseline compiler, about 2 to 3 times slower, and moves a
+  function to the optimised code only when it is *called again*: a loop that runs for long
+  inside one call (code inlined into `main`, start-up work) stays in the baseline code, while
+  the frame function of `run_frames` is optimised after a few frames.
 - **Tests**: `tests/run.sh --target wasm` builds tests/run, tests/std and tests/unit as modules
   and runs them under Node.js (`node` on the PATH); `tests/wasm.skip` lists what does not run
   and why.

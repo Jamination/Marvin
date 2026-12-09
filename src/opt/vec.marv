@@ -46,7 +46,7 @@
 // past the range of the scalar loop.
 //
 // The vector loop and the remainder are marked (LOOP_NO_VEC, LOOP_NO_UNROLL): runtime unrolling
-// leaves them alone. x86-64 only (vec_enabled; arm64 keeps the scalar loops).
+// leaves them alone. x86-64 and wasm (vec_enabled; arm64 keeps the scalar loops).
 
 priv const VEC_MAX_SIZE = 80 // instructions and terminator of the loop
 priv const VEC_MAX_CHECKS = 16 // run-time tests of distances
@@ -54,7 +54,7 @@ priv const VEC_MAX_PARTS = 8 // vectors of one value
 
 // the target can run the vectorized loops
 priv fn vec_enabled() -> bool {
-    return target_arch == ArchX86_64
+    return target_arch == ArchX86_64 || target_arch == ArchWasm32
 }
 
 // the lane type a data value works on: its type, for a compare the type of its operands
