@@ -1,0 +1,2 @@
+block_expr.marv:6:13: error: expected expression, found `{` (a block `{ ... }` is not an expression: do its work in statements before this one and use the result, or call a function)
+1 error(s)

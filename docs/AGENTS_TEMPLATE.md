@@ -38,7 +38,7 @@ Ask the compiler before you grep: it knows which `add` a call means.
 ## Read first, in this order
 
 The docs are in the Marvin repository (its path on this machine: <path>):
-1. `docs/LANGUAGE.md`: the whole language (under 900 lines). Marvin is not Go, Rust or C; read it
+1. `docs/LANGUAGE.md`: the whole language (about 900 lines). Marvin is not Go, Rust or C; read it
    completely before writing code.
 2. `docs/GAMES.md`: how a game is structured (fixed step, entities, regions, rendering,
    platform shell, `when` and `-D`).

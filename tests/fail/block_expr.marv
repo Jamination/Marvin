@@ -1,0 +1,9 @@
+// a block where an expression is expected (in a condition) is not an expression
+fn main() {
+    x := 0
+    n := 3
+    a := true
+    if a && { x += 1; x > n } {
+        print(x)
+    }
+}

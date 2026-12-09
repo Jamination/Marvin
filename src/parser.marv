@@ -365,6 +365,8 @@ priv fn err[T](p: *Parser, msg: str) -> (T, bool) {
                 hint = " (there is no `++`/`--`: use `x += 1`)"
             } else if line_start && is_some(p.binop()) {
                 hint = " (a line cannot start with a binary operator: to continue an expression on the next line, end the line with the operator)"
+            } else if q == '{' && starts_with(msg, "expected expression") {
+                hint = " (a block `{ ... }` is not an expression: do its work in statements before this one and use the result, or call a function)"
             } else if q == '.' && starts_with(msg, "expected expression") {
                 match p.peek_at(1) {
                     Int(_, _) => { hint = " (a float literal has digits on both sides of the point: `0.5`, not `.5`)" }

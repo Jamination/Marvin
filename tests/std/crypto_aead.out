@@ -1,0 +1,7 @@
+x25519: RFC 7748 5.2 (also iterated once), 6.1; small-order keys refused: 7
+chacha20: RFC 8439 2.3.2, 2.4.2, A.1, A.2
+poly1305: RFC 8439 2.5.2, A.3 (1, 2, 5-11), streaming
+chacha20-poly1305: RFC 8439 2.8.2; tampering refused in 75 cases
+hkdf-sha256: RFC 5869 1-3; pbkdf2-sha256: 6 published vectors
+hmac key: 5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843
+secure_wipe: ok

@@ -1,6 +1,7 @@
 binding_followon.marv 4:10 E0303
 binding_followon.marv 21:5 E0406
 binding_followon.marv 22:5 E0408
+block_expr.marv 6:13 E0203
 clone_pointer.marv 8:15 E0804
 clone_pointer.marv 9:15 E0804
 clone_pointer.marv 10:17 E0804
@@ -434,6 +435,9 @@ priv_syntax.marv 9:5 E0204
 priv_syntax.marv 13:5 E0205
 priv_syntax.marv 17:5 E0205
 priv_syntax.marv 20:8 E0205
+ptr_pointer.marv 5:13 E0406
+ptr_pointer.marv 6:13 E0406
+ptr_pointer.marv 8:13 E0406
 receiver_ref.marv 10:11 E0503
 receiver_ref.marv 12:14 E0803
 receiver_ref.marv 13:15 E0803

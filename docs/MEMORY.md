@@ -72,6 +72,13 @@ same executable runs in the checking mode. Released memory is then taken away in
 reused, so the mode costs memory and is meant for tests and for hunting a bug, not for release.
 It finds the mistakes that a run actually makes, not all that a program could make.
 
+The compiler is a Marvin program too: with the variable set, `marvin run`, `marvin test` and
+`marvin build` check the compiler as well as the program they run (the compiler passes; it
+is only slower, and its use of memory grows). To check only your program, build it first and
+set the variable for the executable alone: `marvin build game.marv -o build/game`, then
+`MARVIN_CHECK_MEMORY=1 build/game`; for tests `marvin test game.marv -o build/game_test`, then
+`MARVIN_CHECK_MEMORY=1 build/game_test` (with `MARVIN_TEST_FILTER=<pattern>` for some of them).
+
 ## Compared with the alternatives
 
 | | Marvin | C | Rust | Go, C#, Java |

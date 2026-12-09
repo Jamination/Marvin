@@ -141,3 +141,18 @@ fn cpu_count() -> i64 {
     }
     return max(c, 1)
 }
+
+// the path of the compiler's executable ("" if not known); a file replaced since the start
+// (renamed over) is still the path it had
+fn host_exe() -> str {
+    buf: [4096]u8
+    n := syscall(89, ptr("/proc/self/exe"), ptr(buf), 4096)    // readlink
+    if n <= 0 || n >= 4096 {
+        return ""
+    }
+    p := buf[..n]
+    if ends_with(p, " (deleted)") {
+        p = p[..n - 10]
+    }
+    return clone(p)
+}

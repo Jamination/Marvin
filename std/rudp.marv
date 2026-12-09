@@ -99,6 +99,17 @@ struct RudpConfig {
     clock: *i64             // nil: the system clock; else the time in nanoseconds is read from here (tests)
     net: *RudpNet           // nil: a UDP socket; else a place in this in-memory network (tests)
     sim: RudpSim
+    // A transform of whole datagrams below every header of rudp (encryption and authentication:
+    // "Transform" in rudp.md); nil: none. seal(ctx, to, peer, plain, out) writes the datagram
+    // that goes on the wire into `out` and returns its length; open(ctx, from, peer, wire, out)
+    // writes the datagram rudp reads. `peer`: the peer of that address, nil if none (the
+    // handshake, a new address). A negative result drops the datagram (counted in
+    // stats.seal_failed / stats.open_failed). Both or neither are set; they must not call
+    // functions of std.rudp.
+    seal: fn(*u8, Addr, *RudpPeer, []u8, []u8) -> i64
+    open: fn(*u8, Addr, *RudpPeer, []u8, []u8) -> i64
+    transform_ctx: *u8      // their first argument
+    overhead: i64           // the most bytes seal adds: rudp's own datagrams are at most mtu - overhead
 }
 
 // counters of one connection (gauges are updated by each service / flush)
@@ -133,6 +144,8 @@ struct RudpHostStats {
     rejected: i64           // connections refused
     no_memory: i64          // data dropped because a memory limit was reached
     sim_dropped: i64        // datagrams the link simulator dropped
+    open_failed: i64        // datagrams received that the open transform refused (dropped unread)
+    seal_failed: i64        // datagrams the seal transform refused to send
     memory: i64             // bytes of message buffers allocated (reused, never more than max_memory)
 }
 
@@ -354,6 +367,9 @@ struct RudpHost {
     channels: i64
     cfg: RudpConfig         // with the defaults filled in
     // ---- internal ----
+    mtu: i64                // the largest datagram of rudp's own: cfg.mtu less cfg.overhead
+    sealbuf: []u8
+    openbuf: []u8
     mem: Region
     inside: bool
     destroyed: bool
@@ -472,10 +488,11 @@ priv fn normalize(c: RudpConfig) -> RudpConfig {
     if c.sim.queue_ms <= 0 {
         c.sim.queue_ms = 1000
     }
-    if c.mtu >= MIN_MTU && c.mtu <= 65507 {
-        capf := c.mtu - HDR - FRAG_HDR
+    inner := c.mtu - max(c.overhead, 0)
+    if inner >= MIN_MTU && c.mtu <= 65507 {
+        capf := inner - HDR - FRAG_HDR
         c.max_message = min(c.max_message, min(65535 * capf, 1 << 30))
-        c.max_unreliable = max(min(c.max_unreliable, MAX_FRAGS_UNREL * capf), c.mtu)
+        c.max_unreliable = max(min(c.max_unreliable, MAX_FRAGS_UNREL * capf), inner)
         c.max_cwnd = max(c.max_cwnd, 4 * c.mtu)
         c.max_recv_buffer = max(c.max_recv_buffer, 4 * c.mtu)
     }
@@ -911,7 +928,7 @@ priv fn peer_init(h: *RudpHost, i: i64, a: Addr) -> *RudpPeer {
     p.u_tail = -1
     p.tx_seq = m32(h.cfg.start_seq)
     p.sent_lo = p.tx_seq
-    p.mtu = h.cfg.mtu
+    p.mtu = h.mtu
     p.channels = h.channels
     p.cwnd = min(10 * h.cfg.mtu, h.cfg.max_cwnd)
     p.ssthresh = h.cfg.max_cwnd
@@ -1216,8 +1233,19 @@ priv fn raw_send(h: *RudpHost, to: Addr, d: []u8) {
     }
 }
 
-// transmit: through the link simulator if it is enabled
+// transmit: sealed by the transform if there is one, then through the link simulator if it
+// is enabled
 priv fn transmit(h: *RudpHost, to: Addr, d: []u8) {
+    if h.cfg.seal != nil {
+        pi := addr_find(h, to)
+        p: *RudpPeer = if pi >= 0 { &h.peers[pi] } else { nil }
+        n := h.cfg.seal(h.cfg.transform_ctx, to, p, d, h.sealbuf)
+        if n < 0 || n > len(h.sealbuf) {
+            h.stats.seal_failed += 1
+            return
+        }
+        d = h.sealbuf[..n]
+    }
     s := &h.cfg.sim
     if !s.enabled {
         raw_send(h, to, d)
@@ -1733,14 +1761,14 @@ priv fn send_hello(h: *RudpHost, p: *RudpPeer) {
     d: [64]u8
     if !p.have_cookie {
         hs_head(d[..], T_CONNECT, p.salt)
-        wr16(d[..], 15, h.cfg.mtu)
+        wr16(d[..], 15, h.mtu)
         d[17] = u8(h.channels)
     } else {
         hs_head(d[..], T_RESPONSE, p.salt)
         for i in 0..16 {
             d[15 + i] = p.cookie[i]
         }
-        wr16(d[..], 31, h.cfg.mtu)
+        wr16(d[..], 31, h.mtu)
         d[33] = u8(h.channels)
         wr32(d[..], 34, i64(p.connect_data))
         wr32(d[..], 38, h.cfg.max_message)
@@ -1841,7 +1869,7 @@ priv fn on_handshake(h: *RudpHost, from: Addr, d: []u8) {
             id := rd64(d, 15)
             mtu := rd16(d, 23)
             chans := i64(d[25])
-            if id == 0 || mtu < MIN_MTU || mtu > h.cfg.mtu || chans < 1 || chans > h.channels {
+            if id == 0 || mtu < MIN_MTU || mtu > h.mtu || chans < 1 || chans > h.channels {
                 h.stats.invalid += 1
                 return
             }
@@ -1899,7 +1927,7 @@ priv fn on_response(h: *RudpHost, from: Addr, d: []u8, salt: u64) {
     p := peer_init(h, si, from)
     p.incoming = true
     p.salt = salt
-    p.mtu = min(mtu, h.cfg.mtu)
+    p.mtu = min(mtu, h.mtu)
     p.channels = min(chans, h.channels)
     p.connect_data = u32(rd32(d, 34))
     p.peer_max_msg = rd32(d, 38)
@@ -1923,6 +1951,17 @@ priv fn on_response(h: *RudpHost, from: Addr, d: []u8, salt: u64) {
 priv fn on_datagram(h: *RudpHost, from: Addr, d: []u8) {
     h.stats.packets_received += 1
     h.stats.bytes_received += len(d)
+    if h.cfg.open != nil {
+        // nothing of a datagram the transform refuses is read: no answer, no peer, no state
+        pi := addr_find(h, from)
+        p: *RudpPeer = if pi >= 0 { &h.peers[pi] } else { nil }
+        n := h.cfg.open(h.cfg.transform_ctx, from, p, d, h.openbuf)
+        if n < 0 || n > len(h.openbuf) {
+            h.stats.open_failed += 1
+            return
+        }
+        d = h.openbuf[..n]
+    }
     if len(d) == 0 {
         h.stats.invalid += 1
         return
@@ -2625,6 +2664,11 @@ fn rudp_host_create(bind: Addr, max_peers: i64, channels: i64, cfg: RudpConfig) 
         __io_result(-22)
         return (nil, false)
     }
+    // a transform: both functions, an overhead that leaves rudp at least MIN_MTU
+    if (c.seal == nil) != (c.open == nil) || c.overhead < 0 || c.overhead > 0 && c.seal == nil || c.mtu - c.overhead < MIN_MTU {
+        __io_result(-22)
+        return (nil, false)
+    }
     h := new[RudpHost]()
     enter(&h.mem)
     h.inside = true
@@ -2663,8 +2707,13 @@ fn rudp_host_create(bind: Addr, max_peers: i64, channels: i64, cfg: RudpConfig) 
     h.by_id = alloc[i64](table_size(max_peers))
     fill(h.by_addr, -1)
     fill(h.by_id, -1)
+    h.mtu = c.mtu - c.overhead
     h.out = alloc[u8](c.mtu)
     h.inbuf = alloc[u8](c.mtu + 1)
+    if c.seal != nil {
+        h.sealbuf = alloc[u8](c.mtu)
+        h.openbuf = alloc[u8](c.mtu)
+    }
     h.pend_chain = -1
     h.pend_peer = -1
     ok := true

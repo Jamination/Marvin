@@ -852,8 +852,14 @@ priv extern SYS fn fchmod(fd: i32, mode: u16) -> i32
 priv extern SYS fn utimensat(dir: i32, path: *u8, times: *i64, flags: i32) -> i32
 
 fn __os_open_as(path: *u8, how: i64, perm: i64) -> i64 {
-    // O_RDONLY, O_WRONLY | O_CREAT | O_TRUNC, O_WRONLY | O_CREAT | O_APPEND; all with O_CLOEXEC
-    flags := if how == 0 { 0x1000000 } else if how == 1 { 0x1000601 } else { 0x1000209 }
+    // O_RDONLY, O_WRONLY | O_CREAT | O_TRUNC, O_WRONLY | O_CREAT | O_APPEND,
+    // O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW; all with O_CLOEXEC
+    flags := match how {
+        0 => 0x1000000
+        1 => 0x1000601
+        2 => 0x1000209
+        _ => 0x1000B01
+    }
     fd := -4
     while fd == -4 {
         fd = sys(i64(open(path, i32(flags), i32(perm))))
@@ -960,4 +966,35 @@ fn __os_pipe_in(size: i64) -> (str, i64, i64) {
 
 fn __os_pipe_write(fd: i64, p: i64, n: i64) -> i64 {
     return -__write_all(fd, p, n)
+}
+
+// ---------- std.asset: file locks; std.os: thread priority (at the end: nothing above moves) ----------
+// (as in prelude_linux.marv)
+priv extern SYS fn flock(fd: i32, op: i32) -> i32
+
+fn __os_file_lock(fd: i64, exclusive: bool, wait: bool) -> i64 {
+    op := if exclusive { 2 } else { 1 }
+    if !wait {
+        op |= 4
+    }
+    loop {
+        r := sys(i64(flock(i32(fd), i32(op))))
+        if r != -4 {
+            return r
+        }
+    }
+}
+
+fn __os_file_unlock(fd: i64) -> i64 {
+    return sys(i64(flock(i32(fd), 8)))
+}
+
+// macOS has no nice value per thread: not supported (-38)
+fn __os_thread_priority(nice: i64) -> i64 {
+    return -38
+}
+
+// a directory with the permission bits perm (less the umask): 0 or -errno
+fn __os_make_dir_perm(path: *u8, perm: i64) -> i64 {
+    return sys(i64(mkdir(path, u16(perm & 0o7777))))
 }

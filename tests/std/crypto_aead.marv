@@ -1,0 +1,303 @@
+// std.crypto's modern primitives against the test vectors of RFC 7748 (X25519), RFC 8439
+// (ChaCha20, Poly1305, the AEAD), RFC 5869 (HKDF-SHA256), the published PBKDF2-HMAC-SHA256
+// vectors (RFC 7914 section 11 and those for RFC 6070's inputs), and edge cases: small-order
+// points, empty and block-boundary lengths, tampering. RFC 7748's 1,000-fold iteration is
+// tests/std/crypto_x25519_iter.marv; the 1,000,000-fold one (7c3911e0...) takes minutes: run
+// tests/driver/crypto_openssl.sh with SLOW=1.
+// tests/driver/crypto_openssl.sh also compares random inputs with the system's OpenSSL.
+use std.crypto
+
+fn hx(s: str) -> []u8 {
+    b, ok := hex_decode(replace(s, " ", ""))
+    assert ok, "bad hex in a test"
+    return b
+}
+
+fn k32(s: str) -> [32]u8 {
+    b := hx(s)
+    assert len(b) == 32
+    k: [32]u8
+    copy(k[..], b)
+    return k
+}
+
+fn seq(from: i64, n: i64) -> []u8 {
+    b := alloc[u8](n)
+    for i in 0..n {
+        b[i] = u8((from + i) & 0xFF)
+    }
+    return b
+}
+
+const SUNSCREEN = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it."
+
+fn x25519_vectors() {
+    r1, ok1 := x25519(k32("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4"), k32("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c"))
+    assert ok1 && r1[..] == hx("c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552")
+    // u with its top bit set: ignored
+    r2, _ := x25519(k32("4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d"), k32("e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493"))
+    assert r2[..] == hx("95cbde9476e8907d7aade45cb4b873f88b595a68799fa152e6f8f7647aac7957")
+    // iterated once (1,000 times: tests/std/crypto_x25519_iter.marv)
+    k: [32]u8
+    k[0] = 9
+    i1, _ := x25519(k, k)
+    assert i1[..] == hx("422c8e7a6227d7bca1350b3e2bb7279f7897b87bb6854b783c60e80311ae3079")
+    // Diffie-Hellman (section 6.1)
+    a := k32("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+    b := k32("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb")
+    pa := x25519_public(a)
+    pb := x25519_public(b)
+    assert pa[..] == hx("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")
+    assert pb[..] == hx("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f")
+    s1, oka := x25519(a, pb)
+    s2, okb := x25519(b, pa)
+    assert oka && okb && s1 == s2
+    assert s1[..] == hx("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742")
+    // public keys of small order give an all-zero secret: refused
+    bad := []str{
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0100000000000000000000000000000000000000000000000000000000000000",
+        "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+        "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    }
+    refused := 0
+    for h in bad {
+        z, ok := x25519(a, k32(h))
+        assert !ok && z == [32]u8{}, h
+        refused += 1
+    }
+    k2, kok := x25519_keygen()
+    if !kok {
+        // (no random numbers: the arm64 emulator of tests/arm64 has no getrandom)
+        k2 = k32("0101010101010101010101010101010101010101010101010101010101010101")
+    }
+    p2 := x25519_public(k2)
+    sa, oks := x25519(k2, pb)
+    sb, _ := x25519(b, p2)
+    assert oks && sa == sb
+    print("x25519: RFC 7748 5.2 (also iterated once), 6.1; small-order keys refused:", refused)
+}
+
+fn chacha_vectors() {
+    // 2.3.2: the block function (the key stream of block 1)
+    ks := alloc[u8](64)
+    chacha20_xor(seq(0, 32), hx("000000090000004a00000000"), 1, ks)
+    assert ks == hx("10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4ed2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e")
+    // A.1 / A.2: zero key and nonce, blocks 0 and 1
+    zk: [32]u8
+    zn: [12]u8
+    z := alloc[u8](128)
+    chacha20_xor(zk[..], zn[..], 0, z)
+    assert z[..64] == hx("76b8e0ada0f13d90405d6ae55386bd28bdd219b8a08ded1aa836efcc8b770dc7da41597c5157488d7724e03fb8d84a376a43b8f41518a11cc387b669b2ee6586")
+    assert z[64..] == hx("9f07e7be5551387a98ba977c732d080dcb0f29a048e3656912c6533e32ee7aed29b721769ce64e43d57133b074d839d531ed1f28510afb45ace10a1f4b794d6f")
+    // 2.4.2: encryption, and back
+    buf := clone(SUNSCREEN)
+    chacha20_xor(seq(0, 32), hx("000000000000004a00000000"), 1, buf)
+    assert buf == hx("6e2e359a2568f98041ba0728dd0d6981e97e7aec1d4360c20a27afccfd9fae0bf91b65c5524733ab8f593dabcd62b3571639d624e65152ab8f530c359f0861d807ca0dbf500d6a6156a38e088a22b65e52bc514d16ccf806818ce91ab77937365af90bbf74a35be6b40b8eedf2785e42874d")
+    chacha20_xor(seq(0, 32), hx("000000000000004a00000000"), 1, buf)
+    assert buf == SUNSCREEN
+    // any split into pieces at block edges gives the same stream
+    whole := alloc[u8](200)
+    chacha20_xor(seq(3, 32), seq(9, 12), 7, whole)
+    parts := alloc[u8](200)
+    chacha20_xor(seq(3, 32), seq(9, 12), 7, parts[..64])
+    chacha20_xor(seq(3, 32), seq(9, 12), 8, parts[64..192])
+    chacha20_xor(seq(3, 32), seq(9, 12), 10, parts[192..])
+    assert whole == parts
+    print("chacha20: RFC 8439 2.3.2, 2.4.2, A.1, A.2")
+}
+
+fn poly_vectors() {
+    key := hx("85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b")
+    t := poly1305(key, "Cryptographic Forum Research Group")
+    assert t[..] == hx("a8061dc1305136c6c22b8baf0c0127a9")
+    // fed in two pieces at every cut: the same tag
+    m := "Cryptographic Forum Research Group"
+    for cut in 0..=len(m) {
+        p := poly1305_new(key)
+        poly1305_update(&p, m[..cut])
+        poly1305_update(&p, m[cut..])
+        t2 := poly1305_final(&p)
+        assert t2[..] == hx("a8061dc1305136c6c22b8baf0c0127a9")
+    }
+    t1 := poly1305(alloc[u8](32), alloc[u8](64))
+    assert t1[..] == hx("00000000000000000000000000000000")
+    k2 := hx("0000000000000000000000000000000036e5f6b5c5e06070f0efca96227a863e")
+    notice := "Any submission to the IETF intended by the Contributor for publication as all or part of an IETF Internet-Draft or RFC and any statement made within the context of an IETF activity is considered an \"IETF Contribution\". Such statements include oral statements in IETF sessions, as well as written and electronic communications made at any time or place, which are addressed to"
+    t3 := poly1305(k2, notice)
+    assert t3[..] == hx("36e5f6b5c5e06070f0efca96227a863e")
+    // A.3 vectors 5-11: the edges of the reduction (key, message, tag)
+    v := [](str, str, str){
+        ("0200000000000000000000000000000000000000000000000000000000000000", "ffffffffffffffffffffffffffffffff", "03000000000000000000000000000000"),
+        ("02000000000000000000000000000000ffffffffffffffffffffffffffffffff", "02000000000000000000000000000000", "03000000000000000000000000000000"),
+        ("0100000000000000000000000000000000000000000000000000000000000000", "fffffffffffffffffffffffffffffffff0ffffffffffffffffffffffffffffff11000000000000000000000000000000", "05000000000000000000000000000000"),
+        ("0100000000000000000000000000000000000000000000000000000000000000", "fffffffffffffffffffffffffffffffffbfefefefefefefefefefefefefefefe01010101010101010101010101010101", "00000000000000000000000000000000"),
+        ("0200000000000000000000000000000000000000000000000000000000000000", "fdffffffffffffffffffffffffffffff", "faffffffffffffffffffffffffffffff"),
+        ("0100000000000000040000000000000000000000000000000000000000000000", "e33594d7505e43b900000000000000003394d7505e4379cd01000000000000000000000000000000000000000000000001000000000000000000000000000000", "14000000000000005500000000000000"),
+        ("0100000000000000040000000000000000000000000000000000000000000000", "e33594d7505e43b900000000000000003394d7505e4379cd010000000000000000000000000000000000000000000000", "13000000000000000000000000000000"),
+    }
+    for x in v {
+        tx := poly1305(hx(x.0), hx(x.1))
+        assert tx[..] == hx(x.2), x.2
+    }
+    print("poly1305: RFC 8439 2.5.2, A.3 (1, 2, 5-11), streaming")
+}
+
+fn aead_vectors() {
+    key := seq(0x80, 32)
+    nonce := hx("070000004041424344454647")
+    ad := hx("50515253c0c1c2c3c4c5c6c7")
+    buf := clone(SUNSCREEN)
+    tag: [16]u8
+    chacha20_poly1305_seal(key, nonce, ad, buf, tag[..])
+    assert buf == hx("d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b6116")
+    assert tag[..] == hx("1ae10b594f09e26a7e902ecbd0600691")
+    assert chacha20_poly1305_open(key, nonce, ad, buf, tag[..])
+    assert buf == SUNSCREEN
+    sealed := chacha20_poly1305_encrypt(key, nonce, ad, SUNSCREEN)
+    assert len(sealed) == len(SUNSCREEN) + 16 && sealed[len(SUNSCREEN)..] == tag[..]
+    back, ok := chacha20_poly1305_decrypt(key, nonce, ad, sealed)
+    assert ok && back == SUNSCREEN
+    // lengths at the block edges, empty parts; every tampering refused, the buffer untouched
+    cases := 0
+    k := seq(7, 32)
+    for ln in []i64{0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 1000} {
+        for adl in []i64{0, 1, 15, 16, 17} {
+            n := seq(ln, 12)
+            pt := seq(ln * 3 + 1, ln)
+            a := seq(200 + adl, adl)
+            c := clone(pt)
+            t: [16]u8
+            chacha20_poly1305_seal(k, n, a, c, t[..])
+            if ln > 0 {
+                assert c != pt
+            }
+            b2 := clone(c)
+            assert chacha20_poly1305_open(k, n, a, b2, t[..]) && b2 == pt
+            n2 := clone(n)
+            n2[11] ^= 1
+            b3 := clone(c)
+            assert !chacha20_poly1305_open(k, n2, a, b3, t[..]) && b3 == c
+            if ln > 0 {
+                b4 := clone(c)
+                b4[ln / 2] ^= 1
+                c4 := clone(b4)
+                assert !chacha20_poly1305_open(k, n, a, b4, t[..]) && b4 == c4
+                b7 := clone(c[..ln - 1])
+                assert !chacha20_poly1305_open(k, n, a, b7, t[..])
+            }
+            for tb in 0..16 {
+                t5 := t
+                t5[tb] ^= 0x80
+                b5 := clone(c)
+                assert !chacha20_poly1305_open(k, n, a, b5, t5[..]) && b5 == c
+            }
+            if adl > 0 {
+                a6 := clone(a)
+                a6[0] ^= 1
+                assert !chacha20_poly1305_open(k, n, a6, clone(c), t[..])
+            }
+            assert !chacha20_poly1305_open(k, n, a, clone(c), t[..15])
+            _, short := chacha20_poly1305_decrypt(k, n, a, t[..15])
+            assert !short
+            cases += 1
+        }
+    }
+    print("chacha20-poly1305: RFC 8439 2.8.2; tampering refused in", cases, "cases")
+}
+
+fn kdf_vectors() {
+    // RFC 5869 test case 1
+    prk := hkdf_sha256_extract(hx("000102030405060708090a0b0c"), hx("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"))
+    assert prk[..] == hx("077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5")
+    o1 := alloc[u8](42)
+    assert hkdf_sha256_expand(prk[..], hx("f0f1f2f3f4f5f6f7f8f9"), o1)
+    assert o1 == hx("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865")
+    // test case 2 (long inputs)
+    prk2 := hkdf_sha256_extract(seq(0x60, 80), seq(0, 80))
+    assert prk2[..] == hx("06a6b88c5853361a06104c9ceb35b45cef760014904671014a193f40c15fc244")
+    o2 := alloc[u8](82)
+    assert hkdf_sha256(seq(0x60, 80), seq(0, 80), seq(0xb0, 80), o2)
+    assert o2 == hx("b11e398dc80327a1c8e7f78c596a49344f012eda2d4efad8a050cc4c19afa97c59045a99cac7827271cb41c65e590e09da3275600c2f09b8367793a9aca3db71cc30c58179ec3e87c14c01d5c1f3434f1d87")
+    // test case 3 (empty salt and info)
+    prk3 := hkdf_sha256_extract(nil, hx("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"))
+    assert prk3[..] == hx("19ef24a32c717b167f33a91d6f648bdf96596776afdb6377ac434c1c293ccb04")
+    o3 := alloc[u8](42)
+    assert hkdf_sha256(nil, hx("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), nil, o3)
+    assert o3 == hx("8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8")
+    assert hkdf_sha256_expand(prk3[..], nil, alloc[u8](255 * 32)) && !hkdf_sha256_expand(prk3[..], nil, alloc[u8](255 * 32 + 1))
+    // PBKDF2-HMAC-SHA256
+    p1 := alloc[u8](32)
+    pbkdf2_sha256("password", "salt", 1, p1)
+    assert p1 == hx("120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b")
+    pbkdf2_sha256("password", "salt", 2, p1)
+    assert p1 == hx("ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43")
+    pbkdf2_sha256("password", "salt", 4096, p1)
+    assert p1 == hx("c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a")
+    p2 := alloc[u8](40)
+    pbkdf2_sha256("passwordPASSWORDpassword", "saltSALTsaltSALTsaltSALTsaltSALTsalt", 4096, p2)
+    assert p2 == hx("348c89dbcbd32b2f32d814b8116e84cf2b17347ebc1800181c4e2a1fb8dd53e1c635518c7dac47e9")
+    p3 := alloc[u8](16)
+    pbkdf2_sha256("pass\x00word", "sa\x00lt", 4096, p3)
+    assert p3 == hx("89b69d0516f829893c696226650a8687")
+    // RFC 7914 section 11
+    p4 := alloc[u8](64)
+    pbkdf2_sha256("passwd", "salt", 1, p4)
+    assert p4 == hx("55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783")
+    // a password longer than SHA-256's block is hashed first (HMAC's rule)
+    long_pw := repeat("k", 100)
+    la := alloc[u8](32)
+    lb := alloc[u8](32)
+    pbkdf2_sha256(long_pw, "salt", 3, la)
+    d := sha256(long_pw)
+    pbkdf2_sha256(d[..], "salt", 3, lb)
+    assert la == lb
+    print("hkdf-sha256: RFC 5869 1-3; pbkdf2-sha256: 6 published vectors")
+}
+
+fn hmac_key_checks() {
+    // a precomputed key gives what hmac_sha256 gives, for short, block-sized and long keys,
+    // in one piece or streamed
+    for kl in []i64{0, 1, 32, 63, 64, 65, 131} {
+        key := seq(kl, kl)
+        hk := hmac_sha256_key(key)
+        for ml in []i64{0, 1, 55, 56, 64, 200} {
+            msg := seq(ml * 7, ml)
+            want := hmac_sha256(key, msg)
+            got := hmac_sha256_with(&hk, msg)
+            h := hmac_sha256_new(&hk)
+            hmac_sha256_update(&h, msg[..ml / 3])
+            hmac_sha256_update(&h, msg[ml / 3..])
+            assert got == want && hmac_sha256_final(&h) == want
+        }
+    }
+    // RFC 4231 test case 2
+    hk := hmac_sha256_key("Jefe")
+    t := hmac_sha256_with(&hk, "what do ya want for nothing?")
+    print("hmac key:", hex_encode(t[..]))
+}
+
+fn wipe_checks() {
+    s := clone("secret key material")
+    secure_wipe(s)
+    assert s == alloc[u8](len(s))
+    secure_wipe(nil)
+    k: [32]u8
+    k[3] = 7
+    secure_wipe(k[..])
+    assert k == [32]u8{}
+    print("secure_wipe: ok")
+}
+
+fn main() {
+    x25519_vectors()
+    chacha_vectors()
+    poly_vectors()
+    aead_vectors()
+    kdf_vectors()
+    hmac_key_checks()
+    wipe_checks()
+}

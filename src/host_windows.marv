@@ -163,3 +163,8 @@ fn cpu_count() -> i64 {
     // ALL_PROCESSOR_GROUPS
     return max(i64(GetActiveProcessorCount(0xFFFF)), 1)
 }
+
+// the path of the compiler's executable ("" if not known)
+fn host_exe() -> str {
+    return __win_exe_path()
+}

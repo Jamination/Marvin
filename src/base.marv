@@ -129,6 +129,7 @@ fn align_up(x: i64, a: i64) -> i64 {
 //                                  exit status (128 + signal number if a signal ended it, -1 if
 //                                  it could not be started); it gets the stack limit and the
 //                                  environment the compiler was started with (see with_stack)
+//   host_exe() -> str              the path of the compiler's executable ("" if not known)
 //   with_stack(bytes, f) -> i64    deep recursion needs a big stack: calls f with a stack of at
 //                                  least `bytes` and returns its result. Linux raises the stack
 //                                  limit and starts the compiler again; Windows runs f on a
@@ -273,10 +274,11 @@ fn worker_join(c: *__ThreadCtl) -> i64 {
 // ---------- working memory ----------
 // The compiler never frees: everything lives in an arena. Passes over one function create a
 // lot of short-lived data, so besides the arena of the thread the compiler uses two regions:
-//   work     one function being optimised or compiled. work_begin(w) makes every allocation
-//            come from it, work_end(w) goes back and empties it. Whatever must survive is
-//            copied (deep `clone`) right after work_end(w): the discarded memory stays readable
-//            until the next work_begin(w).
+//   work     one function being optimised or compiled. work_begin(w) empties it and makes
+//            every allocation come from it, work_end(w) goes back. Whatever must survive is
+//            copied (deep `clone`) after work_end(w): the memory of the work region stays
+//            valid until the next work_begin(w), which releases it (it is not reset at
+//            work_end: the copies read it).
 //   scratch  tables that a pass rebuilds on every round of a loop (predecessors, orderings,
 //            use counts). scratch_on(w) / scratch_off(w) bracket their construction and
 //            scratch_reset(w) at the top of the next round discards them. Nothing reachable
@@ -309,17 +311,21 @@ fn work_main() -> *Work {
     return &main_work
 }
 
+// empties the work region (what the last work_begin .. work_end made, kept since by copies)
+// and makes it the arena in use
 fn work_begin(w: *Work) {
     assert !w.working, "work_begin: already working"
     w.working = true
+    reset(&w.work)
     enter(&w.work)
 }
 
+// back to the arena in use before work_begin; the work region keeps its memory until the next
+// work_begin(w) (the scratch region is emptied: nothing of the function is in it)
 fn work_end(w: *Work) {
     assert w.working && !w.scratching, "work_end without work_begin"
     w.working = false
     leave()
-    reset(&w.work)
     reset(&w.scratch)
 }
 
@@ -351,8 +357,9 @@ fn scratch_reset(w: *Work) {
     reset(&w.scratch)
 }
 
-// is address p in memory of the work or the scratch region (discarded at work_end)? (not to be
-// asked while working: the fields of an entered region are not up to date)
+// is address p in memory of the work region (released by the next work_begin) or the scratch
+// region (at work_end)? (not to be asked while working: the fields of an entered region are not
+// up to date)
 inline fn work_holds(w: *Work, p: i64) -> bool {
     return (p >= w.work.base && p < w.work.end) || (p >= w.scratch.base && p < w.scratch.end)
 }

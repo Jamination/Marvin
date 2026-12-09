@@ -1131,8 +1131,14 @@ fn __os_c_thread_join(c: *__ThreadCtl) {
 // umask may take some away); an existing file that has more than these loses the others, so
 // the file never grants what perm does not. A descriptor or -errno.
 fn __os_open_as(path: *u8, how: i64, perm: i64) -> i64 {
-    // O_RDONLY, O_WRONLY | O_CREAT | O_TRUNC, O_WRONLY | O_CREAT | O_APPEND; all with O_CLOEXEC
-    flags := if how == 0 { 0x80000 } else if how == 1 { 0x80241 } else { 0x80441 }
+    // O_RDONLY, O_WRONLY | O_CREAT | O_TRUNC, O_WRONLY | O_CREAT | O_APPEND,
+    // O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW (arm64: 0x8000); all with O_CLOEXEC
+    flags := match how {
+        0 => 0x80000
+        1 => 0x80241
+        2 => 0x80441
+        _ => 0x880C1
+    }
     fd := -4
     while fd == -4 {
         fd = syscall(56, AT_FDCWD, path, flags, perm)
@@ -1256,4 +1262,34 @@ fn __os_pipe_write(fd: i64, p: i64, n: i64) -> i64 {
     }
     syscall(135, 2, ptr(old), 0, 8)
     return -e
+}
+
+// ---------- std.asset: file locks; std.os: thread priority (at the end: nothing above moves) ----------
+// (as in prelude_linux.marv)
+
+fn __os_file_lock(fd: i64, exclusive: bool, wait: bool) -> i64 {
+    op := if exclusive { 2 } else { 1 }
+    if !wait {
+        op |= 4
+    }
+    loop {
+        r := syscall(32, fd, op)                                   // flock
+        if r != -4 {
+            return r
+        }
+    }
+}
+
+fn __os_file_unlock(fd: i64) -> i64 {
+    return syscall(32, fd, 8)
+}
+
+fn __os_thread_priority(nice: i64) -> i64 {
+    r := syscall(140, 0, syscall(178), nice)                       // setpriority(PRIO_PROCESS, gettid())
+    return r
+}
+
+// a directory with the permission bits perm (less the umask): 0 or -errno
+fn __os_make_dir_perm(path: *u8, perm: i64) -> i64 {
+    return syscall(34, AT_FDCWD, path, perm & 0o7777)
 }

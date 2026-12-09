@@ -139,3 +139,17 @@ fn cpu_count() -> i64 {
     }
     return max(c, 1)
 }
+
+// the path of the compiler's executable (see host_linux.marv)
+fn host_exe() -> str {
+    buf: [4096]u8
+    n := syscall(78, -100, ptr("/proc/self/exe"), ptr(buf), 4096)   // readlinkat(AT_FDCWD)
+    if n <= 0 || n >= 4096 {
+        return ""
+    }
+    p := buf[..n]
+    if ends_with(p, " (deleted)") {
+        p = p[..n - 10]
+    }
+    return clone(p)
+}

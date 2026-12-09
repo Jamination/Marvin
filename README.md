@@ -20,7 +20,7 @@ Marvin is a small, statically typed language that compiles to native code in mil
 - **Mistakes fail loudly.** `match` must be exhaustive, there are no implicit conversions or
   hidden captures, and run-time errors stop with a stack trace. What C leaves undefined is
   [defined](docs/SEMANTICS.md).
-- **Small enough to hold in your head.** The whole reference is under 900 lines, which also
+- **Small enough to hold in your head.** The whole reference is about 900 lines, which also
   makes Marvin easy for AI agents to write correctly: every diagnostic has a
   [stable code](docs/DIAGNOSTICS.md) and says what to write instead, and the CLI has
   machine-readable output throughout.
@@ -148,7 +148,7 @@ between the two versions, then rebuild and run the project's tests with the new 
 
 ## Documentation
 
-- [Language reference](docs/LANGUAGE.md): everything needed to write programs, under 900 lines
+- [Language reference](docs/LANGUAGE.md): everything needed to write programs, about 900 lines
 - [The memory model and its trade-offs](docs/MEMORY.md): what arenas buy and cost, what is checked
 - [Defined behaviour](docs/SEMANTICS.md): overflow, division, shifts, evaluation order, conversions
 - [Diagnostics](docs/DIAGNOSTICS.md): the JSON form and every code

@@ -12,7 +12,9 @@ flooded, and dead peers are noticed.
 There are no threads and no timers of its own: everything happens inside `rudp_service`
 (read, send what is due, return one event) and `rudp_flush`. A host serves hundreds of peers
 (lookups are hash tables); in steady state nothing is allocated per packet. **Not encrypted
-and not authenticated** beyond the connection id: see [Security](#security).
+and not authenticated** beyond the connection id, unless the program gives it a
+[transform](#transform-encryption-below-the-headers) of whole datagrams: see
+[Security](#security).
 
 ```
 use std.rudp
@@ -130,6 +132,7 @@ set (a client should set it).
 | `clock` | nil | nil: the system clock; else the time in nanoseconds is read from `*clock` (tests) |
 | `net` | nil | nil: a UDP socket; else a place in this in-memory network |
 | `sim` | off | the link simulator, below |
+| `seal`, `open`, `transform_ctx`, `overhead` | nil, nil, nil, 0 | a transform of whole datagrams (encryption), below |
 
 Limits on memory: received data for one peer never takes more than `max_recv_buffer`; data
 beyond it is not acknowledged, so the sender backs off and resends later. To receive several
@@ -145,7 +148,51 @@ them all (else the transfer stalls and ends after `timeout_ms`).
 (unreliable messages dropped unsent), and the gauges `send_queue`, `recv_buffered`,
 `in_flight`, `cwnd` (bytes). `h.stats` (`RudpHostStats`): `peers`, bytes and packets both
 ways, `invalid` (datagrams dropped as malformed or unknown), `duplicates`, `challenges`,
-`rejected`, `no_memory`, `sim_dropped`, `memory` (message buffers allocated).
+`rejected`, `no_memory`, `sim_dropped`, `open_failed` and `seal_failed` (datagrams the
+transform refused), `memory` (message buffers allocated).
+
+## Transform: encryption below the headers
+
+`cfg.seal` and `cfg.open` turn every datagram the host sends and receives, the handshake
+included, into another one: the program's encryption and authentication of whole datagrams,
+below every header of rudp, so that nothing of the connection (ids, packet numbers, acks,
+frames) is readable or can be forged on the wire.
+
+```
+seal: fn(ctx: *u8, to: Addr, peer: *RudpPeer, plain: []u8, out: []u8) -> i64
+open: fn(ctx: *u8, from: Addr, peer: *RudpPeer, wire: []u8, out: []u8) -> i64
+transform_ctx: *u8      // passed as ctx
+overhead: i64           // the most bytes seal adds to a datagram
+```
+
+- `seal` writes the datagram that goes on the wire into `out` (`len(out)` is `cfg.mtu`) and
+  returns its length; `open` writes the datagram rudp reads into `out` and returns its length.
+  A negative result drops the datagram silently: counted in `stats.seal_failed` /
+  `stats.open_failed`, nothing else happens. A datagram `open` refuses is never looked at: it
+  gets no answer, makes no peer, changes no state.
+- `peer` is the peer of that address, or `nil` when there is none: the server's side of the
+  handshake (CONNECT, CHALLENGE; the peer is made on a valid RESPONSE), and a connection's
+  first datagram from a new address (NAT rebinding: the transform must then find the key
+  another way, say from an id it puts in its own header). The client's peer exists from
+  `rudp_connect` on, in state `RudpConnecting`. Keep per-peer keys in a table of the program
+  (`peer.user` may hold its index).
+- `overhead`: rudp builds its datagrams at most `mtu - overhead` bytes long (also in the
+  handshake's MTU, so fragmentation is right: frequent messages should stay under
+  `mtu - overhead - 29` bytes), and a sealed datagram is then at most `mtu`. Both sides should
+  use the same `mtu` and `overhead`. `mtu - overhead` must be at least 256.
+- Both functions or neither (else `rudp_host_create` fails with `io_error()` 22); they must not
+  call functions of std.rudp. Under the link simulator, datagrams are sealed before the
+  simulated link (a duplicated datagram is the same sealed bytes twice: the transform's replay
+  protection, if it has one, sees it).
+- The handshake keeps its properties: no answer before the address is proven is larger than
+  the request when both sides add the same overhead.
+
+A typical design: a key exchange of the program's own first (X25519 of
+[std.crypto](crypto.md), over TCP or as the first datagrams of `seal` / `open` with a
+`peer == nil` state of their own), then ChaCha20-Poly1305 per datagram with a 64-bit counter
+as the nonce and the counter in clear in front: `overhead` 8 + 16 bytes;
+`chacha20_poly1305_open` refuses tampered and forged datagrams, and a window of counters seen
+refuses replays. `tests/std/rudp_seal.marv` shows the mechanics with a toy cipher.
 
 ## Testing: link simulator and in-memory network
 
@@ -298,11 +345,12 @@ goes out with the next flush (at once after 16 such datagrams).
 
 ## Security
 
-- **No encryption, no authentication of the data.** The connection id (64 random bits) keeps
-  off-path attackers out; anyone who sees the traffic can read it, forge acknowledgements
-  (so a reliable message may then never arrive) or end the connection. Use it for game
-  traffic, not for secrets; put passwords and tokens through TLS elsewhere (`std.net` has no
-  TLS either).
+- **No encryption, no authentication of the data of its own.** The connection id (64 random
+  bits) keeps off-path attackers out; anyone who sees the traffic can read it, forge
+  acknowledgements (so a reliable message may then never arrive) or end the connection. With
+  a [transform](#transform-encryption-below-the-headers) that authenticates every datagram
+  none of this is possible, and a datagram that does not verify reaches nothing. Without
+  one, use it for game traffic, not for secrets (`std.net` has no TLS either).
 - **Spoofing and amplification:** see the handshake; a server spends one HMAC per CONNECT
   and allocates nothing for it.
 - **Memory:** bounded per peer (`max_recv_buffer`, `max_send_queue`) and per host
@@ -313,6 +361,7 @@ goes out with the next flush (at once after 16 such datagrams).
 ## Limits
 
 IPv4 and IPv6 (one family per host: bind `any6` for IPv6). No path-MTU discovery (keep the
-default 1200 bytes across the internet). No encryption, no compression, no NAT traversal. The
+default 1200 bytes across the internet). No encryption of its own (the transform is the
+program's), no compression, no NAT traversal. The
 congestion control is loss-based (it backs off under random loss too, to 70% per round trip
 with loss). Over real internet paths it has been exercised only through the simulator.

@@ -2128,7 +2128,9 @@ priv fn inst(self: *Sel, v: i64) {
                 self.e(Zero, 4, R(dc), Opnd.None)
                 self.e(Mov, 8, R(d), R(ar))
                 self.e(MOp.Add, osz(ty), R(d), xo)
-                sc := minst_new(Setcc, 1, R(dc), Opnd.None)
+                // (the setcc names dc as operand b too, so that dc stays live from the zero on:
+                // else the register allocator may give d and dc one register)
+                sc := minst_new(Setcc, 1, R(dc), R(dc))
                 sc.cc = CC_B
                 self.out.push(sc)
                 return
@@ -2690,7 +2692,7 @@ priv fn inst(self: *Sel, v: i64) {
             ao := self.rmi(a)
             self.e(Zero, 4, R(d), Opnd.None)
             self.e(Cmp, osz(ty), R(rs), ao)
-            sc := minst_new(Setcc, 1, R(d), Opnd.None)
+            sc := minst_new(Setcc, 1, R(d), R(d)) // (d live from the zero on, as above)
             sc.cc = CC_B
             self.out.push(sc)
         }

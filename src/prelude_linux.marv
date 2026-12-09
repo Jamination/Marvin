@@ -1688,12 +1688,19 @@ const TARGET_ARCH = Arch.X86_64
 // (at the end: nothing above moves)
 
 // Opens a file. how: 0 for reading; 1 created or emptied, for writing; 2 created if it is
-// missing, for writing at its end. perm: the permission bits of a file that is created (the
-// umask may take some away); an existing file that has more than these loses the others, so
-// the file never grants what perm does not. A descriptor or -errno.
+// missing, for writing at its end; 3 created, for writing, failing (-17) if the name exists,
+// also as a symbolic link (never followed). perm: the permission bits of a file that is
+// created (the umask may take some away); an existing file that has more than these loses
+// the others, so the file never grants what perm does not. A descriptor or -errno.
 fn __os_open_as(path: *u8, how: i64, perm: i64) -> i64 {
-    // O_RDONLY, O_WRONLY | O_CREAT | O_TRUNC, O_WRONLY | O_CREAT | O_APPEND; all with O_CLOEXEC
-    flags := if how == 0 { 0x80000 } else if how == 1 { 0x80241 } else { 0x80441 }
+    // O_RDONLY, O_WRONLY | O_CREAT | O_TRUNC, O_WRONLY | O_CREAT | O_APPEND,
+    // O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW; all with O_CLOEXEC
+    flags := match how {
+        0 => 0x80000
+        1 => 0x80241
+        2 => 0x80441
+        _ => 0xA00C1
+    }
     fd := -4
     while fd == -4 {
         fd = syscall(2, path, flags, perm)
@@ -1817,4 +1824,38 @@ fn __os_pipe_write(fd: i64, p: i64, n: i64) -> i64 {
     }
     syscall(14, 2, ptr(old), 0, 8)
     return -e
+}
+
+// ---------- std.asset: file locks; std.os: thread priority (at the end: nothing above moves) ----------
+
+// an advisory lock on the whole open file (flock: other processes' locks of the same file
+// conflict, also another descriptor of this process): exclusive or shared, waiting for it or
+// not (-11 if another holds a conflicting one). 0 or -errno.
+fn __os_file_lock(fd: i64, exclusive: bool, wait: bool) -> i64 {
+    op := if exclusive { 2 } else { 1 }                            // LOCK_EX, LOCK_SH
+    if !wait {
+        op |= 4                                                    // LOCK_NB
+    }
+    loop {
+        r := syscall(73, fd, op)
+        if r != -4 {
+            return r
+        }
+    }
+}
+
+fn __os_file_unlock(fd: i64) -> i64 {
+    return syscall(73, fd, 8)                                      // LOCK_UN
+}
+
+// the nice value (-20 .. 19) of the calling thread: 0 or -errno (-1 or -13: raising the
+// priority needs a privilege)
+fn __os_thread_priority(nice: i64) -> i64 {
+    r := syscall(141, 0, syscall(186), nice)                       // setpriority(PRIO_PROCESS, gettid())
+    return r
+}
+
+// a directory with the permission bits perm (less the umask): 0 or -errno
+fn __os_make_dir_perm(path: *u8, perm: i64) -> i64 {
+    return syscall(83, path, perm & 0o7777)
 }

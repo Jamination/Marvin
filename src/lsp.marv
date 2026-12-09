@@ -1356,6 +1356,12 @@ fn lsp_main(argv: []str) -> i64 {
     }
     srv := LspServer{docs: map[str, str](), uris: map[str, str](), root_path: "", shutdown: false}
     rd := LspReader{}
+    // The compiler's executable: when another build replaces it (`./build.sh` renames the new
+    // one over it), this server would go on answering with the library and the checks of the
+    // old one. It notices at the next message, says so and ends with status 1, so that the
+    // editor starts the new one (and opens the documents again).
+    exe := host_exe()
+    exe_id, exe_known := file_id(exe)
     loop {
         body, ok := lsp_read_msg(&rd)
         if !ok {
@@ -1368,6 +1374,16 @@ fn lsp_main(argv: []str) -> i64 {
         method := msg.get("method").as_str("")
         id_json := lsp_id_json(msg.get("id"))
         params := msg.get("params")
+        if exe_known && method != "exit" && method != "shutdown" {
+            now_id, now_ok := file_id(exe)
+            if now_ok && now_id != exe_id {
+                why := fmt("marvin lsp: ", exe, " was replaced by another build since this server started; it stops now so that the new one is started (its answers would come from the old compiler and library)")
+                lsp_notify("window/showMessage", fmt("{\"type\":2,\"message\":", lsp_jstr(why), "}"))
+                lsp_err(id_json, -32603, why)
+                eput(concat(why, "\n"))
+                return 1
+            }
+        }
         match method {
             "initialize" => {
                 ruri := params.get("rootUri").as_str("")

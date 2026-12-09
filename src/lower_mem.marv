@@ -311,10 +311,21 @@ fn call_shared(self: *Fx, name: str, cands0: Vec[i64], explicit: Opt[Vec[i64]], 
             saved := self.cx.errs.len
             r = self.builtin(plain, lower_call_as_slice(explicit), bargs, expect, pos).or(val_err())
             if r.ty == T_ERR && self.cx.errs.len > saved && cands.len != 0 {
-                // the declared functions were tried first: say so
-                e := &self.cx.errs[saved]
-                s := lower_call_call_overloaded_sigs(self, cands.items())
-                e.msg = fmt(e.msg, " (the declared functions do not accept these arguments either: ", s, ")")
+                // the declared functions were tried first: say so, naming the program's and
+                // those of the library that take as many arguments (a library function that
+                // takes another number is no help: `ptr(*Map[K, V], K)` for `ptr(p)`)
+                near := vec[i64]()
+                for ci in 0..cands.len {
+                    d := self.cx.fn_decls[cands[ci]]
+                    if !self.cx.lib_file(d.pos.file) || d.params.len == bargs.len || d.variadic && d.params.len <= bargs.len {
+                        near.push(cands[ci])
+                    }
+                }
+                if near.len != 0 {
+                    e := &self.cx.errs[saved]
+                    s := lower_call_call_overloaded_sigs(self, near.items())
+                    e.msg = fmt(e.msg, " (the declared functions do not accept these arguments either: ", s, ")")
+                }
             }
         }
     }

@@ -1,0 +1,73 @@
+// load_le16/32/64, load_be16/32/64, store_le*, store_be* (one load or store at any alignment,
+// of bytes written as any type), and the wide arithmetic addc, subb, mul_wide
+struct Rec {
+    a: u32
+    b: f32
+}
+
+noinline fn sum_be32(s: []u8) -> u64 {
+    t: u64 = 0
+    for i in 0..len(s) / 4 {
+        t += u64(load_be32(s, i * 4))
+    }
+    return t
+}
+
+fn bytes(s: []u8) -> str {
+    parts := vec[str]()
+    for b in s {
+        parts.push(hex(u64(b), 2))
+    }
+    return join(parts.items(), " ")
+}
+
+fn main() {
+    b := []u8{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}
+    for i in 0..3 {
+        print(i, hex(u64(load_le16(b, i))), hex(u64(load_be16(b, i))), hex(u64(load_le32(b, i))), hex(u64(load_be32(b, i))), hex(load_le64(b, i)), hex(load_be64(b, i)))
+    }
+    s := alloc[u8](12)
+    store_le16(s, 1, 0xA1B2)
+    store_be16(s, 3, 0xA1B2)
+    print(bytes(s))
+    store_le32(s, 3, 0x11223344)
+    store_be32(s, 7, 0x11223344)
+    print(bytes(s))
+    store_le64(s, 1, 0x0102030405060708)
+    print(bytes(s))
+    store_be64(s, 3, 0x0102030405060708)
+    print(bytes(s))
+    // bytes written as a u8 read as a u32 and back, in one function (the sanctioned way)
+    for i in 0..len(s) {
+        s[i] = u8(i * 17)
+    }
+    v := load_le32(s, 5)
+    s[6] = 0xEE
+    print(hex(u64(v)), hex(u64(load_le32(s, 5))), sum_be32(s))
+    // the bytes of a struct
+    r := []Rec{Rec{a: 0xDEADBEEF, b: 1.0}}
+    rb := cast[[]u8](r)
+    print(hex(u64(load_le32(rb, 0))), hex(u64(load_be32(rb, 4))))
+    store_le32(rb, 0, 7)
+    store_le32(rb, 4, cast[u32](f32(2.5)))
+    print(r[0].a, r[0].b)
+    // wide arithmetic
+    m: u64 = 0xFFFFFFFFFFFFFFFF
+    print(addc(m, 0, 1), addc(m, m, 1), addc(1, 2, 0), addc(m, 1, 0))
+    print(subb(0, 0, 1), subb(0, 1, 0), subb(5, 3, 1), subb(5, 5, 1), subb(1, m, 1))
+    print(mul_wide(m, m), mul_wide(1 << 32, 1 << 32), mul_wide(3, 5))
+    // a 256-bit sum and difference with carries
+    x := [4]u64{m, m, 0, 1}
+    y := [4]u64{1, 0, m, 2}
+    z: [4]u64
+    c: u64 = 0
+    for i in 0..4 {
+        z[i], c = addc(x[i], y[i], c)
+    }
+    w: [4]u64
+    br: u64 = 0
+    for i in 0..4 {
+        w[i], br = subb(z[i], y[i], br)
+    }
+    print(z, c, w == x, br)
+}

@@ -175,6 +175,9 @@ For a program that is fed while it runs: frames to an encoder, lines to a filter
 
 - Close the pipe before `wait`: a program that reads to the end of its input does not end
   before that.
+- `io_error()` is the result of the last call: `pipe_close`, `wait` and `try_wait` set it too
+  (0 when they succeed, also for a `wait` that returns `(0, false)`), so the 32 of a failed
+  `pipe_write` is gone after them. Read it, or keep it, before the next call.
 - `how.pipe_size` is the number of bytes the pipe holds before `pipe_write` waits for the
   program to read (0: the system's, 64 KiB on Linux; Linux rounds up to a page and limits it
   by `/proc/sys/fs/pipe-max-size`; macOS ignores it). A larger pipe evens out a reader that
@@ -250,6 +253,7 @@ symbolic links (`file_info(path, false)` does not).
 | `thread_join(t: *Thread)` | Waits until the thread has ended. Then `t.region` holds everything the thread allocated: an ordinary `Region` of the caller, valid until `region_free(&t.region)`. Joining twice (also through a copy of the `Thread`), joining `Thread{}` or the calling thread panics. |
 | | `thread_spawn` and `thread_join` allocate nothing in the arena or region of the calling thread: the thread's record, its stack and the copy of `ctx` are mapped from the system and given back at `thread_join`. They may be called inside a region that is reset or freed while the thread still runs; a `Thread` is a plain value that can be kept anywhere. |
 | `thread_id() -> i64` | The calling thread's id: 0 in the main thread, then 1, 2, ... in the order threads were started (`t.id` of a `Thread`). |
+| `thread_set_priority(nice: i64) -> bool` | The priority of the calling thread as a nice value, -20 (most favoured) to 19 (least), 0 the default: a background thread (saving, compressing) with 10 leaves the CPU to the others when they need it. Linux: the thread's own nice value (going below the current value needs a privilege: `false`, `io_error()` 1 or 13); Windows: highest (-15 and below), above normal (-5 to -14), normal (-4 to 4), below normal (5 to 14), lowest (15 and above). macOS: not supported (`false`, `io_error()` 38). Out of range: `false`, 22. |
 | `cpu_count() -> i64` | The CPUs this process may use (Linux: its affinity mask), at least 1: how many workers to start. |
 | `struct Mutex` | A lock; the zero value is unlocked (a field of a struct needs no setup). Not recursive; must not be copied while in use. |
 | `lock(m: *Mutex)`, `unlock(m: *Mutex)`, `try_lock(m: *Mutex) -> bool` | Lock (waits), unlock, lock if free. `unlock` by a thread that does not hold it and `lock` by the thread that holds it panic; `try_lock` returns `false` then. |

@@ -1108,6 +1108,16 @@ fn file_create(path: str, perm: i64) -> (File, bool) {
     return file_open_as(path, 1, perm)
 }
 
+// Creates a new file for writing, with the permission bits `perm` from the very start (as
+// `file_create`). Fails, with io_error() 17 ("file exists"), if anything has that name: a
+// file, a directory, or a symbolic link, which is never followed (also one that points
+// nowhere). So the file is surely this program's own and new: for secrets (0o600), for
+// lock and partial files that must not be taken over, and in directories other users can
+// write to. (File{}, false) if that failed.
+fn file_create_new(path: str, perm: i64) -> (File, bool) {
+    return file_open_as(path, 3, perm)
+}
+
 // Opens a file for writing at its end, creating it (with `perm`, as `file_create`) if it is
 // missing. Every `file_write` adds to the end, also when other processes write to the file.
 fn file_append(path: str, perm: i64) -> (File, bool) {
@@ -1276,4 +1286,95 @@ fn walk_dir(path: str) -> []str {
     walk_into(path, "", 0, &out)
     __io_result(0)
     return out.items()
+}
+
+// ---------- file locks (at the end: nothing above moves) ----------
+
+// Locks the open file `f` for this program: `exclusive` (one holder) or shared (any number of
+// shared holders, no exclusive one). With `wait` it waits until the lock is free; without, it
+// returns false at once, with io_error() 11, if another holds a lock that conflicts. Advisory:
+// it keeps out only those who lock the same file too (another process, or another `File` of
+// this one: two opens conflict), never a plain read or write. Kept until `file_unlock`,
+// `file_close` or the end of the process (also a crash): "one server per data directory" is
+// an exclusive lock on a file in it, without waiting, held while the server runs. A call on a
+// file this `File` has locked changes the kind of its lock. Linux, macOS: flock; Windows:
+// LockFileEx on one byte beyond any data, so that reads and writes are not affected (a shared
+// lock there needs a file that can be read: of file_open or file_create_new).
+fn file_lock(f: *File, exclusive: bool, wait: bool) -> bool {
+    if !f.open {
+        return __io_result(-9) == 0
+    }
+    return __io_result(__os_file_lock(f.fd, exclusive, wait)) == 0
+}
+
+// Gives up the lock of `file_lock` (true also if there was none). false on failure.
+fn file_unlock(f: *File) -> bool {
+    if !f.open {
+        return __io_result(-9) == 0
+    }
+    return __io_result(__os_file_unlock(f.fd)) == 0
+}
+
+// ---------- directories with permissions, a walk that reports what it skipped ----------
+// (at the end: nothing above moves)
+
+// Creates a directory and any missing parents, as `make_dir`; the directory itself gets the
+// permission bits `perm` from its creation (less the umask: 0o700 is a directory only its
+// owner can enter), the parents the usual 0o755. A directory that exists already keeps its
+// bits. true if the directory exists afterwards. (Windows: no bits, as make_dir.)
+fn make_dir(path: str, perm: i64) -> bool {
+    for i in __os_path_root(path) + 1..len(path) {
+        if __os_is_sep(path[i]) {
+            __asset_call(__os_make_dir, path[..i], "")
+        }
+    }
+    buf: [4096]u8
+    if !__asset_cpath(buf[..], path, "") {
+        return __io_result(-36) == 0
+    }
+    r := __os_make_dir_perm(ptr(buf), perm)
+    if is_dir(path) {
+        __io_result(0)
+        return true
+    }
+    __io_result(if r < 0 { r } else { -20 })
+    return false
+}
+
+priv fn walk_checked(root: str, rel: str, depth: i64, out: *Vec[str], skipped: *Vec[str]) {
+    names := list_dir(path_join(root, rel))
+    if io_error() != 0 {
+        skipped.push(if len(rel) == 0 { "." } else { rel })
+        return
+    }
+    for n in names {
+        r := if len(rel) == 0 { n } else { fmt(rel, "/", n) }
+        info, ok := file_info(path_join(root, r), false)
+        if !ok {
+            skipped.push(r)
+            continue
+        }
+        if info.kind == FileKind.Directory {
+            if depth < 64 {
+                walk_checked(root, r, depth + 1, out, skipped)
+            } else {
+                skipped.push(r)
+            }
+        } else if info.kind == FileKind.Regular {
+            out.push(r)
+        }
+    }
+}
+
+// As `walk_dir`, and the paths (relative to `path`, "." for `path` itself) of what could not
+// be read: directories that could not be listed (also one nested more than 64 deep) and
+// entries whose information could not be read. Symbolic links, pipes, sockets and devices
+// are left out as by walk_dir, not reported. For a copy that must be complete: an empty
+// second list means nothing was missed.
+fn walk_dir_checked(path: str) -> ([]str, []str) {
+    out := vec[str]()
+    skipped := vec[str]()
+    walk_checked(path, "", 0, &out, &skipped)
+    __io_result(0)
+    return (out.items(), skipped.items())
 }

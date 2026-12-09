@@ -9,7 +9,7 @@ names). Ranges and edge cases are in the pages below.
 
 | Part | What it gives | Reference |
 |------|---------------|-----------|
-| core | printing (`print`, `eprint`), `Vec`, `Map` (insertion-ordered), strings, number formatting and parsing, sorting, `Opt`, file I/O with `io_error()`, `args`, `env_get`, arena memory and regions, `clone`: every signature with its edge cases | [LANGUAGE.md](LANGUAGE.md#standard-library) |
+| core | printing (`print`, `eprint`), `Vec`, `Map` (insertion-ordered), strings, number formatting and parsing, sorting, `Opt`, wide arithmetic (`addc`, `subb`, `mul_wide`) and byte order (`load_le32`, `store_be16`, ...), file I/O with `io_error()`, `args`, `env_get`, arena memory and regions, `clone`: every signature with its edge cases | [LANGUAGE.md](LANGUAGE.md#standard-library) |
 | built-in types | `vec2 vec3 vec4`, `quat`, `mat4` with operators | [std/math.md](std/math.md#the-built-in-types-vec2-vec3-vec4-quat-mat4) |
 | math | scalar functions for `f32`/`f64`, vector / quaternion / matrix functions, geometry tests, easing, colour | [std/math.md](std/math.md) |
 | rand | seedable generators, ranges, shuffles, noise | [std/rand.md](std/rand.md) |
@@ -20,10 +20,10 @@ names). Ranges and edge cases are in the pages below.
 
 | Module | What it gives | Links against | Reference |
 |--------|---------------|---------------|-----------|
-| `std.asset` | files, directories, per-user data and config directories, paths, cached asset loading, hot-reload polling, config reader, JSON reader and serializer (`json_stringify` / `json_stringify_pretty`) | nothing | [std/asset.md](std/asset.md) |
+| `std.asset` | files (also opened piece by piece, created exclusively, locked), directories, per-user data and config directories, paths, cached asset loading, hot-reload polling, config reader, JSON reader and serializer (`json_stringify` / `json_stringify_pretty`) | nothing | [std/asset.md](std/asset.md) |
 | `std.os` | for tools and build scripts: run programs (status, captured output, separated stdout/stderr, stdin input, files as standard streams, changed environment) or start them in the background (wait with a time limit, kill, process groups), shared memory, process id, working directory, temp directory, threads; loads `std.asset` for files and directories | nothing | [std/os.md](std/os.md) |
 | `std.cli` | command-line flag, option, and positional argument parser with auto-generated `--help` text | nothing | [std/cli.md](std/cli.md) |
-| `std.crypto` | SHA-256 (one-shot and streaming), HMAC-SHA256, constant-time equality, Hex and Base64 / Base64URL codecs, OS CSPRNG (`random_bytes`, `random_u64`) | nothing (Windows: `advapi32.dll` for `random_bytes`) | [std/crypto.md](std/crypto.md) |
+| `std.crypto` | SHA-256 (one-shot and streaming), HMAC-SHA256 (also with a precomputed key), HKDF-SHA256, PBKDF2-HMAC-SHA256, X25519, ChaCha20, Poly1305, the ChaCha20-Poly1305 AEAD, constant-time equality, `secure_wipe`, Hex and Base64 / Base64URL codecs, OS CSPRNG (`random_bytes`, `random_u64`) | nothing (Windows: `advapi32.dll` for `random_bytes`) | [std/crypto.md](std/crypto.md) |
 | `std.net` | TCP and UDP sockets (IPv4 / IPv6), non-blocking use and poll for game loops, blocking calls with time limits, name resolution (Linux: /etc/hosts and its own DNS client), a minimal HTTP/1.1 client (no TLS) | nothing (Windows: `ws2_32.dll`) | [std/net.md](std/net.md) |
 | `std.rudp` | reliable UDP for real-time games (in the manner of ENet): connections with a cookie handshake, reliable / unreliable / sequenced channels, fragmentation, congestion control, poll-driven events; a link simulator and an in-memory network for tests | nothing (Windows: `ws2_32.dll`, through `std.net`) | [std/rudp.md](std/rudp.md) |
 | `std.image` | images, PNG, BMP and JPEG load / save, inflate / deflate, CRC | nothing | [std/image.md](std/image.md) |

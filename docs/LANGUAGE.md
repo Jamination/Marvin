@@ -230,7 +230,10 @@ follow the same rules.
 `when cond { ... } else when cond { ... } else { ... }` keeps only the first branch whose
 condition holds; the others are parsed but not type-checked and leave nothing in the
 executable. At top level the branches hold declarations (also `use`), in a function
-statements; neither form opens a scope. A condition is made of literals, `==`, `!=`, `&&`,
+statements; neither form opens a scope: a variable declared in a `when` inside a function lives
+on after it, in the enclosing block, as if the taken branch were written there
+(`when TARGET_OS == Windows { sep := "\\" } else { sep := "/" }`, then `print(sep)`; the
+same holds for nested functions and `defer`). A condition is made of literals, `==`, `!=`, `&&`,
 `||`, `!` and constants declared outside `when`: `TARGET_OS` (`Linux`, `Windows`, `MacOS`),
 `TARGET_ARCH` (`X86_64`, `Arm64`) and the program's; anything else is an error. `marvin build -D N=V`
 (also run, test, check; `-D N` alone: `true`) sets the program's constant `N`. An `if` on constants
@@ -456,11 +459,14 @@ operation at a time, and gives the same bits on every run and on Linux and Windo
 [SEMANTICS.md](SEMANTICS.md).
 
 - `==` / `!=` work on numbers, `bool`, pointers (the address), and **by content** on `str`,
-  slices, arrays, structs, tuples and enums. `<  <=  >  >=` work on numbers only; strings are
+  slices, arrays (fixed ones too: `key == [4]u8{1, 2, 3, 4}`, `digest == other_digest` of two
+  `[32]u8`), structs, tuples and enums. `<  <=  >  >=` work on numbers only; strings are
   ordered with `cmp(a, b) < 0`.
 - `p.field` dereferences pointers automatically. `a[i]` works on slices, arrays, `Vec`s and
   pointers to them; the index may have any integer type. `s.len` and `len(s)` give the length
   of a slice, array, string or `Vec`, and the number of entries of a `Map`.
+- `t.0`, `t.1` are the fields of a tuple, also of one a call returns: `parse_i64(s).0`,
+  `m.get(k).0` (the call is made once).
 - `a[i..j]` is the sub-slice `i <= index < j` (bounds may be omitted: `a[..n]`, `a[i..]`, `a[..]`);
   it shares storage with `a`.
 - `if c { a } else { b }` and `match` are expressions.
@@ -741,6 +747,10 @@ fmtf(x: f64, digits: i64, width: i64) -> str   // the same, right-aligned in wid
 eprint(s: str)    eput(s: str)             // s to standard error, unbuffered, with / without a newline: eprint(fmt("bad: ", x))
 exit(code: i64) -> never                   // flush, end the program with this exit status
 // ---- numbers
+addc(a: u64, b: u64, carry: u64) -> (u64, u64)   subb(a: u64, b: u64, borrow: u64) -> (u64, u64)   // a + b + carry / a - b - borrow (carry, borrow: 0 or 1) as (low 64 bits, carry / borrow out), without a branch
+mul_wide(a: u64, b: u64) -> (u64, u64)     // the 128-bit product as (low, high) (mulhi alone: the high half)
+load_le16(s: []u8, i: i64) -> u16   load_le32 -> u32   load_le64 -> u64   load_be16  load_be32  load_be64   // the integer of the bytes s[i..i + n], little- / big-endian; checked like s[i..i + n]; one load at any alignment
+store_le16(s: []u8, i: i64, v: u16)   store_le32(.., v: u32)   store_le64(.., v: u64)   store_be16  store_be32  store_be64   // the reverse: one store
 min(a: T, b: T) -> T    max(a: T, b: T) -> T    abs(x: T) -> T   // min / max: any numeric type or str (both arguments the same type), NaN if either is NaN; abs: any signed integer or float type
 swap(a: *T, b: *T)    floor ceil round trunc pow fmod sin cos tan atan2 exp log ...   // swap(&x, &y), swap(&v[i], &v[j]); the math functions exist for f32 and f64 (the argument type picks one): std/math.md
 clock_ns() -> i64    sat_add(a: T, b: T) -> T    sat_sub(a: T, b: T) -> T   // monotonic clock in ns; sat_*: any integer type, limited to its range instead of wrapping (sat_add(u8(250), 10) is 255); no integer limit constants: the largest i64 is 0x7FFF_FFFF_FFFF_FFFF
@@ -799,7 +809,7 @@ to_base(x: u64, base: i64) -> str          // the digits in base 2..36 (0-9, a-z
 parse_i64(s: str) -> (i64, bool)           // the whole of s must be [+-]digits (no spaces, no 0x, no _) and fit in an i64; else (0, false)
 parse_i64(s: str, base: i64) -> (i64, bool)   // the same in base 2..36 (letters of either case; no prefix): parse_i64("ff", 16). Base 0: 0x / 0b / 0o after the sign decide, else decimal ("-0x1F", "017" is 17); other bases: panic. parse_u64(s), parse_u64(s, base) -> (u64, bool): the same for 0 ..= 2^64 - 1 ("+" allowed, any "-" fails)
 parse_f64(s: str) -> (f64, bool)           // [+-]digits[.digits][e[+-]digits] (also ".5", "5.", "1e3"); no spaces, inf, nan. parse_f32: the same to f32, rounded once from the text
-parse_i32(s: str) -> (i32, bool)           // as parse_i64, (0, false) if it does not fit in an i32.  parse_i64_or(s, default) / parse_i32_or / parse_f64_or / parse_f32_or: the number, or `default` if s is not one
+parse_i32(s: str) -> (i32, bool)           // as parse_i64, (0, false) if it does not fit in an i32.  parse_i64_or(s, default) / parse_i32_or / parse_u64_or / parse_f64_or / parse_f32_or: the number, or `default` if s is not one
 is_digit(c: u8) -> bool   is_alpha  is_alnum  is_upper  is_lower  is_space: the same   // ASCII; '_' is none of them; is_space: the white space of trim
 // ---- Opt[T]: a value that may be absent.  enum Opt[T] { None, Some(T) }  (zero value: None)
 is_some(o: Opt[T]) -> bool   is_none(o: Opt[T]) -> bool   unwrap(o: Opt[T]) -> T   or(o: Opt[T], default: T) -> T   // unwrap / or: the value; if None: "panic: unwrap of None" / default
@@ -807,7 +817,7 @@ is_some(o: Opt[T]) -> bool   is_none(o: Opt[T]) -> bool   unwrap(o: Opt[T]) -> T
 read_file(path: str) -> (str, bool)        // the whole file; ("", false) if it cannot be opened or read
 write_file(path: str, data: str) -> bool   // creates or replaces the file; false on failure
 read_all(fd: i64) -> str                   // everything up to end of input; read_all(0) reads standard input
-io_error() -> i64                          // Linux error number (on Windows too) of the last read_file / write_file / read_all; 0 after success
+io_error() -> i64                          // Linux error number (on Windows too) of the last read_file / write_file / read_all; 0 after success; set_io_error(e) sets it (a wrapper of the program keeps the reason)
 error_text(e: i64) -> str                  // "no such file or directory" (2), "permission denied" (13), "is a directory" (21), "file exists" (17), ...; "no error" for 0; "os error N" for other numbers
 args() -> []str                            // args()[0] is the program's path; `marvin run f.marv -- a "b c"` gives ["./f", "a", "b c"]; started with an empty argv (execve): [""] (Linux supplies an empty argv[0]; before 5.18: [])
 env_get(name: str) -> (str, bool)          // an environment variable; ("", false) if it is not set
@@ -857,7 +867,7 @@ marvin test file.marv               run each `test` block in its own process (`m
 marvin check file.marv              type-check only; `main` need not exist (check one file of a program alone); `--all-targets`: once per target; `-W` / `--deny-warnings`; `--only src/world.marv`: the warnings of that file only (check the program's entry file, name the file you work on)
 marvin sigs file.marv [--std]       one line per declaration: `file:line: signature  // first line of its comment`; `--std` (or `-- std`) adds the library's; `--pub`, `--filter <pat>`, `--json`
 marvin fmt [--check] file.marv dir/ rewrite in the one canonical layout (white space only; `// marvin fmt: off` .. `// marvin fmt: on`); `--check`: list files that would change
-options: -o path (build, run, test: e.g. `-o build/game` keeps executables out of the source folder)  -D NAME=VALUE (a constant of any basic type, also a float: `-D GRAVITY=9.5`; see `when`)  -W / --warn  --deny-warnings  --unchecked  -O0  --json  --emit-ir  --emit-asm  --help  --target windows (a Windows executable `file.exe`; run/test use Wine if MARVIN_WINE=1)  for a Windows target (the default on Windows): --gui (no console window)  --icon app.ico  --version-info NAME=VALUE: DETAILS.md#windows
+options (anywhere on the line): -o path (build, run, test: e.g. `-o build/game` keeps executables out of the source folder)  -D NAME=VALUE (a constant of any basic type, also a float: `-D GRAVITY=9.5`; see `when`)  -W / --warn  --deny-warnings  --unchecked  -O0  --json  --emit-ir  --emit-asm  --help  --target windows (a Windows executable `file.exe`; run/test use Wine if MARVIN_WINE=1)  for a Windows target (the default on Windows): --gui (no console window)  --icon app.ico  --version-info NAME=VALUE: DETAILS.md#windows
 ```
 
 Diagnostics list every error (and with `-W`, warning) found, sorted by position: `file:line:col: error: message` (`col`
@@ -876,7 +886,10 @@ Everything else is checked. These are not:
   value being matched.
 - `cast`, `mkslice`, `ptr`, `memcopy`, `memfill`, `syscall`, indexing a raw pointer `p[i]`,
   `extern` functions (the declared signature is trusted), `--unchecked` builds. Typed memory:
-  a location written as one scalar type must not be read as another (except through `u8`).
+  a location written as one scalar type must not be read as another (except through `u8`):
+  to read bytes as a wider integer (a network header, a hash, a cipher block) use
+  `load_le32(s, i)` and the other byte-order functions below, which may read and write bytes
+  of any type, at any alignment, in one instruction.
 - `priv` is a naming rule, not protection.
 
 ## Vectors and matrices

@@ -16,7 +16,10 @@ run/when_platform calls the x86-64 Linux system call getpid (39) by its number
 std/asset reads /dev/null and /proc, which a Windows host does not have
 std/asset_cloexec children, a FIFO and /proc
 std/asset_io_error reads a /proc file
+std/asset_dirs the emulator does not apply permission bits (fchmodat does nothing, mkdirat's mode is not kept)
 std/asset_user_dirs runs itself as child processes with changed environments
+std/crypto_x25519_iter 1,000 X25519 exchanges take longer than the time limit under the emulator at -O0
+std/file_lock the emulator's openat ignores O_EXCL and O_NOFOLLOW, and it has no flock
 std/os starts processes
 std/os_files the long-path case fails on Windows (being fixed elsewhere) and the emulator reports ENOENT for a path below a file
 std/os_run starts processes

@@ -1,0 +1,9 @@
+// `ptr` of what is already a pointer says so, and does not name the library's
+// `ptr(*Map[K, V], K)`, which takes two arguments
+fn main() {
+    path := "data/file"
+    p := ptr(cstr(path))
+    q := ptr(5)
+    m := map[i64, i64]()
+    r := ptr(m)
+}

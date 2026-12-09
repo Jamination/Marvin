@@ -551,8 +551,9 @@ fn call(self: *Fx, c: *Expr, args: []Expr, expect: Opt[i64], pos: Pos) -> Val {
             }
             nh := self.nested_hint(n, pos)
             ph := self.cx.priv_hint(n)
-            dym := if len(hint) == 0 && len(nh) == 0 && len(ph) == 0 { self.suggest_fn(n, pos) } else { "" }
-            self.err(pos, fmt("unknown function `", n, "`", hint, nh, ph, dym))
+            stale := if len(hint) == 0 && len(nh) == 0 && len(ph) == 0 { stale_std_hint(n) } else { "" }
+            dym := if len(hint) == 0 && len(nh) == 0 && len(ph) == 0 && len(stale) == 0 { self.suggest_fn(n, pos) } else { "" }
+            self.err(pos, fmt("unknown function `", n, "`", hint, nh, ph, stale, dym))
             lower_call_eval_all(self, args)
             return val_err()
         }
@@ -710,7 +711,7 @@ fn call(self: *Fx, c: *Expr, args: []Expr, expect: Opt[i64], pos: Pos) -> Val {
                 }
             }
             tn := self.tyname(rv.ty)
-            self.err(pos, fmt("no function `", name, "` to call on ", tn, " (method calls `x.f(a)` mean `f(x, a)`)", self.cx.priv_hint(name)))
+            self.err(pos, fmt("no function `", name, "` to call on ", tn, " (method calls `x.f(a)` mean `f(x, a)`)", self.cx.priv_hint(name), stale_std_hint(name)))
             return val_err()
         }
         TypeE(t) => {
@@ -1649,7 +1650,10 @@ fn builtin(self: *Fx, name: str, targs: Opt[[]i64], args: []Expr, expect: Opt[i6
             // function that uses it must not be inlined)
             return Some(self.sval(T_I64, self.ins(RaAddr, I64, vec[i64](), 0)))
         }
-        "__ld64_any", "__ld32_any" if self.cx.scope_prelude && len(args) == 1 => {
+        "__ld64_any", "__ld32_any", "__ld16_any" if self.cx.scope_prelude && len(args) == 1 => {
+            return Some(self.builtin_rt_low(name, args))
+        }
+        "__st64_any", "__st32_any", "__st16_any" if self.cx.scope_prelude && len(args) == 2 => {
             return Some(self.builtin_rt_low(name, args))
         }
         "__fresh" if self.cx.scope_prelude && len(args) == 1 => {
@@ -1825,17 +1829,31 @@ priv fn builtin_cast(self: *Fx, targs: Opt[[]i64], args: []Expr, pos: Pos) -> Va
 
 priv fn builtin_rt_low(self: *Fx, name: str, args: []Expr) -> Val {
     match name {
-        "__ld64_any", "__ld32_any" => {
-            // (library only: a u64 / u32 load of memory that may have been written as any
-            // type, alias class "any" like a byte's: see "bytes, a word at a time")
+        "__ld64_any", "__ld32_any", "__ld16_any", "__st64_any", "__st32_any", "__st16_any" => {
+            // (library only: a u64 / u32 / u16 load or store at an address that may be
+            // unaligned, of memory that may have been written or be read as any type: alias
+            // class "any" like a byte's. See "bytes, a word at a time" and "byte order" in the
+            // prelude)
             v := self.expr(&args[0], Some(T_I64))
             v = self.coerce(v, T_I64, args[0].pos)
             if v.ty == T_ERR {
                 return val_err()
             }
-            wide := name == "__ld64_any"
-            l := self.load_raw(self.scalar(v), if wide { I64 } else { I32 }, 0)
-            return self.sval(if wide { T_U64 } else { T_U32 }, l)
+            it, ut := match name[4] {
+                '6' => (I64, T_U64)
+                '3' => (I32, T_U32)
+                _ => (I16, T_U16)
+            }
+            if name[2] == 'l' {
+                return self.sval(ut, self.load_raw(self.scalar(v), it, 0))
+            }
+            x := self.expr(&args[1], Some(ut))
+            x = self.coerce(x, ut, args[1].pos)
+            if x.ty == T_ERR {
+                return val_err()
+            }
+            self.store_raw(self.scalar(v), self.scalar(x), it, 0)
+            return val_unit()
         }
         "__fresh" => {
             // (library only: the allocator's result, an object of its own, see Op.Fresh)
@@ -1909,8 +1927,12 @@ priv fn builtin_mem(self: *Fx, name: str, targs: Opt[[]i64], args: []Expr, pos: 
                     return self.sval(pt, v.v)
                 }
                 Err => return val_err()
+                Ptr(_) => {
+                    self.err(pos, fmt("`ptr` needs a slice or array, and this argument already is a pointer (", self.tyname(v.ty), "): pass it without `ptr`"))
+                    return val_err()
+                }
                 _ => {
-                    self.err(pos, "`ptr` needs a slice or array")
+                    self.err(pos, fmt("`ptr` needs a slice or array, not ", self.tyname(v.ty)))
                     return val_err()
                 }
             }

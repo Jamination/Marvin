@@ -1,0 +1,19 @@
+// RFC 7748 section 5.2: X25519 iterated 1,000 times (k = X25519(k, u), u = the old k, from
+// k = u = 9), with the value after one iteration on the way
+use std.crypto
+
+fn main() {
+    k: [32]u8
+    k[0] = 9
+    u := k
+    for i in 1..=1000 {
+        r, ok := x25519(k, u)
+        assert ok
+        u = k
+        k = r
+        if i == 1 {
+            print(1, hex_encode(k[..]))
+        }
+    }
+    print(1000, hex_encode(k[..]))
+}

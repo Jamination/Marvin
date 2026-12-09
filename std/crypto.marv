@@ -1,5 +1,7 @@
-// std.crypto: SHA-256, HMAC-SHA256, constant-time comparison, Hex and Base64 codecs, and
-// OS cryptographic random bytes. `use std.crypto`.
+// std.crypto: SHA-256, HMAC-SHA256 (also with a precomputed key), HKDF-SHA256,
+// PBKDF2-HMAC-SHA256, X25519, ChaCha20, Poly1305 and the ChaCha20-Poly1305 AEAD, constant-time
+// comparison, secure_wipe, Hex and Base64 codecs, and OS cryptographic random bytes.
+// `use std.crypto`. Constant time: no branch and no table index depends on a secret.
 // Pure Marvin with zero libc dependency on Linux (uses getrandom syscall directly).
 
 // ---------- SHA-256 (FIPS 180-4) ----------
@@ -196,6 +198,789 @@ noinline fn const_time_eq(a: []u8, b: []u8) -> bool {
         diff |= a[i] ^ b[i]
     }
     return diff == 0
+}
+
+// Overwrites `s` with zeros. The stores always happen: the function is never inlined, writes
+// through its parameter (memory its caller can still read) and ends with a fence, so neither
+// the optimiser nor the processor drops or delays them. For keys and other secrets before their
+// memory is released or reused.
+noinline fn secure_wipe(s: []u8) {
+    if len(s) > 0 {
+        memfill(ptr(s), 0, len(s))
+    }
+    atomic_fence()
+}
+
+// ---------- precomputed HMAC-SHA256 keys ----------
+
+// The hash states of HMAC-SHA256 after its key's two padded blocks: one key used for many
+// messages (PBKDF2, HKDF, a protocol's MACs) costs two SHA-256 blocks less per message.
+struct HmacKey {
+    inner: Sha256
+    outer: Sha256
+}
+
+// An HMAC-SHA256 computation in progress (hmac_sha256_new, _update, _final).
+struct HmacSha256 {
+    inner: Sha256
+    outer: Sha256
+}
+
+// The precomputed HMAC-SHA256 state of `key` (a key longer than 64 bytes is hashed first).
+fn hmac_sha256_key(key: []u8) -> HmacKey {
+    k: [64]u8
+    if len(key) > 64 {
+        d := sha256(key)
+        copy(k[..32], d[..])
+        secure_wipe(d[..])
+    } else {
+        copy(k[..len(key)], key)
+    }
+    pad: [64]u8
+    for i in 0..64 {
+        pad[i] = k[i] ^ 0x36
+    }
+    hk: HmacKey
+    hk.inner = sha256_new()
+    sha256_update(&hk.inner, pad[..])
+    for i in 0..64 {
+        pad[i] = k[i] ^ 0x5c
+    }
+    hk.outer = sha256_new()
+    sha256_update(&hk.outer, pad[..])
+    secure_wipe(k[..])
+    secure_wipe(pad[..])
+    return hk
+}
+
+// HMAC-SHA256 of `msg` under a precomputed key: the same as hmac_sha256(key, msg).
+fn hmac_sha256_with(k: *HmacKey, msg: []u8) -> [32]u8 {
+    h := hmac_sha256_new(k)
+    hmac_sha256_update(&h, msg)
+    return hmac_sha256_final(&h)
+}
+
+// Starts an HMAC-SHA256 of a message given in pieces under a precomputed key.
+fn hmac_sha256_new(k: *HmacKey) -> HmacSha256 {
+    return HmacSha256{inner: k.inner, outer: k.outer}
+}
+
+// Feeds more bytes of the message.
+fn hmac_sha256_update(h: *HmacSha256, data: []u8) {
+    sha256_update(&h.inner, data)
+}
+
+// The 32-byte HMAC-SHA256 of everything fed to `h`.
+fn hmac_sha256_final(h: *HmacSha256) -> [32]u8 {
+    d := sha256_final(&h.inner)
+    sha256_update(&h.outer, d[..])
+    return sha256_final(&h.outer)
+}
+
+// ---------- HKDF-SHA256 (RFC 5869) ----------
+
+// HKDF-Extract: the pseudorandom key HMAC-SHA256(salt, ikm). An empty salt means 32 zero bytes
+// (the same key to HMAC).
+fn hkdf_sha256_extract(salt: []u8, ikm: []u8) -> [32]u8 {
+    return hmac_sha256(salt, ikm)
+}
+
+// HKDF-Expand: fills `out` (at most 255 * 32 = 8160 bytes) from the pseudorandom key `prk` and
+// `info`. False, and nothing written, if `out` is longer.
+fn hkdf_sha256_expand(prk: []u8, info: []u8, out: []u8) -> bool {
+    n := len(out)
+    if n > 255 * 32 {
+        return false
+    }
+    hk := hmac_sha256_key(prk)
+    t: [32]u8
+    at := 0
+    i := 1
+    while at < n {
+        h := hmac_sha256_new(&hk)
+        if at > 0 {
+            hmac_sha256_update(&h, t[..])
+        }
+        hmac_sha256_update(&h, info)
+        c := [1]u8{u8(i)}
+        hmac_sha256_update(&h, c[..])
+        t = hmac_sha256_final(&h)
+        take := min(32, n - at)
+        copy(out[at..at + take], t[..take])
+        at += take
+        i += 1
+    }
+    secure_wipe(t[..])
+    return true
+}
+
+// HKDF-SHA256 in one step: extract, then expand into `out` (false: longer than 8160 bytes).
+fn hkdf_sha256(salt: []u8, ikm: []u8, info: []u8, out: []u8) -> bool {
+    prk := hkdf_sha256_extract(salt, ikm)
+    ok := hkdf_sha256_expand(prk[..], info, out)
+    secure_wipe(prk[..])
+    return ok
+}
+
+// ---------- PBKDF2-HMAC-SHA256 (RFC 8018 section 5.2) ----------
+
+// Fills `out` with the key derived from `password` and `salt` in `iterations` rounds (at least
+// 1: else an assertion failure). Each round costs two SHA-256 blocks (a precomputed key).
+fn pbkdf2_sha256(password: []u8, salt: []u8, iterations: i64, out: []u8) {
+    assert iterations >= 1, "pbkdf2_sha256: at least one iteration"
+    hk := hmac_sha256_key(password)
+    blocks := (len(out) + 31) / 32
+    for bi in 1..=blocks {
+        idx: [4]u8
+        store_be32(idx[..], 0, u32(bi))
+        h := hmac_sha256_new(&hk)
+        hmac_sha256_update(&h, salt)
+        hmac_sha256_update(&h, idx[..])
+        u := hmac_sha256_final(&h)
+        t := u
+        for _ in 1..iterations {
+            u = hmac_sha256_with(&hk, u[..])
+            for k in 0..32 {
+                t[k] ^= u[k]
+            }
+        }
+        at := (bi - 1) * 32
+        take := min(32, len(out) - at)
+        copy(out[at..at + take], t[..take])
+        secure_wipe(t[..])
+        secure_wipe(u[..])
+    }
+    hz := cast[[]u8](mkslice[HmacKey](&hk, 1))
+    secure_wipe(hz)
+}
+
+// ---------- X25519 (RFC 7748) ----------
+// A field element is 5 limbs of 51 bits (value = sum v[i] * 2^(51 i), mod p = 2^255 - 19).
+// "Tight" limbs are below 2^51 + 2^13; every function below takes and returns tight limbs, so a
+// product of two limbs times 19 stays below 2^107 and five of them below 2^110: the 128-bit
+// sums (two u64 halves, mul_wide and addc) never overflow. Constant time: the ladder swaps with
+// a mask, no branch or table index depends on a secret.
+
+priv const M51: u64 = 0x7FFFFFFFFFFFF
+
+// (lo, hi) + a * b as 128 bits
+priv inline fn mac(lo: u64, hi: u64, a: u64, b: u64) -> (u64, u64) {
+    pl, ph := mul_wide(a, b)
+    l, c := addc(lo, pl, 0)
+    return (l, hi + ph + c)
+}
+
+priv inline fn shr51(lo: u64, hi: u64) -> u64 {
+    return (lo >> 51) | (hi << 13)
+}
+
+priv fn fe_carry(a: [5]u64) -> [5]u64 {
+    r := a
+    c := r[0] >> 51
+    r[0] &= M51
+    r[1] += c
+    c = r[1] >> 51
+    r[1] &= M51
+    r[2] += c
+    c = r[2] >> 51
+    r[2] &= M51
+    r[3] += c
+    c = r[3] >> 51
+    r[3] &= M51
+    r[4] += c
+    c = r[4] >> 51
+    r[4] &= M51
+    r[0] += c * 19
+    return r
+}
+
+priv fn fe_add(a: [5]u64, b: [5]u64) -> [5]u64 {
+    r: [5]u64
+    for i in 0..5 {
+        r[i] = a[i] + b[i]
+    }
+    return fe_carry(r)
+}
+
+// a - b + 2p (2p in limbs: 2^52 - 38, then 2^52 - 2), so no limb goes below zero
+priv fn fe_sub(a: [5]u64, b: [5]u64) -> [5]u64 {
+    r: [5]u64
+    r[0] = a[0] + 0xFFFFFFFFFFFDA - b[0]
+    for i in 1..5 {
+        r[i] = a[i] + 0xFFFFFFFFFFFFE - b[i]
+    }
+    return fe_carry(r)
+}
+
+priv fn fe_mul(a: [5]u64, b: [5]u64) -> [5]u64 {
+    b1 := b[1] * 19
+    b2 := b[2] * 19
+    b3 := b[3] * 19
+    b4 := b[4] * 19
+    l0, h0 := mul_wide(a[0], b[0])
+    l0, h0 = mac(l0, h0, a[1], b4)
+    l0, h0 = mac(l0, h0, a[2], b3)
+    l0, h0 = mac(l0, h0, a[3], b2)
+    l0, h0 = mac(l0, h0, a[4], b1)
+    l1, h1 := mul_wide(a[0], b[1])
+    l1, h1 = mac(l1, h1, a[1], b[0])
+    l1, h1 = mac(l1, h1, a[2], b4)
+    l1, h1 = mac(l1, h1, a[3], b3)
+    l1, h1 = mac(l1, h1, a[4], b2)
+    l2, h2 := mul_wide(a[0], b[2])
+    l2, h2 = mac(l2, h2, a[1], b[1])
+    l2, h2 = mac(l2, h2, a[2], b[0])
+    l2, h2 = mac(l2, h2, a[3], b4)
+    l2, h2 = mac(l2, h2, a[4], b3)
+    l3, h3 := mul_wide(a[0], b[3])
+    l3, h3 = mac(l3, h3, a[1], b[2])
+    l3, h3 = mac(l3, h3, a[2], b[1])
+    l3, h3 = mac(l3, h3, a[3], b[0])
+    l3, h3 = mac(l3, h3, a[4], b4)
+    l4, h4 := mul_wide(a[0], b[4])
+    l4, h4 = mac(l4, h4, a[1], b[3])
+    l4, h4 = mac(l4, h4, a[2], b[2])
+    l4, h4 = mac(l4, h4, a[3], b[1])
+    l4, h4 = mac(l4, h4, a[4], b[0])
+    r: [5]u64
+    r[0] = l0 & M51
+    l1, h1 = mac(l1, h1, shr51(l0, h0), 1)
+    r[1] = l1 & M51
+    l2, h2 = mac(l2, h2, shr51(l1, h1), 1)
+    r[2] = l2 & M51
+    l3, h3 = mac(l3, h3, shr51(l2, h2), 1)
+    r[3] = l3 & M51
+    l4, h4 = mac(l4, h4, shr51(l3, h3), 1)
+    r[4] = l4 & M51
+    r[0] += shr51(l4, h4) * 19 // < 2^58 * 19 + 2^51: fits
+    c := r[0] >> 51
+    r[0] &= M51
+    r[1] += c
+    return r
+}
+
+priv fn fe_sqn(a: [5]u64, n: i64) -> [5]u64 {
+    r := a
+    for _ in 0..n {
+        r = fe_mul(r, r)
+    }
+    return r
+}
+
+// a^(p - 2) = 1 / a (0 for 0): 254 squarings and 11 products
+priv fn fe_invert(z: [5]u64) -> [5]u64 {
+    z2 := fe_mul(z, z)
+    z9 := fe_mul(fe_sqn(z2, 2), z)
+    z11 := fe_mul(z9, z2)
+    z_5_0 := fe_mul(fe_mul(z11, z11), z9)
+    z_10_0 := fe_mul(fe_sqn(z_5_0, 5), z_5_0)
+    z_20_0 := fe_mul(fe_sqn(z_10_0, 10), z_10_0)
+    z_40_0 := fe_mul(fe_sqn(z_20_0, 20), z_20_0)
+    z_50_0 := fe_mul(fe_sqn(z_40_0, 10), z_10_0)
+    z_100_0 := fe_mul(fe_sqn(z_50_0, 50), z_50_0)
+    z_200_0 := fe_mul(fe_sqn(z_100_0, 100), z_100_0)
+    z_250_0 := fe_mul(fe_sqn(z_200_0, 50), z_50_0)
+    return fe_mul(fe_sqn(z_250_0, 5), z11)
+}
+
+// 32 bytes little-endian; the top bit is ignored (RFC 7748 section 5)
+priv fn fe_from_bytes(b: [32]u8) -> [5]u64 {
+    w0 := load_le64(b[..], 0)
+    w1 := load_le64(b[..], 8)
+    w2 := load_le64(b[..], 16)
+    w3 := load_le64(b[..], 24)
+    r: [5]u64
+    r[0] = w0 & M51
+    r[1] = ((w0 >> 51) | (w1 << 13)) & M51
+    r[2] = ((w1 >> 38) | (w2 << 26)) & M51
+    r[3] = ((w2 >> 25) | (w3 << 39)) & M51
+    r[4] = (w3 >> 12) & M51
+    return r
+}
+
+// the canonical encoding (fully reduced below p)
+priv fn fe_to_bytes(a: [5]u64) -> [32]u8 {
+    h := fe_carry(fe_carry(a))
+    // q = 1 if h >= p (h + 19 reaches 2^255), else 0
+    q := (h[0] + 19) >> 51
+    q = (h[1] + q) >> 51
+    q = (h[2] + q) >> 51
+    q = (h[3] + q) >> 51
+    q = (h[4] + q) >> 51
+    h[0] += 19 * q
+    c := h[0] >> 51
+    h[0] &= M51
+    h[1] += c
+    c = h[1] >> 51
+    h[1] &= M51
+    h[2] += c
+    c = h[2] >> 51
+    h[2] &= M51
+    h[3] += c
+    c = h[3] >> 51
+    h[3] &= M51
+    h[4] += c
+    h[4] &= M51 // drops the 2^255 of h + 19 - p
+    out: [32]u8
+    store_le64(out[..], 0, h[0] | (h[1] << 51))
+    store_le64(out[..], 8, (h[1] >> 13) | (h[2] << 38))
+    store_le64(out[..], 16, (h[2] >> 26) | (h[3] << 25))
+    store_le64(out[..], 24, (h[3] >> 39) | (h[4] << 12))
+    return out
+}
+
+// swaps a and b when swap is 1, leaves them when 0: the same instructions either way
+priv fn fe_cswap(a: *[5]u64, b: *[5]u64, swap: u64) {
+    mask := 0 - swap
+    for i in 0..5 {
+        d := mask & (a[i] ^ b[i])
+        a[i] ^= d
+        b[i] ^= d
+    }
+}
+
+priv const A24 = [5]u64{121665, 0, 0, 0, 0}
+
+// the function X25519(k, u) of RFC 7748 section 5 (k clamped, u's top bit ignored)
+priv fn x25519_raw(scalar: [32]u8, u: [32]u8) -> [32]u8 {
+    k := scalar
+    k[0] &= 248
+    k[31] &= 127
+    k[31] |= 64
+    x1 := fe_from_bytes(u)
+    x2 := [5]u64{1, 0, 0, 0, 0}
+    z2: [5]u64
+    x3 := x1
+    z3 := [5]u64{1, 0, 0, 0, 0}
+    swap: u64 = 0
+    for t in 254..=0 by -1 {
+        kt := u64((k[t >> 3] >> u8(t & 7)) & 1)
+        swap ^= kt
+        fe_cswap(&x2, &x3, swap)
+        fe_cswap(&z2, &z3, swap)
+        swap = kt
+        a := fe_add(x2, z2)
+        aa := fe_mul(a, a)
+        b := fe_sub(x2, z2)
+        bb := fe_mul(b, b)
+        e := fe_sub(aa, bb)
+        c := fe_add(x3, z3)
+        d := fe_sub(x3, z3)
+        da := fe_mul(d, a)
+        cb := fe_mul(c, b)
+        s := fe_add(da, cb)
+        x3 = fe_mul(s, s)
+        df := fe_sub(da, cb)
+        z3 = fe_mul(x1, fe_mul(df, df))
+        x2 = fe_mul(aa, bb)
+        z2 = fe_mul(e, fe_add(aa, fe_mul(A24, e)))
+    }
+    fe_cswap(&x2, &x3, swap)
+    fe_cswap(&z2, &z3, swap)
+    secure_wipe(k[..])
+    return fe_to_bytes(fe_mul(x2, fe_invert(z2)))
+}
+
+// The shared secret of our private key and their public key: X25519 of RFC 7748 (the private
+// key clamped, the public key's top bit ignored). False when the result is all zeros (their key
+// is of small order, so the secret is not secret: RFC 7748 section 6.1); refuse the exchange then.
+fn x25519(private: [32]u8, public: [32]u8) -> ([32]u8, bool) {
+    s := x25519_raw(private, public)
+    acc: u8 = 0
+    for x in s {
+        acc |= x
+    }
+    return (s, (((u32(acc) - 1) >> 8) & 1) == 0)
+}
+
+// The public key of a private key (X25519 with the base point 9).
+fn x25519_public(private: [32]u8) -> [32]u8 {
+    base: [32]u8
+    base[0] = 9
+    return x25519_raw(private, base)
+}
+
+// A new private key: 32 bytes from the operating system's random numbers (false: none).
+fn x25519_keygen() -> ([32]u8, bool) {
+    k: [32]u8
+    ok := random_bytes(k[..])
+    return (k, ok)
+}
+
+// ---------- ChaCha20 (RFC 8439 section 2.4) ----------
+
+priv inline fn qr(a: u32, b: u32, c: u32, d: u32) -> (u32, u32, u32, u32) {
+    a2 := a + b
+    d2 := rotl(d ^ a2, 16)
+    c2 := c + d2
+    b2 := rotl(b ^ c2, 12)
+    a3 := a2 + b2
+    d3 := rotl(d2 ^ a3, 8)
+    c3 := c2 + d3
+    b3 := rotl(b2 ^ c3, 7)
+    return (a3, b3, c3, d3)
+}
+
+// the input words of a 32-byte key and a 12-byte nonce (the counter word is set per block)
+priv fn cha_state(key: []u8, nonce: []u8) -> [16]u32 {
+    assert len(key) == 32, "chacha20: the key is 32 bytes"
+    assert len(nonce) == 12, "chacha20: the nonce is 12 bytes"
+    s: [16]u32
+    s[0] = 0x61707865
+    s[1] = 0x3320646e
+    s[2] = 0x79622d32
+    s[3] = 0x6b206574
+    for i in 0..8 {
+        s[4 + i] = load_le32(key, i * 4)
+    }
+    s[13] = load_le32(nonce, 0)
+    s[14] = load_le32(nonce, 4)
+    s[15] = load_le32(nonce, 8)
+    return s
+}
+
+// the 64 bytes of key stream of block `counter`
+priv fn cha_block(st: *[16]u32, counter: u32, out: []u8) {
+    s := *st
+    s[12] = counter
+    x0 := s[0]
+    x1 := s[1]
+    x2 := s[2]
+    x3 := s[3]
+    x4 := s[4]
+    x5 := s[5]
+    x6 := s[6]
+    x7 := s[7]
+    x8 := s[8]
+    x9 := s[9]
+    x10 := s[10]
+    x11 := s[11]
+    x12 := s[12]
+    x13 := s[13]
+    x14 := s[14]
+    x15 := s[15]
+    for _ in 0..10 {
+        x0, x4, x8, x12 = qr(x0, x4, x8, x12)
+        x1, x5, x9, x13 = qr(x1, x5, x9, x13)
+        x2, x6, x10, x14 = qr(x2, x6, x10, x14)
+        x3, x7, x11, x15 = qr(x3, x7, x11, x15)
+        x0, x5, x10, x15 = qr(x0, x5, x10, x15)
+        x1, x6, x11, x12 = qr(x1, x6, x11, x12)
+        x2, x7, x8, x13 = qr(x2, x7, x8, x13)
+        x3, x4, x9, x14 = qr(x3, x4, x9, x14)
+    }
+    store_le32(out, 0, x0 + s[0])
+    store_le32(out, 4, x1 + s[1])
+    store_le32(out, 8, x2 + s[2])
+    store_le32(out, 12, x3 + s[3])
+    store_le32(out, 16, x4 + s[4])
+    store_le32(out, 20, x5 + s[5])
+    store_le32(out, 24, x6 + s[6])
+    store_le32(out, 28, x7 + s[7])
+    store_le32(out, 32, x8 + s[8])
+    store_le32(out, 36, x9 + s[9])
+    store_le32(out, 40, x10 + s[10])
+    store_le32(out, 44, x11 + s[11])
+    store_le32(out, 48, x12 + s[12])
+    store_le32(out, 52, x13 + s[13])
+    store_le32(out, 56, x14 + s[14])
+    store_le32(out, 60, x15 + s[15])
+}
+
+priv fn cha_xor(st: *[16]u32, counter: u32, data: []u8) {
+    n := len(data)
+    at := 0
+    ctr := counter
+    ks: [64]u8
+    while at < n {
+        cha_block(st, ctr, ks[..])
+        ctr += 1
+        if n - at >= 64 {
+            for i in 0..8 {
+                j := at + i * 8
+                store_le64(data, j, load_le64(data, j) ^ load_le64(ks[..], i * 8))
+            }
+            at += 64
+        } else {
+            for i in 0..n - at {
+                data[at + i] ^= ks[i]
+            }
+            at = n
+        }
+    }
+    secure_wipe(ks[..])
+}
+
+// XORs the ChaCha20 key stream of a 32-byte `key` and a 12-byte `nonce`, from block `counter`
+// on, into `data`: encrypts or decrypts it in place. One (key, nonce) pair encrypts at most
+// 2^32 blocks of 64 bytes (the counter wraps after that).
+fn chacha20_xor(key: []u8, nonce: []u8, counter: u32, data: []u8) {
+    st := cha_state(key, nonce)
+    cha_xor(&st, counter, data)
+    secure_wipe(cast[[]u8](st[..]))
+}
+
+// ---------- Poly1305 (RFC 8439 section 2.5): 5 limbs of 26 bits, products in u64 ----------
+
+// A Poly1305 computation in progress (poly1305_new, _update, _final).
+struct Poly1305 {
+    r: [5]u64
+    s: [4]u32 // the second half of the key, added at the end
+    h: [5]u64
+    buf: [16]u8
+    blen: i64
+}
+
+// Starts a Poly1305 MAC under a 32-byte one-time key (never use a key for two messages).
+fn poly1305_new(key: []u8) -> Poly1305 {
+    assert len(key) == 32, "poly1305: the key is 32 bytes"
+    p: Poly1305
+    p.r[0] = u64(load_le32(key, 0)) & 0x3ffffff
+    p.r[1] = u64(load_le32(key, 3) >> 2) & 0x3ffff03
+    p.r[2] = u64(load_le32(key, 6) >> 4) & 0x3ffc0ff
+    p.r[3] = u64(load_le32(key, 9) >> 6) & 0x3f03fff
+    p.r[4] = u64(load_le32(key, 12) >> 8) & 0x00fffff
+    for i in 0..4 {
+        p.s[i] = load_le32(key, 16 + i * 4)
+    }
+    return p
+}
+
+// adds the whole 16-byte blocks of m (hibit: 2^128 for a full block, 0 for the padded last one)
+priv fn poly_blocks(p: *Poly1305, m: []u8, hibit: u64) {
+    r0 := p.r[0]
+    r1 := p.r[1]
+    r2 := p.r[2]
+    r3 := p.r[3]
+    r4 := p.r[4]
+    s1 := r1 * 5
+    s2 := r2 * 5
+    s3 := r3 * 5
+    s4 := r4 * 5
+    h0 := p.h[0]
+    h1 := p.h[1]
+    h2 := p.h[2]
+    h3 := p.h[3]
+    h4 := p.h[4]
+    at := 0
+    while at + 16 <= len(m) {
+        t0 := u64(load_le32(m, at))
+        t1 := u64(load_le32(m, at + 4))
+        t2 := u64(load_le32(m, at + 8))
+        t3 := u64(load_le32(m, at + 12))
+        h0 += t0 & 0x3ffffff
+        h1 += ((t0 >> 26) | (t1 << 6)) & 0x3ffffff
+        h2 += ((t1 >> 20) | (t2 << 12)) & 0x3ffffff
+        h3 += ((t2 >> 14) | (t3 << 18)) & 0x3ffffff
+        h4 += (t3 >> 8) | hibit
+        d0 := h0 * r0 + h1 * s4 + h2 * s3 + h3 * s2 + h4 * s1
+        d1 := h0 * r1 + h1 * r0 + h2 * s4 + h3 * s3 + h4 * s2
+        d2 := h0 * r2 + h1 * r1 + h2 * r0 + h3 * s4 + h4 * s3
+        d3 := h0 * r3 + h1 * r2 + h2 * r1 + h3 * r0 + h4 * s4
+        d4 := h0 * r4 + h1 * r3 + h2 * r2 + h3 * r1 + h4 * r0
+        c := d0 >> 26
+        h0 = d0 & 0x3ffffff
+        d1 += c
+        c = d1 >> 26
+        h1 = d1 & 0x3ffffff
+        d2 += c
+        c = d2 >> 26
+        h2 = d2 & 0x3ffffff
+        d3 += c
+        c = d3 >> 26
+        h3 = d3 & 0x3ffffff
+        d4 += c
+        c = d4 >> 26
+        h4 = d4 & 0x3ffffff
+        h0 += c * 5
+        c = h0 >> 26
+        h0 &= 0x3ffffff
+        h1 += c
+        at += 16
+    }
+    p.h[0] = h0
+    p.h[1] = h1
+    p.h[2] = h2
+    p.h[3] = h3
+    p.h[4] = h4
+}
+
+// Feeds more bytes of the message.
+fn poly1305_update(p: *Poly1305, data: []u8) {
+    at := 0
+    if p.blen > 0 {
+        take := min(16 - p.blen, len(data))
+        copy(p.buf[p.blen..p.blen + take], data[..take])
+        p.blen += take
+        at = take
+        if p.blen < 16 {
+            return
+        }
+        poly_blocks(p, p.buf[..], 1 << 24)
+        p.blen = 0
+    }
+    whole := (len(data) - at) & ~15
+    if whole > 0 {
+        poly_blocks(p, data[at..at + whole], 1 << 24)
+    }
+    at += whole
+    if at < len(data) {
+        copy(p.buf[..len(data) - at], data[at..])
+        p.blen = len(data) - at
+    }
+}
+
+// The 16-byte tag of everything fed to `p`; `p` is wiped.
+fn poly1305_final(p: *Poly1305) -> [16]u8 {
+    if p.blen > 0 {
+        // the last partial block: a 1 after it, zeros up to 16, no 2^128
+        b: [16]u8
+        copy(b[..p.blen], p.buf[..p.blen])
+        b[p.blen] = 1
+        poly_blocks(p, b[..], 0)
+        p.blen = 0
+    }
+    h0 := p.h[0]
+    h1 := p.h[1]
+    h2 := p.h[2]
+    h3 := p.h[3]
+    h4 := p.h[4]
+    c := h1 >> 26
+    h1 &= 0x3ffffff
+    h2 += c
+    c = h2 >> 26
+    h2 &= 0x3ffffff
+    h3 += c
+    c = h3 >> 26
+    h3 &= 0x3ffffff
+    h4 += c
+    c = h4 >> 26
+    h4 &= 0x3ffffff
+    h0 += c * 5
+    c = h0 >> 26
+    h0 &= 0x3ffffff
+    h1 += c
+    // g = h - p = h + 5 - 2^130; keep g if it did not go below zero
+    g0 := h0 + 5
+    c = g0 >> 26
+    g0 &= 0x3ffffff
+    g1 := h1 + c
+    c = g1 >> 26
+    g1 &= 0x3ffffff
+    g2 := h2 + c
+    c = g2 >> 26
+    g2 &= 0x3ffffff
+    g3 := h3 + c
+    c = g3 >> 26
+    g3 &= 0x3ffffff
+    g4 := h4 + c - (1 << 26)
+    mask := (g4 >> 63) - 1 // all ones: g >= 0 (take g); zero: take h
+    g4 &= 0x3ffffff
+    h0 = (h0 & ~mask) | (g0 & mask)
+    h1 = (h1 & ~mask) | (g1 & mask)
+    h2 = (h2 & ~mask) | (g2 & mask)
+    h3 = (h3 & ~mask) | (g3 & mask)
+    h4 = (h4 & ~mask) | (g4 & mask)
+    // h mod 2^128 in four words, plus s
+    w0 := (h0 | (h1 << 26)) & 0xffffffff
+    w1 := ((h1 >> 6) | (h2 << 20)) & 0xffffffff
+    w2 := ((h2 >> 12) | (h3 << 14)) & 0xffffffff
+    w3 := ((h3 >> 18) | (h4 << 8)) & 0xffffffff
+    out: [16]u8
+    f := w0 + u64(p.s[0])
+    store_le32(out[..], 0, u32(f & 0xffffffff))
+    f = w1 + u64(p.s[1]) + (f >> 32)
+    store_le32(out[..], 4, u32(f & 0xffffffff))
+    f = w2 + u64(p.s[2]) + (f >> 32)
+    store_le32(out[..], 8, u32(f & 0xffffffff))
+    f = w3 + u64(p.s[3]) + (f >> 32)
+    store_le32(out[..], 12, u32(f & 0xffffffff))
+    secure_wipe(cast[[]u8](mkslice[Poly1305](p, 1)))
+    return out
+}
+
+// The 16-byte Poly1305 tag of `msg` under a 32-byte one-time `key`.
+fn poly1305(key: []u8, msg: []u8) -> [16]u8 {
+    p := poly1305_new(key)
+    poly1305_update(&p, msg)
+    return poly1305_final(&p)
+}
+
+// ---------- ChaCha20-Poly1305 AEAD (RFC 8439 section 2.8) ----------
+
+priv const ZEROS16 = [16]u8{}
+
+priv fn aead_tag(st: *[16]u32, ad: []u8, ct: []u8) -> [16]u8 {
+    blk: [64]u8
+    cha_block(st, 0, blk[..])
+    p := poly1305_new(blk[..32])
+    secure_wipe(blk[..])
+    poly1305_update(&p, ad)
+    if len(ad) & 15 != 0 {
+        poly1305_update(&p, ZEROS16[..16 - (len(ad) & 15)])
+    }
+    poly1305_update(&p, ct)
+    if len(ct) & 15 != 0 {
+        poly1305_update(&p, ZEROS16[..16 - (len(ct) & 15)])
+    }
+    lens: [16]u8
+    store_le64(lens[..], 0, u64(len(ad)))
+    store_le64(lens[..], 8, u64(len(ct)))
+    poly1305_update(&p, lens[..])
+    return poly1305_final(&p)
+}
+
+// Encrypts `buf` in place under a 32-byte `key` and a 12-byte `nonce` (never twice the same
+// nonce with one key), and writes the 16-byte tag over `ad` (data sent in clear, may be empty)
+// and the ciphertext into `tag`.
+fn chacha20_poly1305_seal(key: []u8, nonce: []u8, ad: []u8, buf: []u8, tag: []u8) {
+    assert len(tag) == 16, "chacha20_poly1305_seal: the tag is 16 bytes"
+    st := cha_state(key, nonce)
+    cha_xor(&st, 1, buf)
+    t := aead_tag(&st, ad, buf)
+    secure_wipe(cast[[]u8](st[..]))
+    copy(tag, t[..])
+}
+
+// Checks the 16-byte `tag` over `ad` and the ciphertext `buf` (compared in constant time) and
+// only then decrypts `buf` in place. False, and `buf` unchanged, if the tag is wrong (anything
+// was changed, or another key, nonce or `ad` is used) or not 16 bytes long.
+fn chacha20_poly1305_open(key: []u8, nonce: []u8, ad: []u8, buf: []u8, tag: []u8) -> bool {
+    if len(tag) != 16 {
+        return false
+    }
+    st := cha_state(key, nonce)
+    t := aead_tag(&st, ad, buf)
+    ok := const_time_eq(t[..], tag)
+    if ok {
+        cha_xor(&st, 1, buf)
+    }
+    secure_wipe(cast[[]u8](st[..]))
+    return ok
+}
+
+// The ciphertext of `plain` followed by its 16-byte tag, in new memory.
+fn chacha20_poly1305_encrypt(key: []u8, nonce: []u8, ad: []u8, plain: []u8) -> []u8 {
+    n := len(plain)
+    out := alloc[u8](n + 16)
+    copy(out, plain)
+    chacha20_poly1305_seal(key, nonce, ad, out[..n], out[n..])
+    return out
+}
+
+// The plaintext of `sealed` (ciphertext and tag, as chacha20_poly1305_encrypt makes it) in new
+// memory, and true; (nil, false) if it is shorter than a tag or does not verify.
+fn chacha20_poly1305_decrypt(key: []u8, nonce: []u8, ad: []u8, sealed: []u8) -> ([]u8, bool) {
+    if len(sealed) < 16 {
+        return (nil, false)
+    }
+    n := len(sealed) - 16
+    out := clone(sealed[..n])
+    if !chacha20_poly1305_open(key, nonce, ad, out, sealed[n..]) {
+        secure_wipe(out)
+        return (nil, false)
+    }
+    return (out, true)
 }
 
 // ---------- Hex encoding ----------

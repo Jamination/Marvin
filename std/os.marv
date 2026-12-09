@@ -166,6 +166,7 @@ fn try_wait(p: Process) -> (i64, bool) {
             return (-1, true)
         }
         if st == -2 {
+            __io_result(0)
             return (0, false)
         }
         ended(p.state, st)
@@ -336,6 +337,19 @@ fn __at_thread_join(t: *Thread, at: str) {
 // were started (a thread a C library created gets the next one when it first needs one)
 fn thread_id() -> i64 {
     return __thread_id()
+}
+
+// Sets the priority of the calling thread as a nice value, -20 (most favoured) to 19 (least),
+// 0 the default: a background thread (saving, compressing) with 10 leaves the CPU to the
+// others when they need it. Linux: the thread's own nice value (raising it, below the
+// current one, needs a privilege: false, io_error() 1 or 13); Windows: one of the thread
+// priorities, highest (-15 and below), above normal (-5), normal (-4 to 4), below normal (5),
+// lowest (15 and above). macOS: not supported (false, io_error() 38). false on failure.
+fn thread_set_priority(nice: i64) -> bool {
+    if nice < -20 || nice > 19 {
+        return __io_result(-22) == 0
+    }
+    return __io_result(__os_thread_priority(nice)) == 0
 }
 
 // the number of CPUs this process may run on (Linux: its affinity mask)
@@ -515,6 +529,7 @@ fn wait(p: Process, timeout_ns: i64) -> (i64, bool) {
             return (-1, true)
         }
         if st == -2 {
+            __io_result(0)
             return (0, false)
         }
         ended(p.state, st)

@@ -1,0 +1,106 @@
+// A carry taken from an add (`u64(s < a)` with s = a + x: zero c; add; setc c) while every
+// register is in use: the register of the carry was once given to the sum too, so the setc
+// overwrote the sum's low byte (25 such sums in a 5 x 5 limb product, as in X25519).
+
+inline fn mac(lo: u64, hi: u64, a: u64, b: u64) -> (u64, u64) {
+    pl := a * b
+    ph := mulhi(a, b)
+    s := lo + pl
+    return (s, hi + ph + u64(s < lo))
+}
+
+// the same with the carry computed by bit operations only
+inline fn mac_ref(lo: u64, hi: u64, a: u64, b: u64) -> (u64, u64) {
+    pl := a * b
+    ph := mulhi(a, b)
+    s := lo + pl
+    c := ((lo & pl) | ((lo | pl) & ~s)) >> 63
+    return (s, hi + ph + c)
+}
+
+noinline fn product(a: [5]u64, b: [5]u64) -> [10]u64 {
+    r: [10]u64
+    for k in 0..5 {
+        l: u64 = 0
+        h: u64 = 0
+        for i in 0..5 {
+            j := (k - i + 5) % 5
+            l, h = mac(l, h, a[i], if j > k { b[j] * 19 } else { b[j] })
+        }
+        r[2 * k] = l
+        r[2 * k + 1] = h
+    }
+    return r
+}
+
+noinline fn product_unrolled(a: [5]u64, b: [5]u64) -> [10]u64 {
+    b1 := b[1] * 19
+    b2 := b[2] * 19
+    b3 := b[3] * 19
+    b4 := b[4] * 19
+    l0, h0 := mac(0, 0, a[0], b[0])
+    l0, h0 = mac(l0, h0, a[1], b4)
+    l0, h0 = mac(l0, h0, a[2], b3)
+    l0, h0 = mac(l0, h0, a[3], b2)
+    l0, h0 = mac(l0, h0, a[4], b1)
+    l1, h1 := mac(0, 0, a[0], b[1])
+    l1, h1 = mac(l1, h1, a[1], b[0])
+    l1, h1 = mac(l1, h1, a[2], b4)
+    l1, h1 = mac(l1, h1, a[3], b3)
+    l1, h1 = mac(l1, h1, a[4], b2)
+    l2, h2 := mac(0, 0, a[0], b[2])
+    l2, h2 = mac(l2, h2, a[1], b[1])
+    l2, h2 = mac(l2, h2, a[2], b[0])
+    l2, h2 = mac(l2, h2, a[3], b4)
+    l2, h2 = mac(l2, h2, a[4], b3)
+    l3, h3 := mac(0, 0, a[0], b[3])
+    l3, h3 = mac(l3, h3, a[1], b[2])
+    l3, h3 = mac(l3, h3, a[2], b[1])
+    l3, h3 = mac(l3, h3, a[3], b[0])
+    l3, h3 = mac(l3, h3, a[4], b4)
+    l4, h4 := mac(0, 0, a[0], b[4])
+    l4, h4 = mac(l4, h4, a[1], b[3])
+    l4, h4 = mac(l4, h4, a[2], b[2])
+    l4, h4 = mac(l4, h4, a[3], b[1])
+    l4, h4 = mac(l4, h4, a[4], b[0])
+    return [10]u64{l0, h0, l1, h1, l2, h2, l3, h3, l4, h4}
+}
+
+noinline fn product_ref(a: [5]u64, b: [5]u64) -> [10]u64 {
+    r: [10]u64
+    for k in 0..5 {
+        l: u64 = 0
+        h: u64 = 0
+        for i in 0..5 {
+            j := (k - i + 5) % 5
+            l, h = mac_ref(l, h, a[i], if j > k { b[j] * 19 } else { b[j] })
+        }
+        r[2 * k] = l
+        r[2 * k + 1] = h
+    }
+    return r
+}
+
+fn main() {
+    x: u64 = 0x9E3779B97F4A7C15
+    bad := 0
+    sum: u64 = 0
+    for n in 0..2000 {
+        a: [5]u64
+        b: [5]u64
+        for i in 0..5 {
+            x = x * 6364136223846793005 + 1442695040888963407
+            a[i] = x >> 13
+            x = x * 6364136223846793005 + 1442695040888963407
+            b[i] = x >> 13
+        }
+        want := product_ref(a, b)
+        if product(a, b) != want || product_unrolled(a, b) != want {
+            bad += 1
+        }
+        for w in want {
+            sum = sum * 31 + w
+        }
+    }
+    print("differences:", bad, "checksum:", hex(sum))
+}

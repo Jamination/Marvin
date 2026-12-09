@@ -1,0 +1,4 @@
+ptr_pointer.marv:5:13: error: `ptr` needs a slice or array, and this argument already is a pointer (*u8): pass it without `ptr`
+ptr_pointer.marv:6:13: error: `ptr` needs a slice or array, not i64
+ptr_pointer.marv:8:13: error: `ptr` needs a slice or array, not Map[i64, i64]
+3 error(s)

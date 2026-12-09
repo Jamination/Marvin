@@ -1,0 +1,64 @@
+// file_create_new (exclusive creation, permissions from the start, no symbolic link followed),
+// file_lock / file_unlock between two opens of one file, and thread_set_priority
+use std.asset
+use std.os
+
+const DIR = "build/test_file_lock"
+
+// (19: allowed whatever nice value the tests run with; a lower one may need a privilege)
+fn worker(level: i64) {
+    print("priority", level, thread_set_priority(level))
+}
+
+fn main() {
+    make_dir("build")
+    make_dir(DIR)
+    p := fmt(DIR, "/lock")
+    remove_file(p)
+    f1, ok1 := file_create_new(p, 0o600)
+    print("create_new:", ok1, file_write(&f1, "pid 1\n"))
+    _, again := file_create_new(p, 0o600)
+    print("again:", again, error_text(io_error()))
+    info, _ := file_info(p, false)
+    when TARGET_OS != Windows {
+        print("mode:", info.mode & 0o777 == 0o600)
+    } else {
+        print("mode:", true)
+    }
+    when TARGET_OS == Linux {
+        // a symbolic link, also one to nowhere, is not followed
+        link := fmt(DIR, "/link")
+        target := fmt(DIR, "/target")
+        remove_file(link)
+        remove_file(target)
+        syscall(88, cstr("target"), cstr(link))
+        _, via := file_create_new(link, 0o600)
+        print("through a link:", via, error_text(io_error()), file_exists(target))
+        remove_file(link)
+    } else {
+        print("through a link: false file exists false")
+    }
+    f2, ok2 := file_open(p)
+    print("second open:", ok2)
+    print("exclusive:", file_lock(&f1, true, false))
+    print("other exclusive:", file_lock(&f2, true, false), error_text(io_error()))
+    print("other shared:", file_lock(&f2, false, false), io_error())
+    print("unlock:", file_unlock(&f1))
+    print("other shared:", file_lock(&f2, false, false))
+    print("shared too:", file_lock(&f1, false, false))
+    print("exclusive while shared:", file_lock(&f1, true, false), io_error())
+    print("other unlocks:", file_unlock(&f2), file_unlock(&f2))
+    print("now exclusive:", file_lock(&f1, true, true))
+    file_close(&f1)
+    print("after close:", file_lock(&f2, true, false))
+    file_close(&f2)
+    nf: File
+    print("no file:", file_lock(&nf, true, false), io_error(), file_unlock(&nf))
+    remove_file(p)
+    remove_dir(DIR)
+    print("bad priority:", thread_set_priority(20), io_error())
+    t, ok := thread_spawn(worker, 19)
+    if ok {
+        thread_join(&t)
+    }
+}

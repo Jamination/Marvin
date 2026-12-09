@@ -1,0 +1,205 @@
+// std.rudp's datagram transform (cfg.seal / cfg.open) on the in-memory network: a toy cipher
+// (XOR with a key byte, and a 4-byte tag over the plain bytes) carries the handshake and the
+// data; rudp's datagrams make room for the tag (overhead), so a sealed datagram never exceeds
+// the MTU, also for fragmented messages; tampered and unsealed datagrams are dropped unread and
+// counted; an unsealed CONNECT gets no answer and no peer; a host without the transform cannot
+// connect to one with it.
+use std.rudp
+use std.net
+use "rudp/harness.marv"
+
+struct Toy {
+    key: u8
+    sealed: i64             // datagrams sealed
+    opened: i64
+    largest: i64            // the largest datagram on the wire
+    no_peer: i64            // datagrams sealed or opened without a peer (handshake)
+    last: [2048]u8          // the last datagram sealed
+    last_len: i64
+}
+
+fn tag(key: u8, d: []u8) -> u32 {
+    x: u32 = 0x811C9DC5 ^ u32(key)
+    for b in d {
+        x = (x ^ u32(b)) * 0x01000193
+    }
+    return x
+}
+
+fn toy_seal(ctx: *u8, to: Addr, p: *RudpPeer, plain: []u8, out: []u8) -> i64 {
+    t := cast[*Toy](ctx)
+    n := len(plain)
+    if n + 4 > len(out) {
+        return -1
+    }
+    for i in 0..n {
+        out[i] = plain[i] ^ t.key
+    }
+    store_be32(out, n, tag(t.key, plain))
+    t.sealed += 1
+    t.largest = max(t.largest, n + 4)
+    if p == nil {
+        t.no_peer += 1
+    }
+    copy(t.last[..], out[..n + 4])
+    t.last_len = n + 4
+    return n + 4
+}
+
+fn toy_open(ctx: *u8, from: Addr, p: *RudpPeer, wire: []u8, out: []u8) -> i64 {
+    t := cast[*Toy](ctx)
+    if len(wire) < 4 {
+        return -1
+    }
+    n := len(wire) - 4
+    for i in 0..n {
+        out[i] = wire[i] ^ t.key
+    }
+    if load_be32(wire, n) != tag(t.key, out[..n]) {
+        return -1
+    }
+    t.opened += 1
+    return n
+}
+
+struct Log {
+    connects: i64
+    disconnects: i64
+    received: Vec[i64]      // lengths
+    reliable: i64
+    ok: bool
+}
+
+fn on_event(l: *Log, h: *RudpHost, ev: *RudpEvent) {
+    match ev.kind {
+        RudpConnect => l.connects += 1
+        RudpDisconnect => l.disconnects += 1
+        RudpReceive => {
+            l.received.push(len(ev.data))
+            if ev.flags == RUDP_RELIABLE {
+                l.reliable += 1
+            }
+            for i in 0..len(ev.data) {
+                if ev.data[i] != u8(i * 7) {
+                    l.ok = false
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn sealed_cfg(t: *Toy, mtu: i64) -> RudpConfig {
+    c := rudp_config()
+    c.mtu = mtu
+    c.seal = toy_seal
+    c.open = toy_open
+    c.transform_ctx = cast[*u8](t)
+    c.overhead = 4
+    return c
+}
+
+fn pattern(n: i64) -> []u8 {
+    b := alloc[u8](n)
+    for i in 0..n {
+        b[i] = u8(i * 7)
+    }
+    return b
+}
+
+fn main() {
+    net := rudp_net(8)
+    net.keep = true
+    st := Toy{key: 0x5A}
+    ct := Toy{key: 0x5A}
+    srv := mk_host(net, 1, 7000, 4, 2, sealed_cfg(&st, 300))
+    ccfg := sealed_cfg(&ct, 300)
+    ccfg.refuse_incoming = true
+    cli := mk_host(net, 2, 0, 1, 2, ccfg)
+    sl := Log{ok: true}
+    cl := Log{ok: true}
+    p := rudp_connect(cli, srv.addr, 0)
+    for _ in 0..50 {
+        net.now += MS_NS
+        drain(srv, &sl, on_event)
+        drain(cli, &cl, on_event)
+    }
+    print("connected:", cl.connects, sl.connects, "mtu used:", p.mtu, "handshake sealed without a peer:", ct.no_peer > 0, st.no_peer > 0)
+    // small, single-datagram-sized and fragmented messages, reliable and unreliable
+    for n in []i64{0, 10, 300 - 4 - 29, 300 - 4 - 28, 2000, 9000} {
+        assert rudp_send(p, 0, RUDP_RELIABLE, pattern(n))
+        assert rudp_send(p, 1, RUDP_UNRELIABLE, pattern(min(n, 4000)))
+    }
+    for _ in 0..200 {
+        net.now += MS_NS
+        drain(srv, &sl, on_event)
+        drain(cli, &cl, on_event)
+    }
+    print("received:", sl.reliable, "reliable of 6,", sl.received.len - sl.reliable, "unreliable of 6 (dropped unsent:", p.stats.dropped, ") intact:", sl.ok, "largest on the wire:", max(st.largest, ct.largest), "<= 300:", max(st.largest, ct.largest) <= 300)
+    print("dropped by the network:", net.dropped, "refused:", srv.stats.open_failed, cli.stats.open_failed)
+    // a tampered copy of the last datagram the client sealed: dropped and counted
+    before := sl.received.len
+    bad := clone(ct.last[..ct.last_len])
+    bad[ct.last_len / 2] ^= 0x01
+    rudp_net_send(net, cli.addr, srv.addr, bad)
+    // an unsealed CONNECT (64 bytes, as rudp sends it) from a new address
+    stranger := ipv4(10, 0, 0, 9, 4444)
+    c: [64]u8
+    c[0] = 0x80
+    store_be32(c[..], 1, RUDP_PROTOCOL_ID)
+    store_be16(c[..], 5, RUDP_VERSION)
+    store_be16(c[..], 15, 1200)
+    c[17] = 2
+    rudp_net_send(net, stranger, srv.addr, c[..])
+    for _ in 0..20 {
+        net.now += MS_NS
+        drain(srv, &sl, on_event)
+        drain(cli, &cl, on_event)
+    }
+    answers := 0
+    buf: [2048]u8
+    loop {
+        ln, _, to := rudp_net_recv(net, buf[..])
+        if ln < 0 {
+            break
+        }
+        if to == stranger {
+            answers += 1
+        }
+    }
+    print("tampered and unsealed dropped:", srv.stats.open_failed, "answers to the stranger:", answers, "challenges:", srv.stats.challenges, "peers:", srv.stats.peers, "messages since:", sl.received.len - before)
+    // a host without the transform cannot connect to one with it
+    plain := mk_host(net, 3, 0, 1, 2, rudp_config())
+    pl := Log{ok: true}
+    q := rudp_connect(plain, srv.addr, 0)
+    for _ in 0..6000 {
+        net.now += MS_NS
+        drain(srv, &sl, on_event)
+        drain(plain, &pl, on_event)
+        drain(cli, &cl, on_event)
+    }
+    print("plain client: connects", pl.connects, "disconnects", pl.disconnects, "state", q.state, "server refused", srv.stats.open_failed, "peers", srv.stats.peers)
+    // the connection still works, and ends cleanly
+    assert rudp_send(p, 0, RUDP_RELIABLE, pattern(500))
+    rudp_disconnect(p, 7)
+    for _ in 0..100 {
+        net.now += MS_NS
+        drain(srv, &sl, on_event)
+        drain(cli, &cl, on_event)
+    }
+    print("end:", sl.received.len, sl.ok, cl.disconnects, sl.disconnects)
+    // a transform needs both functions and leaves rudp at least 256 bytes
+    bad1 := rudp_config()
+    bad1.seal = toy_seal
+    _, ok1 := rudp_host_create(any4(0), 1, 1, bad1)
+    bad2 := sealed_cfg(&st, 300)
+    bad2.overhead = 60
+    _, ok2 := rudp_host_create(any4(0), 1, 1, bad2)
+    bad3 := rudp_config()
+    bad3.overhead = 8
+    _, ok3 := rudp_host_create(any4(0), 1, 1, bad3)
+    print("bad configurations:", ok1, ok2, ok3, io_error())
+    rudp_host_destroy(cli)
+    rudp_host_destroy(plain)
+    rudp_host_destroy(srv)
+}

@@ -38,6 +38,7 @@ allocate from the arena in use (see [mem](mem.md)); wrap temporary work in
 | `remove_file(path: str) -> bool` | Deletes a file. |
 | `rename(from: str, to: str) -> bool` | Gives a file or directory another name or place on the same file system; an existing file `to` is replaced. |
 | `make_dir(path: str) -> bool` | Creates a directory and any missing parents; true if the directory exists afterwards (also when it existed before). |
+| `make_dir(path: str, perm: i64) -> bool` | The same; the directory itself gets the permission bits `perm` from its creation (less the umask: `0o700` only its owner enters), the parents the usual `0o755`. One that existed keeps its bits. Windows: no bits. |
 | `remove_dir(path: str) -> bool` | Deletes an empty directory. |
 | `list_dir(path: str) -> []str` | Names of the entries of a directory, without `.` and `..`, sorted by byte value (so the order is the same on every machine); empty if the directory cannot be read. Names only: join them with the directory to open them. |
 
@@ -57,9 +58,10 @@ be readable by others, and files that have to survive a crash.
 
 | Declaration | Description |
 |-------------|-------------|
-| `struct File { fd: i64, open: bool }` | An open file. The zero value is no file: every function then fails with `io_error()` 9. Copies are the same open file. |
+| `struct File { fd: i64, open: bool }` | An open file. The zero value is no file: every function then fails with `io_error()` 9. Copies are the same open file. `File{fd: d, open: true}` makes one of a descriptor (Windows: a handle) the program opened itself, a supported use: every function here then works on it, `file_close` closes it. |
 | `file_open(path: str) -> (File, bool)` | Opens a file for reading from its start. |
 | `file_create(path: str, perm: i64) -> (File, bool)` | Creates the file, or empties the one that is there, for writing. `perm` are its permission bits, in effect before the first byte is written: `0o600` only the owner reads and writes, `0o644` everybody reads. A new file gets them less the umask; a file that existed loses the bits that are not in `perm`. |
+| `file_create_new(path: str, perm: i64) -> (File, bool)` | Creates a new file for writing, with `perm` from the start, and fails (`io_error()` 17, "file exists") if anything has that name: a file, a directory or a symbolic link, which is never followed (also one that points nowhere). The file is then surely new and the program's own: for secrets, lock files and partial files, and in directories others can write to (Linux, macOS: `O_EXCL \| O_NOFOLLOW`; Windows: `CREATE_NEW`). |
 | `file_append(path: str, perm: i64) -> (File, bool)` | Opens for writing at the end, creating the file if it is missing. Every write goes to the end, also when other processes write to the file (a log). |
 | `file_read(f: *File, buf: []u8) -> i64` | Reads up to `len(buf)` bytes after what was read before: the number read (less than `len(buf)` only at the end of a file on disk), 0 at the end, -1 on failure. |
 | `file_write(f: *File, data: []u8) -> bool` | Writes all of `data` after what was written before. |
@@ -67,9 +69,21 @@ be readable by others, and files that have to survive a crash.
 | `file_sync(f: *File) -> bool` | Waits until what was written is on the disk (Linux `fsync`, macOS `F_FULLFSYNC`, Windows `FlushFileBuffers`). Takes milliseconds. |
 | `file_close(f: *File) -> bool` | Closes the file; `f` is no file afterwards. Does not sync. |
 | `dir_sync(path: str) -> bool` | Waits until the entries of a directory are on the disk: what was created, removed or renamed in it. Windows: only checks that the directory is there (NTFS journals directory changes itself). |
+| `file_lock(f: *File, exclusive: bool, wait: bool) -> bool` | Locks the open file: `exclusive` (one holder) or shared (many, no exclusive one). With `wait` it waits for the lock; without, `false` at once (`io_error()` 11) when another holds a conflicting one. A second lock call on the same `File` changes its kind. |
+| `file_unlock(f: *File) -> bool` | Gives the lock up (`true` also if there was none). |
 
 All return `false` / -1 with `io_error()` on failure; none panics. A file that is not closed
 stays open until the program ends.
+
+**Locks** are advisory: they keep out only those who lock the same file too (another process,
+or another `File` of this program: two opens of one file conflict), never a plain read, write
+or delete. A lock lasts until `file_unlock`, `file_close` or the end of the process, also a
+crash, so a stale lock never stays behind. One server per data directory: `file_create_new`
+or `file_open` a lock file in it, `file_lock(&f, true, false)`, and refuse to start when that
+fails. Linux and macOS: `flock`; Windows: `LockFileEx` on one byte far beyond any data, so that
+reads and writes of the file are not blocked (a Windows lock on the data itself would be
+mandatory); there a shared lock needs a file that can be read (`file_open`,
+`file_create_new`), not one of `file_create` or `file_append` (`io_error()` 13). Not for files on network file systems, where locks may be emulated or ignored.
 
 To replace a file so that after a crash either the old or the new content is there, never a
 part: write the new content to a temporary file in the same directory, `file_sync` and
@@ -96,6 +110,7 @@ fn save(path: str, data: []u8) -> bool {
 | `set_permissions(path: str, mode: i64) -> bool` | Sets the permission bits (following links). |
 | `set_modified_time(path: str, ns: i64) -> bool` | Sets the time of the last modification: for tests of code that looks at the age of files. |
 | `walk_dir(path: str) -> []str` | The regular files in a directory and all directories below it, as paths relative to `path` with `/` between the parts, each directory in the order of `list_dir`. Symbolic links, pipes, sockets and devices are left out, links to directories are not entered, what cannot be read is skipped. |
+| `walk_dir_checked(path: str) -> ([]str, []str)` | The same, and the paths (relative to `path`, `"."` for `path` itself) of what could not be read: directories that could not be listed (or lie more than 64 deep) and entries whose information could not be read. An empty second list: nothing was missed (for a backup that must be complete). |
 
 **Windows** has no permission bits. `perm` / `mode` without `0o200` (the owner may write) makes
 the file read-only (the attribute), with it writable; `FileInfo.mode` is `0o666` or `0o444`

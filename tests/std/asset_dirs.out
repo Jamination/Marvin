@@ -1,0 +1,7 @@
+make: true true
+bits: true true
+walk: [a/one.txt, a/private/two.txt] []
+unreadable: a/private 1
+missing: [.]
+forwarded: false no such file or directory
+cleared: 0

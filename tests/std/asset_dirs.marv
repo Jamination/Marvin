@@ -1,0 +1,53 @@
+// make_dir(path, perm), walk_dir_checked (what could not be read is reported), set_io_error
+use std.asset
+
+const DIR = "build/test_asset_dirs"
+
+// a wrapper that reports through io_error() as the library does
+fn read_both(a: str, b: str) -> bool {
+    _, ok := read_file(a)
+    if !ok {
+        e := io_error()
+        remove_file(fmt(DIR, "/nothing"))         // (another call: it changes io_error())
+        set_io_error(e)
+        return false
+    }
+    _, ok2 := read_file(b)
+    return ok2
+}
+
+fn main() {
+    make_dir("build")
+    print("make:", make_dir(fmt(DIR, "/a/private"), 0o700), make_dir(fmt(DIR, "/a/private"), 0o700))
+    info, _ := file_info(fmt(DIR, "/a/private"), false)
+    parent, _ := file_info(fmt(DIR, "/a"), false)
+    when TARGET_OS != Windows {
+        print("bits:", info.mode & 0o777 == 0o700, parent.mode & 0o700 == 0o700)
+    } else {
+        print("bits: true true")
+    }
+    write_file(fmt(DIR, "/a/one.txt"), "1")
+    write_file(fmt(DIR, "/a/private/two.txt"), "2")
+    files, skipped := walk_dir_checked(DIR)
+    print("walk:", files, skipped)
+    when TARGET_OS == Linux {
+        // a directory that cannot be listed (not when the tests run as root, who reads it anyway)
+        set_permissions(fmt(DIR, "/a/private"), 0o000)
+        _, sk := walk_dir_checked(DIR)
+        root := len(sk) == 0 && list_dir(fmt(DIR, "/a/private")).len == 1
+        print("unreadable:", if root { "a/private" } else { join(sk, " ") }, len(walk_dir(DIR)))
+        set_permissions(fmt(DIR, "/a/private"), 0o700)
+    } else {
+        print("unreadable: a/private 1")
+    }
+    _, sk2 := walk_dir_checked(fmt(DIR, "/no/such"))
+    print("missing:", sk2)
+    print("forwarded:", read_both(fmt(DIR, "/none"), fmt(DIR, "/a/one.txt")), error_text(io_error()))
+    set_io_error(0)
+    print("cleared:", io_error())
+    remove_file(fmt(DIR, "/a/private/two.txt"))
+    remove_file(fmt(DIR, "/a/one.txt"))
+    remove_dir(fmt(DIR, "/a/private"))
+    remove_dir(fmt(DIR, "/a"))
+    remove_dir(DIR)
+}

@@ -9,6 +9,71 @@ can break a program is listed under **Breaking**. A patch version never breaks o
 ## [Unreleased]
 
 ### Added
+- **std.crypto: the modern primitives.** X25519 (`x25519(private, public) -> ([32]u8, bool)`,
+  false for an all-zero secret; `x25519_public`, `x25519_keygen`), ChaCha20 (`chacha20_xor`),
+  Poly1305 (`poly1305`, `poly1305_new` / `_update` / `_final`), the ChaCha20-Poly1305 AEAD of
+  RFC 8439 (`chacha20_poly1305_seal` / `_open` in place, the tag checked in constant time
+  before anything is decrypted; `chacha20_poly1305_encrypt` / `_decrypt`), HKDF-SHA256
+  (`hkdf_sha256_extract`, `hkdf_sha256_expand`, `hkdf_sha256`), PBKDF2-HMAC-SHA256
+  (`pbkdf2_sha256`), a precomputed HMAC key (`hmac_sha256_key -> HmacKey`,
+  `hmac_sha256_with`, streaming `hmac_sha256_new` / `_update` / `_final`) and `secure_wipe`,
+  whose stores no optimisation removes. No secret-dependent branch or table index; docs/std/
+  crypto.md says what survives optimisation, and `tests/driver/crypto_codegen.sh` checks it in
+  the generated code. Tested with the vectors of RFC 7748, 8439, 5869 and the published PBKDF2
+  vectors (`tests/std/crypto_aead.marv`, `crypto_x25519_iter.marv`; also on arm64 under the
+  emulator) and against the `openssl` command
+  (`tests/driver/crypto_openssl.sh`, skipped without it: 2,000 random cases per primitive and
+  RFC 7748's 1,000,000-fold iteration with `N=2000 SLOW=1`). Ported from the game Thornveil.
+- **Wide arithmetic and byte order** in the core library: `addc(a, b, carry)` and
+  `subb(a, b, borrow)` -> (u64, carry / borrow out), `mul_wide(a, b)` -> (low, high), without a
+  branch (`add` / `setc`; a `u128` type was not added: these cover multi-word arithmetic at
+  a fraction of the cost); `load_le16/32/64`, `load_be16/32/64`, `store_le16/32/64`,
+  `store_be16/32/64` on byte slices, checked like a sub-slice, one load or store at any
+  alignment, and allowed to read bytes written as any type (the typed-memory rule otherwise
+  forbids reading a `u8` location as a `u32`).
+- **std.rudp: a transform of whole datagrams.** `cfg.seal` / `cfg.open`
+  (`fn(ctx, addr, peer, in, out) -> i64`, a negative result drops the datagram),
+  `cfg.transform_ctx` and `cfg.overhead`: the program encrypts and authenticates every
+  datagram below rudp's headers, the handshake included (`peer` is nil before a peer exists);
+  rudp's own datagrams leave room for the overhead, so fragmentation and the MTU stay right.
+  A datagram `open` refuses is never read (no answer, no peer) and is counted in
+  `stats.open_failed`; `stats.seal_failed`. docs/std/rudp.md, `tests/std/rudp_seal.marv`.
+- **std.asset: `file_create_new(path, perm)`** creates a file that must not exist yet
+  (`O_EXCL | O_NOFOLLOW`, Windows `CREATE_NEW`: nothing there, not even a symbolic link, which
+  is never followed), and **`file_lock(f, exclusive, wait)` / `file_unlock(f)`**: advisory
+  locks of an open file (Linux and macOS `flock`, Windows `LockFileEx` on a byte beyond the
+  data, so reads and writes are not blocked), released at close and at the end of the
+  process. **std.os: `thread_set_priority(nice)`** (Linux: the thread's nice value; Windows:
+  `SetThreadPriority`; macOS: not supported). The arm64 and macOS layers are built, not run.
+- Diagnostics: `ptr` of something that already is a pointer says so (`ptr(cstr(path))`)
+  instead of naming the library's two-argument `ptr(*Map[K, V], K)`; a library function that
+  takes another number of arguments is no longer listed after a builtin's error. A block
+  where an expression is expected (`a && { x += 1; x > n }`) says that a block is not an
+  expression.
+- `parse_u64_or(s, default)`; `set_io_error(e)`, so that a function of the program reports
+  through `io_error()` as the library does.
+- std.asset: `make_dir(path, perm)` (the directory has its bits from its creation);
+  `walk_dir_checked(path) -> ([]str, []str)`, which also returns what could not be read
+  (`walk_dir` skips it silently); documented that `File{fd: d, open: true}` makes a `File` of
+  a descriptor or handle the program opened.
+- `marvin --version` prints a stamp of the library built into the compiler, and in a checkout
+  whose `src/prelude*.marv` and `std/` differ from it, that they differ (`--json`: `library`,
+  `library_on_disk`).
+- The command line takes options before the command and the file too (`marvin -W check f.marv`,
+  `marvin check -W --only f.marv f.marv`); `marvin check --only f.marv` alone checks `f.marv`;
+  a command without a source file says so instead of printing only the usage text.
+- A function that the library on disk declares but the compiler's built-in library does not (a
+  checkout whose `std/` or `src/prelude.marv` is newer than `build/marvin`) is reported as
+  "unknown function `file_lock` (`file_lock` is declared in .../std/asset.marv, but not in the
+  library built into this compiler ...: rebuild it)", also for a method call.
+- `marvin lsp` notices that its executable was replaced by another build: it shows a message,
+  answers the request with an error and ends (status 1), so that the editor starts the new
+  compiler, instead of answering from the old library.
+- Documented: `pipe_close`, `wait` and `try_wait` set `io_error()` (0 when they succeed; `wait`
+  with a time limit that ran out now sets 0 too).
+- Documented: a `when` inside a function leaves its declarations in the enclosing block; fixed
+  arrays compare with `==`; the tuple fields of a call result (`f().0`); how to check a
+  program with `MARVIN_CHECK_MEMORY=1` without checking the compiler (docs/MEMORY.md).
 - **std.asset: open files.** `file_open`, `file_create(path, perm)`, `file_append`, `file_read`,
   `file_write`, `file_write_at`, `file_sync`, `file_close` and `dir_sync` read and write a file
   piece by piece, create it with its permissions in place (`0o600`: never readable by others,
@@ -54,6 +119,20 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   rules name the `marvin query` commands. Antigravity plugins cannot register a language server.
 
 ### Fixed
+- **x86-64: a carry taken from an addition could overwrite the sum.** `c := u64(s < a)` with
+  `s := a + x` (the carry out of the add, compiled as zero c; add; setc c) could get the same
+  register as `s` when registers ran short, so the `setc` replaced the low byte of the sum. A
+  5 x 5-limb multiplication (X25519's field) gave wrong results at -O1 and above; programs that
+  compute carries with comparisons in large functions may have been affected. The register of
+  the carry is now live from its zeroing on (as for other compares made into numbers).
+  `tests/run/carry_pressure.marv`.
+- **The compiler used memory it had released** (found with `MARVIN_CHECK_MEMORY=1`, which made
+  every `marvin build` and `marvin test` panic in `orphan_map`): after the optimiser or the back
+  end finished a function, its work region was reset and the function's parts were then
+  copied out of it. Harmless so far only because nothing reused the memory in between. The work
+  region is now emptied when the next function begins; under `MARVIN_CHECK_MEMORY=1` the
+  compiler builds every test, example and itself, also for Windows and arm64, with the same
+  output (`tests/driver/check_memory_compiler.sh`).
 - One error no longer becomes many. A `:=` whose right side failed to check (an unknown type
   further up, a field of a value of unknown type) still declares its names, so their later
   uses are not reported as "unknown identifier", and an `if` with such a branch no longer

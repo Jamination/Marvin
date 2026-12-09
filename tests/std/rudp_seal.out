@@ -1,0 +1,7 @@
+connected: 1 1 mtu used: 296 handshake sealed without a peer: false true
+received: 6 reliable of 6, 5 unreliable of 6 (dropped unsent: 1 ) intact: true largest on the wire: 300 <= 300: true
+dropped by the network: 0 refused: 0 0
+tampered and unsealed dropped: 2 answers to the stranger: 0 challenges: 1 peers: 1 messages since: 0
+plain client: connects 0 disconnects 1 state RudpFree server refused 9 peers 1
+end: 12 true 1 1
+bad configurations: false false false 22

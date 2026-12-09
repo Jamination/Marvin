@@ -66,13 +66,14 @@ fn opt_trace(what: str, f: *Func) {
 }
 
 // ---------- keeping a function after work_end(w) ----------
-// After work_end(w) the parts of the function made while working are in the discarded regions
-// of w (work_holds); they get new memory in the arena of the thread (as `clone(*f)` would). A
-// list elsewhere (never moved while working) is kept: nothing else refers to it. A list made
-// while working that is empty but has room is replaced too (a later push would write into the
-// discarded region). (A kept list may be in the arena of another thread: those made when the
-// function was lowered, or by the thread that ran opt_first. Lists of the function that the
-// passes do not change, like `rets`, which other threads read, are never written.)
+// After work_end(w) the parts of the function made while working are in the work region of w
+// (work_holds), which the next work_begin(w) releases; they get new memory in the arena of the
+// thread (as `clone(*f)` would). A list elsewhere (never moved while working) is kept: nothing
+// else refers to it. A list made while working that is empty but has room is replaced too (a
+// later push would write into the released region). (A kept list may be in the arena of
+// another thread: those made when the function was lowered, or by the thread that ran
+// opt_first. Lists of the function that the passes do not change, like `rets`, which other
+// threads read, are never written.)
 priv inline fn keep_list[T](w: *Work, l: *Vec[T]) {
     if len(l.buf) > 0 && work_holds(w, cast[i64](ptr(l.buf))) {
         *l = vec_of(l.items())

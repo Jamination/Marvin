@@ -4549,3 +4549,96 @@ fn parse_f32_or(s: str, default: f32) -> f32 {
     v, ok := parse_f32(s)
     return if ok { v } else { default }
 }
+
+// ---------- wide arithmetic and byte order (at the end: nothing above moves) ----------
+// For multi-word arithmetic (big numbers, cryptography): without a branch, the same
+// instructions for every value. x86-64: addc is `add`, `add`, two `setc`; mul_wide one `mul`
+// and one `imul`.
+
+// a + b + carry (carry 0 or 1) as (the low 64 bits, the carry out: 0 or 1)
+inline fn addc(a: u64, b: u64, carry: u64) -> (u64, u64) {
+    s := a + b
+    r := s + carry
+    return (r, u64(s < a) | u64(r < s))
+}
+
+// a - b - borrow (borrow 0 or 1) as (the low 64 bits, the borrow out: 0 or 1)
+inline fn subb(a: u64, b: u64, borrow: u64) -> (u64, u64) {
+    d := a - b
+    r := d - borrow
+    return (r, u64(a < b) | u64(d < borrow))
+}
+
+// the whole 128-bit product a * b as (low 64 bits, high 64 bits)
+inline fn mul_wide(a: u64, b: u64) -> (u64, u64) {
+    return (a * b, mulhi(a, b))
+}
+
+// Byte order. The integer of 2, 4 or 8 bytes of s that starts at s[i], little-endian (the
+// byte s[i] is the lowest) or big-endian (s[i] the highest), and the reverse; i is checked
+// like s[i..i + n]. Any i: one load or store at an address of any alignment (the bytes may
+// have been written as any type: these are the sanctioned way to read bytes as wider integers,
+// see "Typed memory" in LANGUAGE.md).
+
+inline fn load_le16(s: []u8, i: i64) -> u16 {
+    return __ld16_any(cast[i64](ptr(s[i..i + 2])))
+}
+
+inline fn load_le32(s: []u8, i: i64) -> u32 {
+    return __ld32_any(cast[i64](ptr(s[i..i + 4])))
+}
+
+inline fn load_le64(s: []u8, i: i64) -> u64 {
+    return __ld64_any(cast[i64](ptr(s[i..i + 8])))
+}
+
+inline fn load_be16(s: []u8, i: i64) -> u16 {
+    return bswap(__ld16_any(cast[i64](ptr(s[i..i + 2]))))
+}
+
+inline fn load_be32(s: []u8, i: i64) -> u32 {
+    return bswap(__ld32_any(cast[i64](ptr(s[i..i + 4]))))
+}
+
+inline fn load_be64(s: []u8, i: i64) -> u64 {
+    return bswap(__ld64_any(cast[i64](ptr(s[i..i + 8]))))
+}
+
+inline fn store_le16(s: []u8, i: i64, v: u16) {
+    __st16_any(cast[i64](ptr(s[i..i + 2])), v)
+}
+
+inline fn store_le32(s: []u8, i: i64, v: u32) {
+    __st32_any(cast[i64](ptr(s[i..i + 4])), v)
+}
+
+inline fn store_le64(s: []u8, i: i64, v: u64) {
+    __st64_any(cast[i64](ptr(s[i..i + 8])), v)
+}
+
+inline fn store_be16(s: []u8, i: i64, v: u16) {
+    __st16_any(cast[i64](ptr(s[i..i + 2])), bswap(v))
+}
+
+inline fn store_be32(s: []u8, i: i64, v: u32) {
+    __st32_any(cast[i64](ptr(s[i..i + 4])), bswap(v))
+}
+
+inline fn store_be64(s: []u8, i: i64, v: u64) {
+    __st64_any(cast[i64](ptr(s[i..i + 8])), bswap(v))
+}
+
+// ---------- more parsing with a default (at the end: nothing above moves) ----------
+// as parse_u64, or `default` if s is not such a number
+fn parse_u64_or(s: str, default: u64) -> u64 {
+    v, ok := parse_u64(s)
+    return if ok { v } else { default }
+}
+
+// ---------- setting io_error() (at the end: nothing above moves) ----------
+// Sets what io_error() returns (a Linux error number; 0: no error), for a function of the
+// program that reports through io_error() as the library does: a wrapper that returns false
+// keeps the reason of the call that failed (read it, do what it must, set it back).
+fn set_io_error(e: i64) {
+    __io_result(-e)
+}

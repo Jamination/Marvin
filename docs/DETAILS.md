@@ -1055,6 +1055,11 @@ Supported requests and notifications:
 - **Document Symbols** (`textDocument/documentSymbol`): functions, structs (with field children), enums (with variant children), constants, globals, and `test` blocks
 - **Formatting** (`textDocument/formatting`): in-process `marvin fmt`
 
+When another build replaces the compiler's executable while the server runs (`./build.sh`
+renames the new one over it), the server says so at the next message (`window/showMessage`,
+and an error for a request) and ends with status 1, so that the editor starts the new
+compiler instead of answering from the old one's library.
+
 For shell-only agents without an LSP client, `marvin query <hover|def|refs|complete|symbols> <file.marv[:line:col]>`
 exposes the same semantic engine as one-shot JSON commands on stdout (1-based `line:col`).
 
