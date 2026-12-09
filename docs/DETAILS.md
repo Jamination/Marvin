@@ -815,8 +815,12 @@ fn main() {
 passes as `imports.lib`: pointers arrive as numbers (offsets into `memory`), `i64` as BigInt.
 What differs from the other targets: a nil dereference does not fault (address 0 is memory),
 `MARVIN_CHECK_MEMORY` has no effect, a float out of an integer's range converts to the nearest
-integer, the depth of recursion is the engine's, a panic has no stack trace yet, and there are
-no threads, processes or sockets yet. How it is built: [BOOTSTRAP.md](BOOTSTRAP.md#wasm-target).
+integer, the depth of recursion is the engine's, and there are no processes or sockets.
+Threads are workers on a shared memory: a page that runs a program with threads must be
+cross-origin isolated (the headers `Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp`), and a library of such a program is a
+JavaScript module named in the `extern` (`extern "./glue.mjs" fn ...`), which every thread
+imports. How it is built: [BOOTSTRAP.md](BOOTSTRAP.md#wasm-target).
 
 **arm64 Linux** (`--target linux-arm64`, experimental): C functions are called by the Arm
 procedure call standard (AAPCS64), as GCC and Clang call them there:

@@ -1703,6 +1703,10 @@ fn builtin(self: *Fx, name: str, targs: Opt[[]i64], args: []Expr, expect: Opt[i6
         "__ra_addr" if self.cx.scope_prelude && len(args) == 0 => {
             // (library only: the start of a stack trace, see __bt_print in the prelude; the
             // function that uses it must not be inlined)
+            if target_arch == ArchWasm32 {
+                // (no return addresses in memory: the OS layer gives the walk a list of them)
+                return Some(self.call_rt("__os_ra_addr", vec[i64](), vec[Val](), pos))
+            }
             return Some(self.sval(T_I64, self.ins(RaAddr, I64, vec[i64](), 0)))
         }
         "__ld64_any", "__ld32_any", "__ld16_any" if self.cx.scope_prelude && len(args) == 1 => {

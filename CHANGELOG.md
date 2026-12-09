@@ -20,9 +20,11 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   function of the host (pointers as numbers). Arenas are chains of chunks there (no address
   space to reserve). `TARGET_OS == Wasm`, `TARGET_ARCH == Wasm32`. Works: the language, the
   core library, std.asset files under Node.js, std.crypto, `test` blocks (each in an instance
-  of its own). Not yet: threads, stack traces, `-g`, and the modules that need a window, a
-  sound device or sockets. Not as on the other targets: a nil dereference does not fault.
-  `tests/run.sh --target wasm` runs tests/run, tests/std and tests/unit under Node.js (777
+  of its own), threads (workers on a shared memory, started through a table in that memory;
+  futex locks), stack traces of panics and traps (the table of the other targets, fed with
+  the engine's frames). Not yet: `-g`, and the modules that need a window, a sound device or
+  sockets. Not as on the other targets: a nil dereference does not fault.
+  `tests/run.sh --target wasm` runs tests/run, tests/std and tests/unit under Node.js (858
   pass; `tests/wasm.skip` lists the rest with the reason). docs/BOOTSTRAP.md, "wasm target".
 - **std.crypto: the modern primitives.** X25519 (`x25519(private, public) -> ([32]u8, bool)`,
   false for an all-zero secret; `x25519_public`, `x25519_keygen`), ChaCha20 (`chacha20_xor`),

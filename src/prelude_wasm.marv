@@ -38,7 +38,8 @@ extern "marvin" fn __js_args(p: *u8, cap: i32) -> i32
 extern "marvin" fn __js_env(name: *u8, n: i32, p: *u8, cap: i32) -> i32
 extern "marvin" fn __js_cwd(p: *u8, cap: i32) -> i32
 extern "marvin" fn __js_test(start: fn(fn()), f: fn()) -> i32
-extern "marvin" fn __js_on_fault(f: fn(i64))
+extern "marvin" fn __js_on_fault(f: fn(i64), frames: *i64, cap: i32)
+extern "marvin" fn __js_backtrace(frames: *i64, cap: i32) -> i32
 extern "marvin" fn __js_cpus() -> i32
 
 // the stack of this thread, for the checks that ask for it
@@ -53,13 +54,36 @@ fn __rt_init(sp: i64) {
     __tls_stack_hi = syscall(3, 0)
     __tls_stack_lo = syscall(3, 1)
     blk_top = syscall(2)
-    __js_on_fault(__wasm_fault)
+    __bt_table = syscall(8)
+    __js_on_fault(__wasm_fault, ptr(bt_frames), BT_FRAMES)
+}
+
+// ---------- stack traces ----------
+// The walk of __bt_print reads return addresses from a stack. Here they come from the engine
+// (the frames of a JavaScript error, as offsets in the module's file): the host writes them
+// into bt_frames, innermost first and ending with 0, and the walk takes that array for a stack
+// on which every frame is one word (see src/wasm/backtrace.marv).
+priv const BT_FRAMES = 512
+
+priv bt_frames: [BT_FRAMES + 2]i64
+
+// the address of "the slot that holds the return address" of __bt_print: the frames of its
+// callers, from here
+noinline fn __os_ra_addr() -> i64 {
+    n := i64(__js_backtrace(ptr(bt_frames), BT_FRAMES))
+    bt_frames[max(min(n, BT_FRAMES), 0)] = 0
+    return cast[i64](ptr(bt_frames))
 }
 
 // a trap of the engine (the host calls this after it): the panic the other targets report.
 // kind 1: a division by zero or one that overflowed; else an access outside the memory, the
 // stack below its limit, a call of nil.
 noinline fn __wasm_fault(kind: i64) {
+    // (the host has written the frames of the trap: the first is the instruction itself)
+    if bt_frames[0] != 0 {
+        __bt_fault_pc = bt_frames[0]
+        __bt_fault_regs.r[4] = cast[i64](ptr(bt_frames)) + 8
+    }
     if kind == 1 {
         __die("panic: arithmetic fault (division by zero or overflow)", "", "")
     }
@@ -73,8 +97,9 @@ fn __wasm_test(f: fn()) {
     exit(0)
 }
 
+// (for the walk of a stack trace, whose "stack" is bt_frames: all of the memory)
 fn __os_stack_range() -> (i64, i64) {
-    return (__tls_stack_lo, __tls_stack_hi)
+    return (8, 1 << 32)
 }
 
 // the value of an environment variable in buf: its length, or -1
@@ -492,16 +517,52 @@ const TARGET_OS = Os.Wasm
 const TARGET_ARCH = Arch.Wasm32
 
 // ---------- threads ----------
-// A lock word (the low 4 bytes of the 8 at p) is 0 unlocked, 1 locked. This version of the
-// layer starts no threads: a lock is never contended.
+// A thread is a worker of the host that runs an instance of the module on the same (shared)
+// memory, with a stack and a thread block of its own. The host keeps the workers; this file
+// hands them their work through `__wasm_pool`, which every worker finds by the exported
+// address: 8 bytes whose low half counts the workers that became idle (a futex word), then 56
+// spare, then one slot of 64 bytes per worker:
+//   [0] state (low half): 0 no worker, 1 idle, 2 taken by a thread that is filling the slot,
+//       3 work to do, 4 running
+//   [1] the function to call (a table slot)  [2] its argument  [3] the stack pointer
+//   [4] the stack limit  [5] the thread block  [6] the address of the word the worker sets to
+//       0 (and wakes) once the function has returned: __ThreadCtl.tid
+// The loader (src/wasm/loader.mjs) is the other side. A module has shared memory only if
+// thread_spawn is part of the program; no other program reaches the waits below.
+priv const POOL_MAX = 256
+
+__wasm_pool: [(POOL_MAX + 1) * 8]i64
+
+extern "marvin" fn __js_thread_grow() -> i32
+
+// waits while the 32-bit word at p holds `seen`, at most ns nanoseconds (ns < 0: no limit):
+// false if the time ran out
+priv fn wait32(p: i64, seen: i64, ns: i64) -> bool {
+    return syscall(5, p, seen, ns) != 2
+}
+
+priv fn wake32(p: i64, n: i64) {
+    syscall(6, p, n)
+}
+
+// A lock word (the low 4 bytes of the 8 at p) is 0 unlocked, 1 locked, 2 locked with waiters;
+// a condition variable's word counts its signals (as the futexes of the Linux layer).
 fn __os_lock(p: *i64) {
     w := cast[*u32](p)
-    while !atomic_cas(w, 0, 1).1 {
+    _, ok := atomic_cas(w, 0, 1)
+    if ok {
+        return
+    }
+    while atomic_swap(w, 2) != 0 {
+        wait32(cast[i64](w), 2, -1)
     }
 }
 
 fn __os_unlock(p: *i64) {
-    atomic_store(cast[*u32](p), 0)
+    w := cast[*u32](p)
+    if atomic_swap(w, 0) == 2 {
+        wake32(cast[i64](w), 1)
+    }
 }
 
 fn __os_try_lock(p: *i64) -> bool {
@@ -509,21 +570,39 @@ fn __os_try_lock(p: *i64) -> bool {
     return ok
 }
 
-// (nobody can wake the only thread: it has waited long enough)
 fn __os_cond_wait(c: *i64, m: *i64, ns: i64) -> bool {
-    if ns > 0 {
-        __os_unlock(m)
+    s := cast[*u32](c)
+    seq := atomic_load(s)
+    __os_unlock(m)
+    woken := true
+    if atomic_load(&__threaded) {
+        woken = wait32(cast[i64](s), i64(seq), ns)
+    } else if ns >= 0 {
+        // (a program without threads: nobody can wake it)
         __os_sleep_ns(ns)
-        __os_lock(m)
+        woken = false
     }
-    return false
+    __os_lock(m)
+    return woken
 }
 
-fn __os_cond_wake(c: *i64, all: bool) {}
+fn __os_cond_wake(c: *i64, all: bool) {
+    s := cast[*u32](c)
+    atomic_add(s, 1)
+    if atomic_load(&__threaded) {
+        wake32(cast[i64](s), if all { 0x7FFFFFFF } else { 1 })
+    }
+}
+
+priv park_word: i64
 
 fn __os_park() -> never {
     loop {
-        __js_sleep(1000.0)
+        if atomic_load(&__threaded) {
+            wait32(cast[i64](&park_word), 0, -1)
+        } else {
+            __js_sleep(1000.0)
+        }
     }
 }
 
@@ -531,13 +610,75 @@ fn __os_cpu_count() -> i64 {
     return max(i64(__js_cpus()), 1)
 }
 
-fn __os_thread_create(c: *__ThreadCtl) -> i64 {
-    return -38
+// what a worker calls for a thread
+priv fn thread_entry(c: i64) {
+    __thread_main(cast[*__ThreadCtl](c))
 }
 
-fn __os_thread_join(c: *__ThreadCtl) {}
+// c.os: [0] the stack, [1] the thread block
+fn __os_thread_create(c: *__ThreadCtl) -> i64 {
+    stack := __os_map(c.stack)
+    if stack < 0 {
+        return stack
+    }
+    tls := __os_map(max(syscall(7), 16))
+    if tls < 0 {
+        __os_unmap(stack, c.stack)
+        return tls
+    }
+    c.os[0] = stack
+    c.os[1] = tls
+    atomic_store(&c.tid, 1)
+    pool := cast[i64](ptr(__wasm_pool))
+    loop {
+        seq := atomic_load(cast[*u32](pool))
+        for k in 1..=POOL_MAX {
+            s := cast[*i64](pool + 64 * k)
+            if !atomic_cas(cast[*u32](s), 1, 2).1 {
+                continue
+            }
+            f := thread_entry
+            memcopy(&s[1], &f, 8)
+            s[2] = cast[i64](c)
+            s[3] = stack + c.stack
+            s[4] = stack + min(65536, c.stack / 2)
+            s[5] = tls
+            s[6] = cast[i64](&c.tid)
+            atomic_store(cast[*u32](s), 3)
+            wake32(cast[i64](s), 1)
+            return 0
+        }
+        // no worker is idle: the host starts one more (unless it has as many as it may), and
+        // this thread waits for one to become idle
+        if __js_thread_grow() < 0 {
+            // (as many as may be: one may still end its thread soon)
+            if !wait32(pool, i64(seq), 2000000000) {
+                __os_unmap(stack, c.stack)
+                __os_unmap(tls, 0)
+                return -11
+            }
+        } else {
+            wait32(pool, i64(seq), 30000000000)
+        }
+    }
+}
 
-fn __os_thread_setup(c: *__ThreadCtl) {}
+fn __os_thread_join(c: *__ThreadCtl) {
+    loop {
+        t := atomic_load(&c.tid)
+        if t == 0 {
+            break
+        }
+        wait32(cast[i64](&c.tid), i64(t), -1)
+    }
+    __os_unmap(c.os[0], c.stack)
+    __os_unmap(c.os[1], 0)
+}
+
+fn __os_thread_setup(c: *__ThreadCtl) {
+    __tls_stack_hi = syscall(3, 0)
+    __tls_stack_lo = syscall(3, 1)
+}
 
 fn __os_thread_cleanup() {}
 

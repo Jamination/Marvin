@@ -885,8 +885,8 @@ is Linux); the differences are:
 
 `--target wasm` makes a WebAssembly module (`prog.wasm`) and the JavaScript module that loads it
 (`prog.mjs`, the same file for every program: `src/wasm/loader.mjs`). `node prog.mjs` runs it;
-a page imports `run` from it. Experimental: the language, the core library, files (under
-Node.js) and `marvin test` work; threads, stack traces, `-g` and the bundled modules that talk
+a page imports `run` from it. Experimental: the language, the core library, threads, stack
+traces, files (under Node.js) and `marvin test` work; `-g` and the bundled modules that talk
 to a system (std.window, std.net, std.audio, std.input, std.vk, ...) do not yet.
 `TARGET_OS == Wasm`, `TARGET_ARCH == Wasm32`. The front end and the optimiser are the ones of
 the other targets (the loop vectoriser is x86-64 only for now); the differences:
@@ -942,6 +942,29 @@ the other targets (the loop vectoriser is x86-64 only for now); the differences:
   access outside the memory, the stack limit) is reported by the library as the panic the
   other targets report: the loader calls `__wasm_fault` after it. `marvin test` runs every
   test block in a new instance of the module.
+- **Threads.** A program that reaches `thread_spawn` (the module writer sees a reference to
+  the layer's `__wasm_pool`) gets a *shared* memory, which the module imports
+  (`marvin.memory`), and passive data segments that the exported `__init_memory` copies once.
+  A thread is a worker of the host with an instance of the module on that memory; its stack
+  pointer, stack limit and thread block are the instance's globals, so thread-local globals
+  cost one `global.get`. The loader's side: the thread that calls `run` only supervises (it
+  starts workers and ends the program), the program's main thread is a worker (it may block),
+  and the workers for threads wait at their slot of `__wasm_pool` (`Atomics.wait`): starting a
+  thread on an idle worker is one store and one wake. A worker is started when none is idle
+  and none is on its way (at most `options.threads`, default 64). Locks and condition
+  variables are futexes on `memory.atomic.wait32` / `notify`. In a browser the page must be
+  cross-origin isolated (COOP `same-origin`, COEP `require-corp`) for shared memory to exist.
+  Atomic operations are the instructions of the threads proposal.
+- **Stack traces.** The table is the one of the other targets (`src/wasm/backtrace.marv`, a
+  third copy of the builder), with offsets in the module's file as addresses: what the engines
+  print in the frames of an error's stack. `__ra_addr()` is lowered to a call of the layer's
+  `__os_ra_addr`, which asks the host for the frames (`new Error().stack`, parsed for
+  `wasm-function[i]:0xOFFSET`: V8 and SpiderMonkey) and hands the walk of `__bt_print` an
+  array of them as its "stack" (every function: no pushes, no allocation, so each frame is
+  one word). After a trap the loader takes the frames from the trap's own error. The emitter
+  records a line entry per instruction it emits where it stands, and for an operation that
+  can trap inside an expression. The table comes last in memory: only the start of the heap
+  depends on its size (`WR_HEAP`, 5 bytes whatever the value).
 - **Tests**: `tests/run.sh --target wasm` builds tests/run, tests/std and tests/unit as modules
   and runs them under Node.js (`node` on the PATH); `tests/wasm.skip` lists what does not run
   and why.

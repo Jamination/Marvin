@@ -33,6 +33,7 @@ const WR_IMPORT = 5  // the index of the imported function of extern `id`
 const WR_HELPER = 6  // the index of helper function `id` (WH_*)
 const WR_HEAP = 7    // the first address after the program's data
 const WR_TLSSIZE = 8 // the size of the thread block
+const WR_BT = 9      // the address of the stack-trace table
 
 // helper functions the linker adds when a body refers to them
 const WH_MULHU = 0   // (i64, i64) -> i64: the high half of the unsigned product
@@ -67,6 +68,7 @@ struct WCode {
     sigs: Vec[str]  // the signatures the body refers to (WR_TYPE)
     sig: str        // its own
     externs: Vec[(i64, i64)] // (extern, index in sigs) of the calls of imported functions
+    lines: Vec[i32] // pairs (offset in body, source location): the location holds from there
     err: str
 }
 
@@ -167,6 +169,8 @@ priv struct W {
     has_phi: Vec[bool]
     pc: i64          // irreducible functions: the local of the block number
     tail_br: i64     // where the last `br 0` stands, -1: none
+    lines: Vec[i32]
+    line: i32        // the source location of the code being emitted
 }
 
 // the result types of the calls through function values with several results: such a CallInd
@@ -478,7 +482,20 @@ priv fn val(self: *W, v: i64) {
         }
         _ => {
             if self.inl[v] {
-                self.op(v)
+                // (an operation that can trap keeps its own line in the stack traces)
+                sl := i.srcloc()
+                if !i.op.is_pure() && sl != 0 && sl != self.line {
+                    back := self.line
+                    self.line = sl
+                    self.lines.push(i32(self.out.len))
+                    self.lines.push(sl)
+                    self.op(v)
+                    self.line = back
+                    self.lines.push(i32(self.out.len))
+                    self.lines.push(back)
+                } else {
+                    self.op(v)
+                }
             } else {
                 self.fail(fmt("internal: value ", v, " (", i.op, ") has no local"))
                 self.b(0x00)
@@ -979,6 +996,11 @@ priv fn intrinsic(self: *W, v: i64) {
         2 if len(a) == 0 => {
             self.b(0x42)
             self.reloc(WR_HEAP, 0, 0)
+        }
+        8 if len(a) == 0 => {
+            // the address of the stack-trace table (0: none)
+            self.b(0x42)
+            self.reloc(WR_BT, 0, 0)
         }
         3 if len(a) == 1 => {
             // a global
@@ -1520,6 +1542,12 @@ priv fn block(self: *W, x: i64) {
         if i.op.is_pure() && self.uses[v] == 0 {
             continue
         }
+        sl := i.srcloc()
+        if sl != 0 && sl != self.line {
+            self.line = sl
+            self.lines.push(i32(self.out.len))
+            self.lines.push(sl)
+        }
         if v == sib {
             self.call(v, true)
             return
@@ -1793,5 +1821,5 @@ fn wasm_emit(f: *Func, m: *Module) -> WCode {
     }
     w.b(0x00)
     w.b(0x0B)
-    return WCode{body: w.out, locals: w.ltypes, relocs: w.relocs, sigs: w.sigs, sig: wasm_sig(f.params.items(), f.rets.items()), externs: w.externs, err: w.err}
+    return WCode{body: w.out, locals: w.ltypes, relocs: w.relocs, sigs: w.sigs, sig: wasm_sig(f.params.items(), f.rets.items()), externs: w.externs, lines: w.lines, err: w.err}
 }

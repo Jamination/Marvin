@@ -51,6 +51,7 @@ use "arm64/mod.marv"
 use "arm64/backtrace.marv"
 use "wasm/emit.marv"
 use "wasm/mod.marv"
+use "wasm/backtrace.marv"
 use "elf_arm64.marv"
 use "macho.marv"
 use "elf.marv"
@@ -1878,7 +1879,7 @@ priv fn real_main() -> i64 {
             dbg_pdb_path = replace(dbg_pdb_path, "/", "\\")
         }
     }
-    bytes, link_err := if target_arch == ArchWasm32 { wasm_link(&module, &wout) } else if target_os == TargetMacOS { macho_link(&module, &aout, path_file_name(out_path).or("a.out")) } else if target_arch == ArchArm64 { elf_arm64_link(&module, &aout) } else if target_os == TargetWindows { pe_link(&module, &out) } else { elf_link(&module, &out) }
+    bytes, link_err := if target_arch == ArchWasm32 { wasm_link(&module, &wout, &cx, src.tests.items()) } else if target_os == TargetMacOS { macho_link(&module, &aout, path_file_name(out_path).or("a.out")) } else if target_arch == ArchArm64 { elf_arm64_link(&module, &aout) } else if target_os == TargetWindows { pe_link(&module, &out) } else { elf_link(&module, &out) }
     if len(link_err) != 0 {
         driver_error(ar.input, link_err)
         return 1

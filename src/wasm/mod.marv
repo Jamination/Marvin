@@ -193,6 +193,13 @@ priv fn helper_name(h: i64) -> str {
     }
 }
 
+// x (not negative, below 2^35) as 5 bytes of LEB128 at buf[at..]
+priv fn set_leb5(buf: *Vec[u8], at: i64, x: i64) {
+    for k in 0..5 {
+        buf[at + k] = u8((x >> (7 * k)) & 0x7F) | if k < 4 { u8(0x80) } else { u8(0) }
+    }
+}
+
 priv struct Types {
     list: Vec[str]
     ix: Map[str, i64]
@@ -209,7 +216,7 @@ priv fn of(self: *Types, s: str) -> i64 {
 }
 
 // The module of the program; (bytes, "") or ("", an error).
-fn wasm_link(m: *Module, out: *WOutput) -> (str, str) {
+fn wasm_link(m: *Module, out: *WOutput, cx: *Cx, tests: []str) -> (str, str) {
     if len(out.err) != 0 {
         return ("", out.err)
     }
@@ -248,6 +255,12 @@ fn wasm_link(m: *Module, out: *WOutput) -> (str, str) {
     }
     helper0 := nimp + nf
     nhelp := if helpers { WH_COUNT } else { 0 }
+    // a program that starts threads: its memory is shared and imported (every thread is an
+    // instance of the module on the same memory), so the data is copied by a function that
+    // only the first instance calls (`__init_memory`) instead of at every instantiation
+    // (such a program refers to the table of the workers, `__wasm_pool`)
+    threaded := false
+    init_fn := helper0 + nhelp
     // ---- the data that is kept: every writable global, and the read-only ones the code or
     // kept data refers to ----
     ng := m.globals.len
@@ -276,6 +289,13 @@ fn wasm_link(m: *Module, out: *WOutput) -> (str, str) {
                     work.push(t)
                 }
                 _ => {}
+            }
+        }
+    }
+    for ci in 0..nf {
+        for r in out.funcs[ci].code.relocs {
+            if r.kind == WR_GADDR && m.globals[r.id].name == "__wasm_pool" {
+                threaded = true
             }
         }
     }
@@ -330,8 +350,16 @@ fn wasm_link(m: *Module, out: *WOutput) -> (str, str) {
         }
     }
     tls_base := align_up(at, 16)
-    data_end := tls_base + tls_size
-    heap := align_up(data_end, PAGE)
+    // the stack-trace table (src/wasm/backtrace.marv) comes last: its size is known only once
+    // the code is, and nothing but the start of the heap (WR_HEAP, written in 5 bytes) moves
+    // with it
+    bt_at := 0
+    for g in m.globals {
+        if g.name == "__bt_table" && opt_enabled("backtrace") && nf > 0 {
+            bt_at = align_up(tls_base + tls_size, 16)
+        }
+    }
+    heap := 0
     image := vec_fill(tls_base - WASM_STACK, u8(0))
     for gi in 0..ng {
         g := &m.globals[gi]
@@ -354,6 +382,26 @@ fn wasm_link(m: *Module, out: *WOutput) -> (str, str) {
             }
         }
     }
+    // ---- the data segments: the image without its long runs of zeros ----
+    segs := vec[(i64, i64)]()
+    i := 0
+    n := image.len
+    while i < n {
+        if image[i] == 0 {
+            i += 1
+            continue
+        }
+        // a segment ends before 32 zero bytes
+        j := i
+        z := 0
+        while j < n && z < 32 {
+            z = if image[j] == 0 { z + 1 } else { 0 }
+            j += 1
+        }
+        end := j - z
+        segs.push((i, end))
+        i = j
+    }
     // ---- types ----
     types: Types
     ftype := vec[i64]()
@@ -365,8 +413,15 @@ fn wasm_link(m: *Module, out: *WOutput) -> (str, str) {
     ops(&o, []i64{0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00})
     // code first: its type references complete the type section
     code := vec[u8]()
-    wasm_uleb(&code, nf + nhelp)
+    wasm_uleb(&code, nf + nhelp + if threaded { 1 } else { 0 })
     body := vec[u8]()
+    // of every function: where its body starts in `code`, its size, its line entries (offset
+    // in the body, source location); the fields of WR_HEAP as (function, offset in its body)
+    fstart := vec[i64]()
+    fsize := vec[i64]()
+    flines := vec[Vec[i32]]()
+    heap_fn := vec[i64]()
+    heap_rel := vec[i64]()
     for ci in 0..nf {
         c := &out.funcs[ci].code
         body.clear()
@@ -388,8 +443,17 @@ fn wasm_link(m: *Module, out: *WOutput) -> (str, str) {
             body.push(c.locals[k])
             k = j
         }
+        hdr := body.len
         from := 0
+        li := 0
+        fl := vec[i32]()
         for r in c.relocs {
+            // (the line entries up to here, at their offsets in the finished body)
+            while li < c.lines.len && i64(c.lines[li]) <= r.at {
+                fl.push(i32(body.len + i64(c.lines[li]) - from))
+                fl.push(c.lines[li + 1])
+                li += 2
+            }
             body.extend(c.body[from..r.at])
             from = r.at + 5
             match r.kind {
@@ -405,19 +469,65 @@ fn wasm_link(m: *Module, out: *WOutput) -> (str, str) {
                 WR_TYPE => wasm_uleb(&body, types.of(c.sigs[r.id]))
                 WR_IMPORT => wasm_uleb(&body, imp_ix.get(r.id).0)
                 WR_HELPER => wasm_uleb(&body, helper0 + r.id)
-                WR_HEAP => wasm_sleb(&body, heap)
+                WR_HEAP => {
+                    // (filled in below: 5 bytes whatever the value)
+                    heap_fn.push(ci)
+                    heap_rel.push(body.len)
+                    for k in 0..5 {
+                        body.push(0)
+                    }
+                }
+                WR_BT => wasm_sleb(&body, bt_at)
                 _ => wasm_sleb(&body, tls_size)
             }
         }
+        while li < c.lines.len {
+            fl.push(i32(body.len + i64(c.lines[li]) - from))
+            fl.push(c.lines[li + 1])
+            li += 2
+        }
         body.extend(c.body[from..])
         wasm_uleb(&code, body.len)
+        fstart.push(code.len)
+        fsize.push(body.len)
+        flines.push(fl)
         code.extend(body.items())
+    }
+    bt := vec[u8]()
+    if bt_at != 0 {
+        bt = wasm_bt_table(m, out, cx, tests, fstart.items(), fsize.items(), flines.items())
+    }
+    heap = align_up(max(tls_base + tls_size, bt_at + bt.len), PAGE)
+    for k in 0..heap_fn.len {
+        set_leb5(&code, fstart[heap_fn[k]] + heap_rel[k], heap)
+    }
+    if bt.len > 0 {
+        segs.push((bt_at - WASM_STACK, bt_at - WASM_STACK + bt.len))
     }
     for h in 0..nhelp {
         hb := helper_body(h, helper0)
         wasm_uleb(&code, hb.len)
         code.extend(hb.items())
         ftype.push(types.of(helper_sig(h)))
+    }
+    if threaded {
+        // __init_memory: memory.init and data.drop of every segment
+        body.clear()
+        body.push(0)
+        for k, sg in segs {
+            const_expr(&body, false, WASM_STACK + sg.0)
+            body.resize(body.len - 1, 0)
+            ops(&body, []i64{0x41, 0, 0x41})
+            wasm_sleb(&body, sg.1 - sg.0)
+            ops(&body, []i64{0xFC, 0x08})
+            wasm_uleb(&body, k)
+            ops(&body, []i64{0x00, 0xFC, 0x09})
+            wasm_uleb(&body, k)
+        }
+        body.push(0x0B)
+        wasm_uleb(&code, body.len)
+        code.extend(body.items())
+        ftype.push(types.of(wasm_sig(nil, nil)))
     }
     imp_type := vec[i64]()
     for x in exts {
@@ -434,14 +544,22 @@ fn wasm_link(m: *Module, out: *WOutput) -> (str, str) {
     }
     section(&o, 1, &s)
     // 2: imports
-    if nimp > 0 {
+    if nimp > 0 || threaded {
         s.clear()
-        wasm_uleb(&s, nimp)
+        wasm_uleb(&s, nimp + if threaded { 1 } else { 0 })
         for k, x in exts {
             name(&s, m.externs[x].lib)
             name(&s, m.externs[x].name)
             s.push(0x00)
             wasm_uleb(&s, imp_type[k])
+        }
+        if threaded {
+            // the shared memory
+            name(&s, "marvin")
+            name(&s, "memory")
+            ops(&s, []i64{0x02, 0x03})
+            wasm_uleb(&s, heap / PAGE)
+            wasm_uleb(&s, 65536)
         }
         section(&o, 2, &s)
     }
@@ -459,22 +577,40 @@ fn wasm_link(m: *Module, out: *WOutput) -> (str, str) {
     wasm_uleb(&s, table.len + 1)
     section(&o, 4, &s)
     // 5: the memory (at most 4 GiB)
-    s.clear()
-    ops(&s, []i64{1, 0x01})
-    wasm_uleb(&s, heap / PAGE)
-    wasm_uleb(&s, 65536)
-    section(&o, 5, &s)
+    if !threaded {
+        s.clear()
+        ops(&s, []i64{1, 0x01})
+        wasm_uleb(&s, heap / PAGE)
+        wasm_uleb(&s, 65536)
+        section(&o, 5, &s)
+    }
     // 6: globals
+    pool := 0
+    for gi in 0..ng {
+        if live[gi] && m.globals[gi].name == "__wasm_pool" {
+            pool = gaddr[gi]
+        }
+    }
     s.clear()
-    s.push(3)
+    s.push(4)
     for g in 0..3 {
         ops(&s, []i64{0x7E, 0x01})
         const_expr(&s, true, if g == WG_SP { WASM_STACK } else if g == WG_LIMIT { STACK_RESERVE } else { tls_base })
     }
+    // (3: the address of the table of the workers, 0 in a program without threads)
+    ops(&s, []i64{0x7E, 0x00})
+    const_expr(&s, true, pool)
     section(&o, 6, &s)
     // 7: exports
     s.clear()
-    s.push(6)
+    s.push(if threaded { 8 } else { 7 })
+    name(&s, "__thread_pool")
+    ops(&s, []i64{3, 3})
+    if threaded {
+        name(&s, "__init_memory")
+        s.push(0)
+        wasm_uleb(&s, init_fn)
+    }
     name(&s, "memory")
     ops(&s, []i64{2, 0})
     name(&s, "_start")
@@ -500,36 +636,41 @@ fn wasm_link(m: *Module, out: *WOutput) -> (str, str) {
         }
         section(&o, 9, &s)
     }
-    // 10: code
-    section(&o, 10, &code)
-    // 11: data, without the long runs of zeros
-    segs := vec[(i64, i64)]()
-    i := 0
-    n := image.len
-    while i < n {
-        if image[i] == 0 {
-            i += 1
-            continue
-        }
-        // a segment ends before 32 zero bytes
-        j := i
-        z := 0
-        while j < n && z < 32 {
-            z = if image[j] == 0 { z + 1 } else { 0 }
-            j += 1
-        }
-        end := j - z
-        segs.push((i, end))
-        i = j
+    if threaded {
+        // 12: the number of data segments (memory.init refers to them)
+        s.clear()
+        wasm_uleb(&s, segs.len)
+        section(&o, 12, &s)
     }
-    if !segs.is_empty() {
+    // 10: code
+    if bt.len > 0 {
+        // the table's base: where the first function's body starts in the file
+        k := code.len
+        n7 := 1
+        while k >= 128 {
+            k = k >> 7
+            n7 += 1
+        }
+        set64(&bt, 0, o.len + 1 + n7 + fstart[0])
+    }
+    section(&o, 10, &code)
+    // 11: data
+    if !segs.is_empty() || threaded {
         s.clear()
         wasm_uleb(&s, segs.len)
         for sg in segs {
-            s.push(0)
-            const_expr(&s, false, WASM_STACK + sg.0)
+            if threaded {
+                s.push(1)
+            } else {
+                s.push(0)
+                const_expr(&s, false, WASM_STACK + sg.0)
+            }
             wasm_uleb(&s, sg.1 - sg.0)
-            s.extend(image[sg.0..sg.1])
+            if bt.len > 0 && sg.0 == bt_at - WASM_STACK {
+                s.extend(bt.items())
+            } else {
+                s.extend(image[sg.0..sg.1])
+            }
         }
         section(&o, 11, &s)
     }
@@ -537,7 +678,7 @@ fn wasm_link(m: *Module, out: *WOutput) -> (str, str) {
     s.clear()
     name(&s, "name")
     sub := vec[u8]()
-    wasm_uleb(&sub, nimp + nf + nhelp)
+    wasm_uleb(&sub, nimp + nf + nhelp + if threaded { 1 } else { 0 })
     for k, x in exts {
         wasm_uleb(&sub, k)
         name(&sub, m.externs[x].name)
@@ -550,9 +691,18 @@ fn wasm_link(m: *Module, out: *WOutput) -> (str, str) {
         wasm_uleb(&sub, helper0 + h)
         name(&sub, helper_name(h))
     }
+    if threaded {
+        wasm_uleb(&sub, init_fn)
+        name(&sub, "__init_memory")
+    }
     s.push(1)
     wasm_uleb(&s, sub.len)
     s.extend(sub.items())
+    section(&o, 0, &s)
+    // what the loader must know before it instantiates the module
+    s.clear()
+    name(&s, "marvin")
+    s.extend(fmt("threads=", if threaded { 1 } else { 0 }, " pages=", heap / PAGE))
     section(&o, 0, &s)
     return (o.items(), "")
 }

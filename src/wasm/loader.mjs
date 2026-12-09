@@ -21,6 +21,7 @@ const WASM_FILE = "__WASM_FILE__";
 const NODE = typeof process !== "undefined" && !!(process.versions && process.versions.node);
 const fs = NODE ? await import("node:fs") : null;
 const os = NODE ? await import("node:os") : null;
+const wt = NODE ? await import("node:worker_threads") : null;
 
 // the end of the program: thrown by `exit`, caught by run()
 class Exit {
@@ -37,6 +38,9 @@ const ERRNO = {
   ENOTEMPTY: 39, ELOOP: 40,
 };
 const errno = (e) => (e && ERRNO[e.code]) || 5;
+
+// (V8 keeps 10 frames of an error's stack unless told otherwise)
+Error.stackTraceLimit = Infinity;
 
 const sleepCell = typeof SharedArrayBuffer !== "undefined" ? new Int32Array(new SharedArrayBuffer(4)) : null;
 function sleep(ms) {
@@ -62,20 +66,35 @@ async function compile() {
   return compiled;
 }
 
-// one instance of the module: `host` is shared by the instances of a run
-function instantiate(module, host) {
-  let memory = null;
+// what the compiler wrote for the loader (the custom section "marvin"): threads, pages
+function facts(module) {
+  const out = { threads: 0, pages: 0 };
+  for (const sec of WebAssembly.Module.customSections(module, "marvin")) {
+    for (const part of new TextDecoder().decode(sec).split(" ")) {
+      const [k, v] = part.split("=");
+      out[k] = Number(v);
+    }
+  }
+  return out;
+}
+
+// one instance of the module: `host` is shared by the instances of a thread. `shared`: the
+// memory of a program with threads (else the module has its own); `first`: this instance
+// copies the data into it.
+function instantiate(module, host, shared = null, first = true) {
+  let memory = shared;
   let table = null;
   let bytes = null;
   const u8 = () => (bytes && bytes.buffer === memory.buffer ? bytes : (bytes = new Uint8Array(memory.buffer)));
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
-  const text = (p, n) => decoder.decode(u8().subarray(p, p + n));
+  // (a decoder does not read shared memory: a copy then)
+  const text = (p, n) => decoder.decode(shared ? u8().slice(p, p + n) : u8().subarray(p, p + n));
   const cstr = (p) => {
     const m = u8();
     let e = p;
     while (m[e] !== 0) e++;
-    return decoder.decode(m.subarray(p, e));
+    return text(p, e - p);
   };
   // writes the bytes of `data` at p if they fit in cap; their number
   const put = (data, p, cap) => {
@@ -99,7 +118,7 @@ function instantiate(module, host) {
       throw new Exit(code);
     },
     __js_write(fd, p, n) {
-      const data = u8().subarray(p, p + n);
+      const data = shared ? u8().slice(p, p + n) : u8().subarray(p, p + n);
       if (fd === 1 || fd === 2) return host.write(fd, data);
       if (!fs) return 9;
       let done = 0;
@@ -174,16 +193,65 @@ function instantiate(module, host) {
     },
     // a test block in an instance of its own: `start` (a function of the module) calls it
     __js_test(start, f) {
-      const child = instantiate(module, host);
-      return child.call(start, BigInt(f)) === 0 ? 1 : 0;
+      if (!shared) return instantiate(module, host).call(start, BigInt(f)) === 0 ? 1 : 0;
+      // (a program with threads: a memory and workers of its own, given up afterwards)
+      const mem = new WebAssembly.Memory({ initial: host.pages, maximum: 65536, shared: true });
+      const id = `${host.pool}/${host.children++}`;
+      const child = instantiate(module, { ...host, pool: id, children: 0 }, mem);
+      const status = child.call(start, BigInt(f));
+      host.post({ t: "drop", pool: id });
+      return status === 0 ? 1 : 0;
     },
-    // the function that reports a trap as a panic (see fault below)
-    __js_on_fault(f) {
-      onFault = f;
+    // one more worker for the threads of this memory: 0, or -1 if there are as many as may be
+    __js_thread_grow() {
+      const pool = Number(ex.__thread_pool.value);
+      const i32 = new Int32Array(memory.buffer);
+      // (one that was asked for and is not there yet will do: the caller waits for it)
+      const asked = Atomics.load(i32, (pool + 8) >> 2);
+      for (let k = 1; k <= asked; k++) {
+        if (Atomics.load(i32, (pool + 64 * k) >> 2) === 0) return 0;
+      }
+      const n = Atomics.add(i32, (pool + 8) >> 2, 1);
+      if (n >= host.maxThreads) {
+        Atomics.sub(i32, (pool + 8) >> 2, 1);
+        return -1;
+      }
+      host.post({ t: "grow", pool: host.pool, memory, index: n + 1 });
+      return 0;
+    },
+    // the function that reports a trap as a panic (see fault below), and where the frames of
+    // a stack go; with threads, the other instances find both in the table of the workers
+    __js_on_fault(f, frames, cap) {
+      onFault = [f, frames, cap];
+      if (shared) {
+        const pool = Number(ex.__thread_pool.value);
+        new Int32Array(memory.buffer).set(onFault, (pool + 16) >> 2);
+      }
+    },
+    // the frames of the callers of the function that asks, innermost first: their number
+    __js_backtrace(frames, cap) {
+      return putFrames(new Error().stack, frames, cap, 2, false);
     },
   };
-  let onFault = 0;
+  let onFault = null;
+  // Writes the frames of the module in a stack text as offsets in its file, innermost first,
+  // without the first `skip`; a return address is one past its call (the walk looks up the
+  // byte before it), the first frame of a trap is the instruction itself.
+  const putFrames = (stack, frames, cap, skip, trap) => {
+    const out = [];
+    for (const m of String(stack).matchAll(/wasm-function\[\d+\]:0x([0-9a-fA-F]+)/g)) {
+      out.push(parseInt(m[1], 16));
+    }
+    // (a stack deeper than the room: its innermost and its outermost frames)
+    let list = out.slice(skip);
+    if (list.length > cap) list = [...list.slice(0, cap >> 1), ...list.slice(list.length - (cap >> 1))];
+    const view = new DataView(memory.buffer);
+    list.forEach((x, k) => view.setBigInt64(frames + 8 * k, BigInt(trap && k === 0 ? x : x + 1), true));
+    view.setBigInt64(frames + 8 * list.length, 0n, true);
+    return list.length;
+  };
   // every other module: the functions the embedder gave for it
+  if (shared) marvin.memory = shared;
   const imports = { marvin };
   for (const imp of WebAssembly.Module.imports(module)) {
     if (imp.module === "marvin") continue;
@@ -197,22 +265,29 @@ function instantiate(module, host) {
   const ex = instance.exports;
   memory = ex.memory;
   table = ex.__indirect_function_table;
+  if (shared && first) ex.__init_memory();
   for (const name of Object.keys(imports)) {
     if (name !== "marvin" && typeof imports[name].__marvin_init === "function") {
       imports[name].__marvin_init({ memory, table });
     }
   }
-  const stackTop = ex.__stack_pointer.value;
+  const self_ = { exports: ex, memory, stackTop: ex.__stack_pointer.value };
 
   // a trap (the engine's exception) as the panic the other targets report for it: the
   // run-time library writes it, as far as it still can
   function fault(e) {
     const msg = String(e && e.message);
     const kind = /divide by zero|remainder by zero|integer overflow|division by zero|integer divide/i.test(msg) ? 1 : 0;
+    if (!onFault && shared) {
+      const pool = Number(ex.__thread_pool.value);
+      const h = new Int32Array(memory.buffer).subarray((pool + 16) >> 2, ((pool + 16) >> 2) + 3);
+      if (h[0]) onFault = [h[0], h[1], h[2]];
+    }
     if (onFault) {
       try {
-        ex.__stack_pointer.value = stackTop;
-        table.get(onFault)(BigInt(kind));
+        ex.__stack_pointer.value = self_.stackTop;
+        putFrames(e && e.stack, onFault[1], onFault[2], 0, true);
+        table.get(onFault[0])(BigInt(kind));
       } catch (e2) {
         if (e2 instanceof Exit) return e2.code;
       }
@@ -231,27 +306,176 @@ function instantiate(module, host) {
     }
     return 0;
   }
-  return {
-    exports: ex,
-    memory,
-    start: () => finish(() => ex._start(0n)),
-    call: (slot, ...a) => finish(() => table.get(slot)(...a)),
+  self_.start = () => finish(() => ex._start(0n));
+  self_.call = (slot, ...a) => finish(() => table.get(slot)(...a));
+  // as call, but null when the function returned (no exit, no trap)
+  self_.invoke = (slot, ...a) => {
+    let returned = false;
+    const status = finish(() => {
+      table.get(slot)(...a);
+      returned = true;
+    });
+    return returned ? null : status;
   };
+  return self_;
 }
 
-// Runs the program: resolves to its exit status.
-export async function run(options = {}) {
-  const module = await compile();
+// ---------- programs with threads ----------
+// The thread that calls run() only supervises: the program's main thread is a worker (it may
+// wait, which the main thread of a page may not), and so is every other thread. A worker for
+// threads waits at its slot of the program's table of workers (`__wasm_pool` in
+// src/prelude_wasm.marv, which describes the slot) and runs what is put there.
+
+function makeWorker(init, onMessage, onError) {
+  if (NODE) {
+    const w = new wt.Worker(new URL(import.meta.url), { workerData: { marvin: init } });
+    w.on("message", onMessage);
+    w.on("error", onError);
+    return w;
+  }
+  const w = new Worker(import.meta.url, { type: "module" });
+  w.onmessage = (e) => onMessage(e.data);
+  w.onerror = (e) => onError(e.error || new Error(e.message));
+  w.postMessage({ marvin: init });
+  return w;
+}
+
+const postUp = (m) => (NODE ? wt.parentPort.postMessage(m) : self.postMessage(m));
+const forever = () => {
+  for (;;) Atomics.wait(sleepCell, 0, 0);
+};
+
+// in a worker: the main thread of the program (role "main") or a thread of the pool
+async function workerMain(init) {
+  const host = makeHost(init.options, postUp, true);
+  host.pool = init.pool;
+  host.children = 0;
+  host.pages = init.pages;
+  host.imports = {};
+  await loadLibraries(init.module, host);
+  if (init.role === "main") {
+    const status = instantiate(init.module, host, init.memory, true).start();
+    postUp({ t: "exit", code: status });
+    forever();
+  }
+  const inst = instantiate(init.module, host, init.memory, false);
+  const memory = init.memory;
+  const pool = Number(inst.exports.__thread_pool.value);
+  const slot = pool + 64 * init.index;
+  const idle = () => {
+    const i32 = new Int32Array(memory.buffer);
+    Atomics.store(i32, slot >> 2, 1);
+    Atomics.add(i32, pool >> 2, 1);
+    Atomics.notify(i32, pool >> 2);
+  };
+  idle();
+  for (;;) {
+    let i32 = new Int32Array(memory.buffer);
+    for (;;) {
+      const state = Atomics.load(i32, slot >> 2);
+      if (state === 3) break;
+      Atomics.wait(i32, slot >> 2, state);
+    }
+    const job = new BigInt64Array(memory.buffer, slot, 8);
+    const entry = Number(job[1]);
+    const arg = job[2];
+    const tid = Number(job[6]);
+    inst.exports.__stack_pointer.value = job[3];
+    inst.exports.__stack_limit.value = job[4];
+    inst.exports.__tls_base.value = job[5];
+    inst.stackTop = job[3];
+    Atomics.store(i32, slot >> 2, 4);
+    const status = inst.invoke(entry, arg);
+    if (status !== null) {
+      // the thread ended the program
+      postUp({ t: "exit", code: status });
+      forever();
+    }
+    i32 = new Int32Array(memory.buffer);
+    Atomics.store(i32, tid >> 2, 0);
+    Atomics.notify(i32, tid >> 2);
+    idle();
+  }
+}
+
+// the supervisor of a program with threads: resolves to the exit status
+function supervise(module, info, options) {
+  return new Promise((resolve) => {
+    const memory = new WebAssembly.Memory({ initial: info.pages, maximum: 65536, shared: true });
+    const workers = new Map(); // by pool: the workers of a memory
+    const host = makeHost(options, null, false);
+    let done = false;
+    const end = (code) => {
+      if (done) return;
+      done = true;
+      host.flush();
+      // (the workers are gone before the program counts as ended: a process that exits while
+      // some are still starting can hang)
+      const all = [];
+      for (const list of workers.values()) for (const w of list) all.push(w.terminate());
+      const gone = Promise.all(all.map((p) => Promise.resolve(p).catch(() => {})));
+      Promise.race([gone, new Promise((r) => setTimeout(r, 3000))]).then(() => resolve(code));
+    };
+    const start = (init, pool) => {
+      const w = makeWorker({ ...init, module, pages: info.pages, options: host.plain }, onMessage, (e) => {
+        host.write(2, new TextEncoder().encode(`marvin loader: a worker failed: ${(e && e.stack) || e}\n`));
+        end(1);
+      });
+      if (!workers.has(pool)) workers.set(pool, []);
+      workers.get(pool).push(w);
+    };
+    function onMessage(m) {
+      if (m.t === "exit") end(m.code);
+      else if (m.t === "out") host.write(m.fd, m.data);
+      else if (m.t === "grow") start({ role: "thread", memory: m.memory, index: m.index, pool: m.pool }, m.pool);
+      else if (m.t === "drop") {
+        for (const w of workers.get(m.pool) || []) w.terminate();
+        workers.delete(m.pool);
+      }
+    }
+    start({ role: "main", memory, pool: "0" }, "0");
+  });
+}
+
+// the JavaScript modules a program names as libraries (`extern "./glue.mjs" fn f()`): next to
+// this file, unless the embedder gave the library
+async function loadLibraries(module, host) {
+  for (const imp of WebAssembly.Module.imports(module)) {
+    if (imp.module !== "marvin" && !host.imports[imp.module] && /\.m?js$/.test(imp.module)) {
+      host.imports[imp.module] = await import(new URL(imp.module, import.meta.url));
+    }
+  }
+}
+
+// What the instances of a thread share. `post`: in a worker, how it reaches the supervisor;
+// `remote`: output goes there (a worker of a page, or one whose embedder takes the output).
+function makeHost(options, post, inWorker) {
   const lines = { 1: "", 2: "" };
   const decoder = new TextDecoder();
   const sink = { 1: options.stdout, 2: options.stderr };
+  const remote = inWorker && (!NODE || options.remoteOut);
   const host = {
     args: [WASM_FILE, ...(options.args || [])],
     env: options.env || {},
     cwd: options.cwd || "/",
     cpus: options.cpus || (typeof navigator !== "undefined" && navigator.hardwareConcurrency) || 1,
+    maxThreads: options.threads || 64,
     imports: { ...(options.imports || {}) },
+    post,
+    // what a worker is given of the options (functions cannot be sent)
+    plain: {
+      args: options.args || [],
+      env: options.env || {},
+      cwd: options.cwd,
+      cpus: options.cpus,
+      threads: options.threads,
+      remoteOut: !!(options.stdout || options.stderr),
+    },
     write(fd, data) {
+      if (remote) {
+        post({ t: "out", fd, data: data.slice() });
+        return 0;
+      }
       if (sink[fd]) {
         sink[fd](decoder.decode(data));
         return 0;
@@ -278,22 +502,40 @@ export async function run(options = {}) {
       }
       return 0;
     },
+    flush() {
+      for (const fd of [1, 2]) {
+        if (lines[fd]) (fd === 1 ? console.log : console.error)(lines[fd]);
+        lines[fd] = "";
+      }
+    },
   };
-  // a library named as a JavaScript file (`extern "./glue.mjs" fn f()`) is that module, next
-  // to this file, unless options.imports has it
-  for (const imp of WebAssembly.Module.imports(module)) {
-    if (imp.module !== "marvin" && !host.imports[imp.module] && /\.m?js$/.test(imp.module)) {
-      host.imports[imp.module] = await import(new URL(imp.module, import.meta.url));
+  return host;
+}
+
+// Runs the program: resolves to its exit status.
+export async function run(options = {}) {
+  const module = await compile();
+  const info = facts(module);
+  if (info.threads) {
+    if (typeof SharedArrayBuffer === "undefined") {
+      throw new Error("the program starts threads, which need shared memory: the page must be cross-origin isolated (the headers Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp)");
     }
+    return supervise(module, info, options);
   }
+  const host = makeHost(options, null, false);
+  await loadLibraries(module, host);
   const status = instantiate(module, host).start();
-  for (const fd of [1, 2]) {
-    if (lines[fd]) (fd === 1 ? console.log : console.error)(lines[fd]);
-  }
+  host.flush();
   return status;
 }
 
-if (NODE) {
+if (NODE && !wt.isMainThread) {
+  if (wt.workerData && wt.workerData.marvin) await workerMain(wt.workerData.marvin);
+} else if (!NODE && typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) {
+  self.onmessage = (e) => {
+    if (e.data && e.data.marvin) workerMain(e.data.marvin);
+  };
+} else if (NODE) {
   const url = await import("node:url");
   let main = false;
   try {
@@ -306,6 +548,7 @@ if (NODE) {
       cwd: process.cwd(),
       cpus: os.availableParallelism ? os.availableParallelism() : os.cpus().length,
     });
-    process.exitCode = status;
+    // (workers of a program with threads may still be ending)
+    process.exit(status);
   }
 }
