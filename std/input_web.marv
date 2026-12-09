@@ -1,0 +1,74 @@
+// std.input, WebAssembly layer (--target wasm): gamepads from the page's Gamepad API
+// (std/web/marvin_window.mjs polls them once per frame; a browser shows a gamepad only after
+// a button on it was pressed while the page had the focus). Buttons and axes are those of the
+// "standard" mapping, in the numbering of std.input.
+priv extern "marvin_window.mjs" fn mw_pad(index: i32, buttons: *u8, axes: *f32) -> i32
+priv extern "marvin_window.mjs" fn mw_pads_changed() -> i32
+
+priv fn pad_apply(g: *Gamepad, initial: bool) -> bool {
+    b: [PAD_BUTTON_COUNT]u8
+    a: [PAD_AXIS_COUNT]f32
+    if mw_pad(i32(g.fd), ptr(b), ptr(a)) == 0 {
+        return false
+    }
+    for k in 0..PAD_BUTTON_COUNT {
+        down := g.buttons[k] & INPUT_DOWN != 0
+        if initial || down != (b[k] != 0) {
+            gamepad_event(g, if initial { 0x81 } else { 1 }, u8(k), i16(b[k]))
+        }
+    }
+    for k in 0..PAD_AXIS_COUNT {
+        g.axes[k] = fmax(fmin(a[k], 1.0), -1.0)
+    }
+    true
+}
+
+// Opens gamepad number `index` (0..3); false if the page shows none there. The current state
+// counts as the initial state (no pressed edges).
+fn gamepad_open(g: *Gamepad, index: i64) -> bool {
+    gamepad_close(g)
+    if index < 0 || index > 3 {
+        return false
+    }
+    g.fd = index
+    if !pad_apply(g, true) {
+        g.fd = 0
+        return false
+    }
+    g.connected = true
+    true
+}
+
+// Reads the gamepad's current state; false once it is disconnected. Call it after begin_frame
+// (after the window's poll) every frame.
+fn gamepad_poll(g: *Gamepad) -> bool {
+    if !g.connected {
+        return false
+    }
+    // (the edges of the last frame end here, as begin_frame ends those of the keys)
+    for k in 0..PAD_BUTTON_COUNT {
+        g.buttons[k] = g.buttons[k] & INPUT_DOWN
+    }
+    if !pad_apply(g, false) {
+        gamepad_close(g)
+        return false
+    }
+    true
+}
+
+// Forgets the gamepad and clears the state.
+fn gamepad_close(g: *Gamepad) {
+    *g = Gamepad{}
+}
+
+// True on the first call and after a gamepad came or went: then try gamepad_open for the
+// gamepads that are not connected. Never blocks.
+fn gamepad_changed(w: *GamepadWatch) -> bool {
+    first := !w.started
+    w.started = true
+    mw_pads_changed() != 0 || first
+}
+
+fn gamepad_watch_close(w: *GamepadWatch) {
+    *w = GamepadWatch{}
+}

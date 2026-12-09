@@ -183,6 +183,11 @@ function instantiate(module, host, shared = null, first = true) {
     },
     __js_cwd: (p, cap) => put(encoder.encode(host.cwd), p, cap),
     __js_cpus: () => host.cpus,
+    // std.window run_frames: the program's stack is given up (it never returns to it), and the
+    // host calls f(ctx) once per frame from now on (see `frames`)
+    __js_frames(f, ctx) {
+      throw { marvinFrames: { f, ctx } };
+    },
     // std.crypto: random bytes of the host (0, or 1 if it has none)
     __js_random(p, n) {
       if (!globalThis.crypto) return 1;
@@ -268,7 +273,7 @@ function instantiate(module, host, shared = null, first = true) {
   if (shared && first) ex.__init_memory();
   for (const name of Object.keys(imports)) {
     if (name !== "marvin" && typeof imports[name].__marvin_init === "function") {
-      imports[name].__marvin_init({ memory, table });
+      imports[name].__marvin_init({ memory, table, shared: !!shared });
     }
   }
   const self_ = { exports: ex, memory, stackTop: ex.__stack_pointer.value };
@@ -301,6 +306,7 @@ function instantiate(module, host, shared = null, first = true) {
       f();
     } catch (e) {
       if (e instanceof Exit) return e.code;
+      if (e && e.marvinFrames) return e;
       if (e instanceof WebAssembly.RuntimeError || e instanceof RangeError) return fault(e);
       throw e;
     }
@@ -320,15 +326,49 @@ function instantiate(module, host, shared = null, first = true) {
   return self_;
 }
 
+// The program until it ends: its start, then (after run_frames) one call per frame of the
+// display: requestAnimationFrame where there is one (a page, a worker of a page), else as
+// fast as the host's loop turns.
+function toEnd(inst, interval) {
+  const first = inst.start();
+  if (!first || !first.marvinFrames) return Promise.resolve(first);
+  const { f, ctx } = first.marvinFrames;
+  // (options.frameInterval: a timer of that many milliseconds instead, for a page that is
+  // not shown, where the display asks for no frames)
+  const raf = globalThis.requestAnimationFrame && !(interval > 0);
+  const next = raf ? (g) => globalThis.requestAnimationFrame(g) : (g) => setTimeout(g, interval || 0);
+  return new Promise((resolve) => {
+    const step = () => {
+      const status = inst.invoke(f, BigInt(ctx));
+      if (status === null) next(step);
+      else resolve(status && status.marvinFrames ? 0 : status);
+    };
+    next(step);
+  });
+}
+
+// ---------- libraries ----------
+// A library (a JavaScript module that a program's `extern` names) may export, besides its
+// functions:
+//   __marvin_init({ memory, table, shared })   for every instance of the module, before it runs
+//   __marvin_page({ options, send, worker })   once, in the page (the thread that called run):
+//                                              send(message, transfer) reaches __marvin_message;
+//                                              worker: the program's main thread is a worker
+//   __marvin_program({ toPage })               once, where the program's main thread runs:
+//                                              toPage(message) reaches __marvin_page_message
+//   __marvin_message(message), __marvin_page_message(message)
+//   __marvin_start()                           awaited before the program starts
+// A program without threads runs in the page itself: both sides are then the same module.
+
 // ---------- programs with threads ----------
 // The thread that calls run() only supervises: the program's main thread is a worker (it may
 // wait, which the main thread of a page may not), and so is every other thread. A worker for
 // threads waits at its slot of the program's table of workers (`__wasm_pool` in
 // src/prelude_wasm.marv, which describes the slot) and runs what is put there.
 
-function makeWorker(init, onMessage, onError) {
+function makeWorker(init, transfer, onMessage, onError) {
   if (NODE) {
-    const w = new wt.Worker(new URL(import.meta.url), { workerData: { marvin: init } });
+    const w = new wt.Worker(new URL(import.meta.url), { workerData: { marvin: init }, transferList: transfer });
     w.on("message", onMessage);
     w.on("error", onError);
     return w;
@@ -336,7 +376,7 @@ function makeWorker(init, onMessage, onError) {
   const w = new Worker(import.meta.url, { type: "module" });
   w.onmessage = (e) => onMessage(e.data);
   w.onerror = (e) => onError(e.error || new Error(e.message));
-  w.postMessage({ marvin: init });
+  w.postMessage({ marvin: init }, transfer);
   return w;
 }
 
@@ -354,7 +394,21 @@ async function workerMain(init) {
   host.imports = {};
   await loadLibraries(init.module, host);
   if (init.role === "main") {
-    const status = instantiate(init.module, host, init.memory, true).start();
+    const libs = host.imports;
+    const onLib = (m) => {
+      if (m && m.marvinLib && libs[m.marvinLib] && libs[m.marvinLib].__marvin_message) libs[m.marvinLib].__marvin_message(m.msg);
+    };
+    if (NODE) wt.parentPort.on("message", onLib);
+    else self.onmessage = (e) => onLib(e.data);
+    for (const name of Object.keys(libs)) {
+      const lib = libs[name];
+      if (lib.__marvin_program) lib.__marvin_program({ toPage: (msg) => postUp({ t: "lib", lib: name, msg }) });
+    }
+    for (const m of init.libMessages || []) onLib(m);
+    for (const name of Object.keys(libs)) {
+      if (libs[name].__marvin_start) await libs[name].__marvin_start();
+    }
+    const status = await toEnd(instantiate(init.module, host, init.memory, true), init.options.frameInterval);
     postUp({ t: "exit", code: status });
     forever();
   }
@@ -399,12 +453,32 @@ async function workerMain(init) {
 }
 
 // the supervisor of a program with threads: resolves to the exit status
-function supervise(module, info, options) {
+function supervise(module, info, options, libs) {
   return new Promise((resolve) => {
     const memory = new WebAssembly.Memory({ initial: info.pages, maximum: 65536, shared: true });
     const workers = new Map(); // by pool: the workers of a memory
     const host = makeHost(options, null, false);
     let done = false;
+    // the page side of the libraries: what they send before the main thread runs goes with
+    // its start, the rest as messages
+    let mainWorker = null;
+    const early = [];
+    const transfers = [];
+    for (const name of Object.keys(libs)) {
+      if (!libs[name].__marvin_page) continue;
+      libs[name].__marvin_page({
+        options,
+        worker: true,
+        send(msg, transfer = []) {
+          const m = { marvinLib: name, msg };
+          if (mainWorker) mainWorker.postMessage(m, transfer);
+          else {
+            early.push(m);
+            transfers.push(...transfer);
+          }
+        },
+      });
+    }
     const end = (code) => {
       if (done) return;
       done = true;
@@ -416,24 +490,28 @@ function supervise(module, info, options) {
       const gone = Promise.all(all.map((p) => Promise.resolve(p).catch(() => {})));
       Promise.race([gone, new Promise((r) => setTimeout(r, 3000))]).then(() => resolve(code));
     };
-    const start = (init, pool) => {
-      const w = makeWorker({ ...init, module, pages: info.pages, options: host.plain }, onMessage, (e) => {
+    const start = (init, pool, transfer = []) => {
+      const w = makeWorker({ ...init, module, pages: info.pages, options: host.plain }, transfer, onMessage, (e) => {
         host.write(2, new TextEncoder().encode(`marvin loader: a worker failed: ${(e && e.stack) || e}\n`));
         end(1);
       });
       if (!workers.has(pool)) workers.set(pool, []);
       workers.get(pool).push(w);
+      return w;
     };
     function onMessage(m) {
       if (m.t === "exit") end(m.code);
       else if (m.t === "out") host.write(m.fd, m.data);
+      else if (m.t === "lib") {
+        if (libs[m.lib] && libs[m.lib].__marvin_page_message) libs[m.lib].__marvin_page_message(m.msg);
+      }
       else if (m.t === "grow") start({ role: "thread", memory: m.memory, index: m.index, pool: m.pool }, m.pool);
       else if (m.t === "drop") {
         for (const w of workers.get(m.pool) || []) w.terminate();
         workers.delete(m.pool);
       }
     }
-    start({ role: "main", memory, pool: "0" }, "0");
+    mainWorker = start({ role: "main", memory, pool: "0", libMessages: early }, "0", transfers);
   });
 }
 
@@ -469,6 +547,7 @@ function makeHost(options, post, inWorker) {
       cwd: options.cwd,
       cpus: options.cpus,
       threads: options.threads,
+      frameInterval: options.frameInterval,
       remoteOut: !!(options.stdout || options.stderr),
     },
     write(fd, data) {
@@ -520,11 +599,23 @@ export async function run(options = {}) {
     if (typeof SharedArrayBuffer === "undefined") {
       throw new Error("the program starts threads, which need shared memory: the page must be cross-origin isolated (the headers Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp)");
     }
-    return supervise(module, info, options);
+    const page = { imports: { ...(options.imports || {}) } };
+    await loadLibraries(module, page);
+    return supervise(module, info, options, page.imports);
   }
   const host = makeHost(options, null, false);
   await loadLibraries(module, host);
-  const status = instantiate(module, host).start();
+  // (the page and the program are one thread: a library's two sides talk directly)
+  const libs = host.imports;
+  for (const name of Object.keys(libs)) {
+    const lib = libs[name];
+    if (lib.__marvin_program) lib.__marvin_program({ toPage: (msg) => lib.__marvin_page_message && lib.__marvin_page_message(msg) });
+    if (lib.__marvin_page) lib.__marvin_page({ options, send: (msg) => lib.__marvin_message && lib.__marvin_message(msg) });
+  }
+  for (const name of Object.keys(libs)) {
+    if (libs[name].__marvin_start) await libs[name].__marvin_start();
+  }
+  const status = await toEnd(instantiate(module, host), options.frameInterval);
   host.flush();
   return status;
 }

@@ -1,0 +1,93 @@
+// A window, input and a software framebuffer, written with run_frames so that the same
+// program runs in a browser:
+//
+//   marvin build --target wasm examples/web/canvas.marv -o build/web/canvas.wasm
+//   node tools/serve.mjs build/web      then open http://localhost:8080/canvas.html
+//
+// (and `marvin run examples/web/canvas.marv` on Linux or Windows). Arrow keys or WASD move the
+// square, the mouse leaves a trail, Escape ends the program.
+use std.window
+
+const W = 320
+const H = 200
+
+struct Game {
+    win: *Window
+    pixels: []u8
+    x: f32
+    y: f32
+    frame: i64
+    worker_sum: i64
+}
+
+fn put(g: *Game, x: i64, y: i64, r: u8, gr: u8, b: u8) {
+    if x < 0 || y < 0 || x >= W || y >= H {
+        return
+    }
+    o := (y * W + x) * 4
+    g.pixels[o] = r
+    g.pixels[o + 1] = gr
+    g.pixels[o + 2] = b
+    g.pixels[o + 3] = 255
+}
+
+fn frame(g: *Game) -> bool {
+    w := g.win
+    poll(w)
+    if should_close(w) || key_pressed(&w.input, KEY_ESCAPE) {
+        print("frames: ", g.frame, " x ", g.x)
+        return false
+    }
+    speed: f32 = 2.0
+    if key_down(&w.input, KEY_LEFT) || key_down(&w.input, KEY_A) {
+        g.x -= speed
+    }
+    if key_down(&w.input, KEY_RIGHT) || key_down(&w.input, KEY_D) {
+        g.x += speed
+    }
+    if key_down(&w.input, KEY_UP) || key_down(&w.input, KEY_W) {
+        g.y -= speed
+    }
+    if key_down(&w.input, KEY_DOWN) || key_down(&w.input, KEY_S) {
+        g.y += speed
+    }
+    g.x = fmax(0.0, fmin(g.x, f32(W - 16)))
+    g.y = fmax(0.0, fmin(g.y, f32(H - 16)))
+    // the background fades, so that the mouse leaves a trail
+    for i in 0..W * H {
+        o := i * 4
+        g.pixels[o] = u8(i64(g.pixels[o]) * 15 / 16)
+        g.pixels[o + 1] = u8(i64(g.pixels[o + 1]) * 15 / 16)
+        g.pixels[o + 2] = u8((i64(g.pixels[o + 2]) * 15 + 48) / 16)
+        g.pixels[o + 3] = 255
+    }
+    m := mouse_in_frame(w, W, H)
+    for dy in -2..3 {
+        for dx in -2..3 {
+            put(g, i64(m.x) + dx, i64(m.y) + dy, 255, 220, 80)
+        }
+    }
+    down := mouse_down(&w.input, MOUSE_LEFT)
+    for dy in 0..16 {
+        for dx in 0..16 {
+            put(g, i64(g.x) + dx, i64(g.y) + dy, if down { 255 } else { 90 }, 200, 120)
+        }
+    }
+    present(w, g.pixels, W, H)
+    g.frame += 1
+    true
+}
+
+fn main() {
+    w, ok := window_open(WindowDesc{title: "Marvin on a canvas", width: W * 3, height: H * 3})
+    if !ok {
+        print("no window here")
+        return
+    }
+    g := new[Game]()
+    g.win = w
+    g.pixels = alloc[u8](W * H * 4)
+    g.x = 152.0
+    g.y = 92.0
+    run_frames(frame, g)
+}

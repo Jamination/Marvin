@@ -80,6 +80,13 @@ priv const PRELUDE_MACOS = embed("prelude_macos.marv")
 priv const PRELUDE_WASM = embed("prelude_wasm.marv")
 // --target wasm: the JavaScript module that instantiates the program, written next to it
 priv const WASM_LOADER = embed("wasm/loader.mjs")
+// the JavaScript sides of the bundled modules (std/web): a program whose `extern` functions
+// name one as their library gets the file written next to its module
+// the page written for a program with a window (prog.html, if there is none)
+priv const WASM_PAGE = embed("wasm/page.html")
+priv const WASM_GLUE = [_](str, str){
+    ("marvin_window.mjs", embed("../std/web/marvin_window.mjs")),
+}
 
 // bundled modules that only exist for Linux: what a program built for Windows can use instead
 priv const LINUX_ONLY = [_](str, str){
@@ -127,9 +134,11 @@ priv const STD_MODULES = [_](str, str){
     ("window_linux", embed("../std/window_linux.marv")),
     ("window_wayland", embed("../std/window_wayland.marv")),
     ("window_windows", embed("../std/window_windows.marv")),
+    ("window_web", embed("../std/window_web.marv")),
     ("input", embed("../std/input.marv")),
     ("input_linux", embed("../std/input_linux.marv")),
     ("input_windows", embed("../std/input_windows.marv")),
+    ("input_web", embed("../std/input_web.marv")),
     ("audio", embed("../std/audio.marv")),
     ("audio_linux", embed("../std/audio_linux.marv")),
     ("audio_windows", embed("../std/audio_windows.marv")),
@@ -1907,6 +1916,28 @@ priv fn real_main() -> i64 {
         if !write_file(loader_path, loader) {
             driver_error(loader_path, fmt("cannot write `", loader_path, "`: ", os_error(io_error())))
             return 1
+        }
+        page_path := fmt(loader_path[..len(loader_path) - 4], ".html")
+        for g in WASM_GLUE {
+            used := false
+            for x in module.externs {
+                used = used || x.lib == g.0
+            }
+            glue_path := path_join(path_parent(out_path).or("."), g.0)
+            if used && !write_file(glue_path, g.1) {
+                driver_error(glue_path, fmt("cannot write `", glue_path, "`: ", os_error(io_error())))
+                return 1
+            }
+            // a program with a window: a page that shows it, unless there is one already
+            _, has_page := file_id(page_path)
+            if used && g.0 == "marvin_window.mjs" && !has_page {
+                page := replace(WASM_PAGE, "__LOADER__", path_file_name(loader_path).or("a.mjs"))
+                page = replace(page, "__TITLE__", path_file_stem(out_path).or("a"))
+                if !write_file(page_path, page) {
+                    driver_error(page_path, fmt("cannot write `", page_path, "`: ", os_error(io_error())))
+                    return 1
+                }
+            }
         }
     } else {
         make_executable(out_path)

@@ -1,0 +1,145 @@
+// std.window, WebAssembly layer (--target wasm): the window is a canvas of the page that runs
+// the program (std/web/marvin_window.mjs, written next to the program, is the JavaScript
+// side). The canvas is `options.canvas` of the loader's run(), else the first <canvas> of the
+// page, else a new one. There is one window; under Node.js there is none (window_open fails).
+//
+// A page shows a frame when the program gives control back to it, so a program for this
+// target does not loop over its frames itself: it hands its frame function to run_frames
+// (std/window.marv), which works on every target.
+//
+// What a page does differently: the size of a window that is not resizable is the size the
+// program asks for (in CSS pixels on the page, unless the page styled the canvas); a
+// resizable one has the size the page gives its canvas, in device pixels, and follows it.
+// Locking the pointer and going fullscreen need a gesture of the user: they take effect at
+// once if the program asks shortly after a key or button press, else at the next one. A page
+// cannot be closed by its program: close() only marks the window closed.
+priv extern "marvin_window.mjs" fn mw_open(title: *u8, n: i32, width: i32, height: i32, resizable: i32) -> i32
+priv extern "marvin_window.mjs" fn mw_size(out: *i32)
+priv extern "marvin_window.mjs" fn mw_event(out: *i32) -> i32
+priv extern "marvin_window.mjs" fn mw_set_title(title: *u8, n: i32)
+priv extern "marvin_window.mjs" fn mw_cursor(visible: i32, locked: i32)
+priv extern "marvin_window.mjs" fn mw_fullscreen(on: i32)
+priv extern "marvin_window.mjs" fn mw_present(pixels: *u8, pw: i32, ph: i32) -> i32
+priv extern "marvin_window.mjs" fn mw_close()
+
+struct WindowOs {
+    open: bool
+}
+
+priv fn flag(b: bool) -> i32 {
+    if b { 1 } else { 0 }
+}
+
+// Opens the window described by `d`: the page's canvas; false where there is none.
+fn window_open(d: WindowDesc) -> (*Window, bool) {
+    w := new[Window]()
+    w.width = if d.width > 0 { d.width } else { 640 }
+    w.height = if d.height > 0 { d.height } else { 480 }
+    if mw_open(ptr(d.title), i32(len(d.title)), i32(w.width), i32(w.height), flag(d.resizable)) == 0 {
+        return (nil, false)
+    }
+    w.os.open = true
+    w.input.focused = true
+    if d.resizable {
+        sz: [2]i32
+        mw_size(ptr(sz))
+        if sz[0] > 0 && sz[1] > 0 {
+            w.width = i64(sz[0])
+            w.height = i64(sz[1])
+        }
+    }
+    if d.fullscreen {
+        set_fullscreen(w, true)
+    }
+    (w, true)
+}
+
+// Sets the title of the page (UTF-8).
+fn set_title(w: *Window, title: str) {
+    if w.os.open {
+        mw_set_title(ptr(title), i32(len(title)))
+    }
+}
+
+// Starts a new input frame and processes every pending event of the page: updates `w.input`,
+// refills the event queue (events of the previous poll are discarded) and the size. Never
+// blocks. Call it once at the top of every frame.
+fn poll(w: *Window) {
+    begin_frame(&w.input)
+    clear_events(&w.events)
+    if !w.os.open {
+        return
+    }
+    raw: [7]i32
+    while mw_event(ptr(raw)) != 0 {
+        if raw[0] == 100 {
+            // the pointer is locked: its motion
+            feed_motion(&w.input, f32(raw[2]), f32(raw[3]))
+            continue
+        }
+        e := Event{kind: cast[EventKind](i64(raw[0])), key: i64(raw[1]), x: i64(raw[2]), y: i64(raw[3]), codepoint: u32(raw[4]), mods: u8(raw[5]), repeat: raw[6] != 0}
+        match e.kind {
+            EventResize => {
+                w.width = e.x
+                w.height = e.y
+            }
+            EventClose => w.closing = true
+            EventMinimize => w.minimized = true
+            EventRestore => w.minimized = false
+            EventUnfocus => release_all(&w.input)
+            _ => {}
+        }
+        feed(&w.input, e)
+        push_event(&w.events, e)
+    }
+}
+
+// Shows or hides the mouse pointer while it is over the canvas.
+fn set_cursor_visible(w: *Window, visible: bool) {
+    w.cursor_hidden = !visible
+    if w.os.open {
+        mw_cursor(flag(visible), flag(w.cursor_locked))
+    }
+}
+
+// Locks the pointer to the canvas (it is hidden, and mouse_delta reports its motion) or frees
+// it. The page grants the lock only after a gesture of the user (see the top); the user leaves
+// it with Escape.
+fn set_cursor_locked(w: *Window, locked: bool) {
+    w.cursor_locked = locked
+    if w.os.open {
+        mw_cursor(flag(!w.cursor_hidden), flag(locked))
+    }
+}
+
+// Text input needs no switch in a page: EventText arrives with every key that makes a
+// character.
+fn set_text_input(w: *Window, on: bool) {
+    w.text_input = on
+}
+
+// Makes the canvas fill the screen, or back (granted after a gesture of the user: see the top).
+fn set_fullscreen(w: *Window, on: bool) {
+    w.fullscreen = on
+    if w.os.open {
+        mw_fullscreen(flag(on))
+    }
+}
+
+// Shows a `pw` x `ph` RGBA8 framebuffer (4 bytes per pixel, rows top to bottom), scaled to
+// the largest size that fits the canvas with its proportions. False if nothing can be shown.
+fn present(w: *Window, pixels: []u8, pw: i64, ph: i64) -> bool {
+    if !w.os.open || pw <= 0 || ph <= 0 || len(pixels) < pw * ph * 4 {
+        return false
+    }
+    mw_present(ptr(pixels), i32(pw), i32(ph)) != 0
+}
+
+// Marks the window closed (should_close is true; other calls do nothing). The page stays.
+fn close(w: *Window) {
+    w.closing = true
+    if w.os.open {
+        w.os.open = false
+        mw_close()
+    }
+}

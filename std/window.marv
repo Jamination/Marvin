@@ -128,6 +128,51 @@ fn mouse_in_frame(w: *Window, pw: i64, ph: i64) -> vec2 {
 // the OS layer of the target
 when TARGET_OS == Windows {
     use std.window_windows
+} else when TARGET_OS == Wasm {
+    use std.window_web
 } else {
     use std.window_linux
+}
+
+// ---- the frame loop ----
+priv struct FrameJob[C] {
+    frame: fn(C) -> bool
+    ctx: C
+}
+
+priv fn frame_step[C](p: i64) {
+    j := cast[*FrameJob[C]](p)
+    if !j.frame(j.ctx) {
+        exit(0)
+    }
+}
+
+when TARGET_OS == Wasm {
+    priv extern "marvin" fn __js_frames(step: fn(i64), job: *u8)
+}
+
+// Calls `frame(ctx)` again and again until it returns false, then ends the program (exit
+// status 0): the main loop of a program that draws, written so that it also works where the
+// system drives the loop. Never returns: what main would do after its loop belongs at the end
+// of the last frame. On Linux and Windows this is the loop itself (`frame` blocks as the
+// program's presentation does: vertical sync, or its own pacing). In a page (--target wasm)
+// the browser calls `frame` once per frame of the display and shows what was drawn when it
+// returns; a frame that loops or sleeps there freezes the page.
+fn run_frames[C](frame: fn(C) -> bool, ctx: C) -> never {
+    when TARGET_OS == Wasm {
+        j := new[FrameJob[C]]()
+        j.frame = frame
+        j.ctx = ctx
+        __js_frames(frame_step[C], cast[*u8](j))
+        // (the host took over: this is not reached)
+        loop {
+            exit(0)
+        }
+    } else {
+        loop {
+            if !frame(ctx) {
+                exit(0)
+            }
+        }
+    }
 }

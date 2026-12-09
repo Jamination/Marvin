@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #101014; color: #ddd; font: 14px system-ui, sans-serif; }
+  body { display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  canvas { outline: none; max-width: 100vw; max-height: 100vh; image-rendering: pixelated; }
+  #note { position: fixed; left: 12px; bottom: 10px; opacity: 0.8; white-space: pre-wrap; }
+</style>
+<canvas></canvas>
+<div id="note"></div>
+<script type="module">
+  // The page of a Marvin program built with --target wasm (written once: edit it freely).
+  import { run } from "./__LOADER__";
+  const note = document.getElementById("note");
+  try {
+    const status = await run({ canvas: document.querySelector("canvas") });
+    note.textContent = status === 0 ? "the program has ended" : `the program ended with status ${status}`;
+  } catch (e) {
+    note.textContent = String(e && e.message ? e.message : e);
+    throw e;
+  }
+</script>
+</html>

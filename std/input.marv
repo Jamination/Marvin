@@ -668,6 +668,8 @@ fn action_vec2(m: *ActionMap, i: *Input, left: i64, right: i64, up: i64, down: i
 // the OS layer of the target
 when TARGET_OS == Windows {
     use std.input_windows
+} else when TARGET_OS == Wasm {
+    use std.input_web
 } else {
     use std.input_linux
 }
