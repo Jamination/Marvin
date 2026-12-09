@@ -3,7 +3,7 @@
 # the tests, the options and the targets); this script builds it with build/marvin as
 # build/marvtest when that is missing or older than its source (./build.sh builds it too), and
 # starts it in the repository root.
-# Usage: tests/run.sh [-j N] [-v] [--target linux|windows [--host-wine path/to/marvin.exe]] [path/to/marvin] [filter]
+# Usage: tests/run.sh [-j N] [-v] [--target linux|windows|wasm [--host-wine path/to/marvin.exe]] [path/to/marvin] [filter]
 # One word alone is the filter unless it names a file: tests/run.sh match. The arguments go to
 # the runner unchanged.
 # On Windows: tests\run.bat.

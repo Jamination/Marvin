@@ -49,6 +49,8 @@ use "arm64/regalloc.marv"
 use "arm64/emit.marv"
 use "arm64/mod.marv"
 use "arm64/backtrace.marv"
+use "wasm/emit.marv"
+use "wasm/mod.marv"
 use "elf_arm64.marv"
 use "macho.marv"
 use "elf.marv"
@@ -74,6 +76,9 @@ priv const PRELUDE_LINUX = embed("prelude_linux.marv")
 priv const PRELUDE_WINDOWS = embed("prelude_windows.marv")
 priv const PRELUDE_LINUX_ARM64 = embed("prelude_linux_arm64.marv")
 priv const PRELUDE_MACOS = embed("prelude_macos.marv")
+priv const PRELUDE_WASM = embed("prelude_wasm.marv")
+// --target wasm: the JavaScript module that instantiates the program, written next to it
+priv const WASM_LOADER = embed("wasm/loader.mjs")
 
 // bundled modules that only exist for Linux: what a program built for Windows can use instead
 priv const LINUX_ONLY = [_](str, str){
@@ -85,11 +90,11 @@ priv const LINUX_ONLY = [_](str, str){
 // the operating system the executable is built for (`--target linux|windows`); the default
 // is the one the compiler runs on (parse_args). Read by the back end (calling convention,
 // frames), the linker (ELF or PE) and wherever the run-time library is chosen.
-enum TargetOs { TargetLinux, TargetWindows, TargetMacOS }
+enum TargetOs { TargetLinux, TargetWindows, TargetMacOS, TargetWasm }
 
 target_os: TargetOs
 // the processor (`--target linux-arm64`: AArch64, src/arm64 and src/elf_arm64.marv)
-enum TargetArch { ArchX86_64, ArchArm64 }
+enum TargetArch { ArchX86_64, ArchArm64, ArchWasm32 }
 
 target_arch: TargetArch
 // `--gui` (Windows only): the PE gets the GUI subsystem instead of the console one (pe_link)
@@ -344,6 +349,7 @@ priv fn builtin_library() -> Vec[(str, str)] {
     v.push(("prelude_windows.marv", PRELUDE_WINDOWS))
     v.push(("prelude_linux_arm64.marv", PRELUDE_LINUX_ARM64))
     v.push(("prelude_macos.marv", PRELUDE_MACOS))
+    v.push(("prelude_wasm.marv", PRELUDE_WASM))
     for m in STD_MODULES {
         v.push((fmt(m.0, ".marv"), m.1))
     }
@@ -435,7 +441,7 @@ priv fn only_has(names: *Vec[str], file: i64) -> bool {
 priv fn usage_text() -> str {
     return concat("usage: marvin <command> <file.marv> [options]   (options may also stand before the command or the file)\n       marvin --version [--json]\n       marvin --help\n",
         concat("commands:\n  build   compile to a static x86-64 executable (Linux ELF, or Windows PE with --target windows)\n  run     build and run (arguments after `--` are passed on)\n  test    build and run all `test` blocks (`--filter <pat>`, `--only <file>`, `--json`)\n  check   type-check only (`main` need not exist: one file of a program can be checked alone)\n  sigs    list the declarations of a file (`--std`, `--pub`, `--filter <pat>`, `--json`)\n  fmt     rewrite files in the canonical layout (`marvin fmt --check` lists those that would change)\n  lsp     run the Language Server Protocol (LSP) server over stdio\n  query   one-shot JSON semantic queries (`hover`, `def`, `refs`, `complete`, `symbols`)\n  capabilities  describe the language and compiler as one JSON object (keywords, types,\n          modules, limits, defined behaviour, diagnostic codes)\n  explain print what a diagnostic code means: `marvin explain E0401`\n  version print the compiler's version and default target (also --version)\n  help    print this help message (also --help, -h)\n",
-            "options:\n  -o <path>       output path (default: input without .marv; with .exe for windows)\n  --target <os>   linux or windows (default: the system marvin runs on); linux-arm64 (experimental:\n                  AArch64, see docs/ARM64_TEST.md); macos (experimental:\n                  arm64, never run: see docs/MACOS_TEST.md)\n  --all-targets   check: type-check once for every target\n  -D NAME=VALUE   set the program's constant NAME (-D NAME: a bool constant set to true)\n  -W, --warn      enable compiler warnings (unused locals, unreachable code, self-assignment)\n  --deny-warnings treat warnings as errors (implies -W)\n  --std           sigs: include the standard library (same as `-- std`)\n  --pub           sigs: omit `priv` declarations\n  --filter <pat>  sigs / test: only declarations or tests whose name contains <pat>\n  --only <file>   check: the warnings of <file> only; test: the tests of <file> only\n                  (may be given several times)\n  --gui           windows: a GUI program (no console window of its own)\n  --icon <ico>    windows: the icon of the executable (an .ico file)\n  --version-info NAME=VALUE\n                  windows: version information (FileDescription, ProductName, CompanyName,\n                  FileVersion, LegalCopyright, ...), once per name\n  --unchecked     disable bounds/division checks\n  -O0, -O1, -O2   optimization level (default: -O2; -O0 disables optimizations)\n  -g              debug information for debuggers and profilers (DWARF; Windows: also a .pdb)\n  --json          print diagnostics, sigs, test results or version as JSON on stdout\n  --emit-ir       print optimized IR to stdout\n  --emit-asm      print the selected machine code to stdout\n  --version       print the compiler's version and default target\n  -h, --help      print this help message\n"))
+            "options:\n  -o <path>       output path (default: input without .marv; with .exe for windows)\n  --target <os>   linux or windows (default: the system marvin runs on); linux-arm64 (experimental:\n                  AArch64, see docs/ARM64_TEST.md); macos (experimental:\n                  arm64, never run: see docs/MACOS_TEST.md); wasm (experimental: a\n                  WebAssembly module and its loader, run by Node.js or a browser)\n  --all-targets   check: type-check once for every target\n  -D NAME=VALUE   set the program's constant NAME (-D NAME: a bool constant set to true)\n  -W, --warn      enable compiler warnings (unused locals, unreachable code, self-assignment)\n  --deny-warnings treat warnings as errors (implies -W)\n  --std           sigs: include the standard library (same as `-- std`)\n  --pub           sigs: omit `priv` declarations\n  --filter <pat>  sigs / test: only declarations or tests whose name contains <pat>\n  --only <file>   check: the warnings of <file> only; test: the tests of <file> only\n                  (may be given several times)\n  --gui           windows: a GUI program (no console window of its own)\n  --icon <ico>    windows: the icon of the executable (an .ico file)\n  --version-info NAME=VALUE\n                  windows: version information (FileDescription, ProductName, CompanyName,\n                  FileVersion, LegalCopyright, ...), once per name\n  --unchecked     disable bounds/division checks\n  -O0, -O1, -O2   optimization level (default: -O2; -O0 disables optimizations)\n  -g              debug information for debuggers and profilers (DWARF; Windows: also a .pdb)\n  --json          print diagnostics, sigs, test results or version as JSON on stdout\n  --emit-ir       print optimized IR to stdout\n  --emit-asm      print the selected machine code to stdout\n  --version       print the compiler's version and default target\n  -h, --help      print this help message\n"))
 }
 
 // `"a","b"`: the elements of a JSON array of strings
@@ -515,7 +521,7 @@ priv fn capabilities_json() -> str {
     o.push(fmt("\"language\":\"Marvin\",\"version\":", json_str(VERSION)))
     o.push(fmt("\"host\":{\"os\":", json_str(os_name), ",\"arch\":", json_str(arch_name), "}"))
     o.push("\"source\":{\"extension\":\".marv\",\"encoding\":\"UTF-8\",\"entry\":\"fn main() or fn main() -> i64\",\"comment\":\"//\",\"statement_end\":\"end of line\"}")
-    o.push("\"targets\":[{\"name\":\"linux\",\"arch\":\"x86-64\",\"status\":\"supported\"},{\"name\":\"windows\",\"arch\":\"x86-64\",\"status\":\"supported\"},{\"name\":\"linux-arm64\",\"arch\":\"arm64\",\"status\":\"experimental\"},{\"name\":\"macos\",\"arch\":\"arm64\",\"status\":\"experimental, never run\"}]")
+    o.push("\"targets\":[{\"name\":\"linux\",\"arch\":\"x86-64\",\"status\":\"supported\"},{\"name\":\"windows\",\"arch\":\"x86-64\",\"status\":\"supported\"},{\"name\":\"linux-arm64\",\"arch\":\"arm64\",\"status\":\"experimental\"},{\"name\":\"macos\",\"arch\":\"arm64\",\"status\":\"experimental, never run\"},{\"name\":\"wasm\",\"arch\":\"wasm32\",\"status\":\"experimental\"}]")
     o.push(fmt("\"commands\":[", json_strs([]str{"build", "run", "test", "check", "sigs", "fmt", "lsp", "query", "capabilities", "explain", "version", "help"}), "]"))
     o.push(fmt("\"keywords\":[", json_strs(lexer_keywords()), "]"))
     o.push(fmt("\"builtin_types\":[", json_strs(types.items()), "]"))
@@ -681,7 +687,7 @@ priv fn parse_args() -> Args {
             "--target" => {
                 i += 1
                 if i >= av.len {
-                    usage("--target needs an operating system: linux, windows, linux-arm64 or macos")
+                    usage("--target needs an operating system: linux, windows, linux-arm64, macos or wasm")
                 }
                 a.target_set = true
                 match av[i] {
@@ -701,7 +707,11 @@ priv fn parse_args() -> Args {
                         target_os = TargetLinux
                         target_arch = ArchArm64
                     }
-                    _ => usage(fmt("unknown target ", av[i], " (linux, windows, linux-arm64 or macos)"))
+                    "wasm" => {
+                        target_os = TargetWasm
+                        target_arch = ArchWasm32
+                    }
+                    _ => usage(fmt("unknown target ", av[i], " (linux, windows, linux-arm64, macos or wasm)"))
                 }
             }
             "--json" => json = true
@@ -777,6 +787,9 @@ priv fn parse_args() -> Args {
     }
     if len(a.input) == 0 {
         usage(if only_paths.is_empty() { fmt("`marvin ", a.cmd, "` needs a source file") } else { "no source file: --only names the file whose warnings (or tests) to show; give the program's file too: marvin check src/main.marv --only src/world.marv" })
+    }
+    if dbg_on && target_arch == ArchWasm32 {
+        usage("-g: debug information is not written for --target wasm yet (only x86-64: DWARF on Linux, PDB on Windows)")
     }
     if dbg_on && target_arch == ArchArm64 {
         usage(fmt("-g: debug information is not written for --target ", if target_os == TargetMacOS { "macos" } else { "linux-arm64" }, " yet (only x86-64: DWARF on Linux, PDB on Windows)"))
@@ -1280,6 +1293,7 @@ fn sigs_text(name: str) -> str {
         "prelude_windows.marv" => PRELUDE_WINDOWS
         "prelude_linux_arm64.marv" => PRELUDE_LINUX_ARM64
         "prelude_macos.marv" => PRELUDE_MACOS
+        "prelude_wasm.marv" => PRELUDE_WASM
         _ => ""
     }
 }
@@ -1389,6 +1403,9 @@ priv fn load(ar: *Args) -> (Sources, i64) {
     if target_arch == ArchArm64 {
         layer_name, layer = if target_os == TargetMacOS { ("prelude_macos.marv", PRELUDE_MACOS) } else { ("prelude_linux_arm64.marv", PRELUDE_LINUX_ARM64) }
     }
+    if target_arch == ArchWasm32 {
+        layer_name, layer = ("prelude_wasm.marv", PRELUDE_WASM)
+    }
     pre_path, pre_set := env_get("MARVIN_PRELUDE")
     if pre_set {
         t, err := read_to_string(pre_path)
@@ -1496,7 +1513,7 @@ priv fn program(src: *Sources, n_prelude: i64, test_mode: bool, need_main: bool)
     }
     entry := vec[str]()
     entry.push("fn __entry(sp: i64) -> never {\n __rt_init(sp)\n")
-    if has_c && has_bt_c {
+    if has_c && has_bt_c && target_os != TargetWasm {
         // (stack traces through C code: only a program that declares C functions has them; a
         // run-time library of MARVIN_PRELUDE may lack them)
         entry.push(" __bt_c_init()\n")
@@ -1651,6 +1668,9 @@ fn lsp_analyze(path: str, overlays: *Map[str, str]) -> (Sources, i64, Cx, bool) 
     if target_arch == ArchArm64 {
         layer_name, layer = if target_os == TargetMacOS { ("prelude_macos.marv", PRELUDE_MACOS) } else { ("prelude_linux_arm64.marv", PRELUDE_LINUX_ARM64) }
     }
+    if target_arch == ArchWasm32 {
+        layer_name, layer = ("prelude_wasm.marv", PRELUDE_WASM)
+    }
     src.add_text("<prelude>", prelude, None, true)
     src.add_text(fmt("<", layer_name[..len(layer_name) - 5], ">"), layer, None, true)
     src.n_core = src.names.len
@@ -1778,7 +1798,10 @@ priv fn real_main() -> i64 {
     // the back end (arm64: src/arm64); the linker runs below, once the output path is known
     aout: A64Output
     out: Output
-    if target_arch == ArchArm64 {
+    wout: WOutput
+    if target_arch == ArchWasm32 {
+        wout = wasm_compile(&module)
+    } else if target_arch == ArchArm64 {
         aout = a64_compile(&module, ar.emit_asm)
         for fi in aout.code_files {
             fname := file_name(&src.names, fi)
@@ -1818,6 +1841,8 @@ priv fn real_main() -> i64 {
             // the test runner gets its own name: `marvin test` must not replace the program
             if target_os == TargetWindows {
                 if test_mode { fmt(cand, ".test.exe") } else { fmt(cand, ".exe") }
+            } else if target_os == TargetWasm {
+                if test_mode { fmt(cand, ".test.wasm") } else { fmt(cand, ".wasm") }
             } else if test_mode {
                 fmt(cand, ".test")
             } else if path_comps(cand).items() == path_comps(ar.input).items() {
@@ -1853,7 +1878,7 @@ priv fn real_main() -> i64 {
             dbg_pdb_path = replace(dbg_pdb_path, "/", "\\")
         }
     }
-    bytes, link_err := if target_os == TargetMacOS { macho_link(&module, &aout, path_file_name(out_path).or("a.out")) } else if target_arch == ArchArm64 { elf_arm64_link(&module, &aout) } else if target_os == TargetWindows { pe_link(&module, &out) } else { elf_link(&module, &out) }
+    bytes, link_err := if target_arch == ArchWasm32 { wasm_link(&module, &wout) } else if target_os == TargetMacOS { macho_link(&module, &aout, path_file_name(out_path).or("a.out")) } else if target_arch == ArchArm64 { elf_arm64_link(&module, &aout) } else if target_os == TargetWindows { pe_link(&module, &out) } else { elf_link(&module, &out) }
     if len(link_err) != 0 {
         driver_error(ar.input, link_err)
         return 1
@@ -1874,7 +1899,17 @@ priv fn real_main() -> i64 {
         driver_error(out_path, fmt("cannot write `", out_path, "`: ", os_error(errno)))
         return 1
     }
-    make_executable(out_path)
+    // --target wasm: the loader next to the module (prog.wasm -> prog.mjs)
+    loader_path := fmt(if ends_with(out_path, ".wasm") { out_path[..len(out_path) - 5] } else { out_path }, ".mjs")
+    if target_os == TargetWasm {
+        loader := replace(WASM_LOADER, "__WASM_FILE__", path_file_name(out_path).or("a.wasm"))
+        if !write_file(loader_path, loader) {
+            driver_error(loader_path, fmt("cannot write `", loader_path, "`: ", os_error(io_error())))
+            return 1
+        }
+    } else {
+        make_executable(out_path)
+    }
     if ar.cmd == "run" || ar.cmd == "test" {
         extra_env := vec[str]()
         if test_mode {
@@ -1887,6 +1922,9 @@ priv fn real_main() -> i64 {
         }
         if target_os == TargetWindows && TARGET_OS != Windows {
             return run_windows(out_path, ar.rest.items(), extra_env.items())
+        }
+        if target_os == TargetWasm {
+            return run_wasm(loader_path, ar.rest.items(), extra_env.items())
         }
         if target_os == TargetMacOS {
             driver_error(out_path, fmt("built `", out_path, "`, a macOS executable, which cannot run here"))
@@ -1949,6 +1987,39 @@ priv fn run_windows(exe: str, argv: []str, extra_env: []str) -> i64 {
     code := run_program_env(wine, wargs.items(), drop, add.items())
     if code < 0 {
         driver_error(exe, fmt("cannot run `", wine, "`: ", os_error(11)))
+        return 1
+    }
+    return code
+}
+
+// `marvin run` / `marvin test` of a WebAssembly module: its loader under Node.js (`node` on the
+// PATH, or the program MARVIN_NODE names)
+priv fn run_wasm(loader: str, argv: []str, extra_env: []str) -> i64 {
+    node, nset := env_get("MARVIN_NODE")
+    if !nset || len(node) == 0 {
+        node = ""
+        path, has_path := env_get("PATH")
+        if has_path {
+            sep: u8 = if TARGET_OS == Windows { ';' } else { ':' }
+            for d in split(path, sep) {
+                cand := path_join(if len(d) == 0 { "." } else { d }, if TARGET_OS == Windows { "node.exe" } else { "node" })
+                _, ok := file_id(cand)
+                if ok {
+                    node = cand
+                    break
+                }
+            }
+        }
+    }
+    if len(node) == 0 {
+        driver_error(loader, fmt("built `", loader, "`, the loader of a WebAssembly module: `node` (Node.js) is not on the PATH to run it (MARVIN_NODE names another program)"))
+        return 1
+    }
+    nargs := vec_one(loader)
+    nargs.extend(argv)
+    code := if len(extra_env) == 0 { run_program(node, nargs.items()) } else { run_program_env(node, nargs.items(), nil, extra_env) }
+    if code < 0 {
+        driver_error(loader, fmt("cannot run `", node, "`: ", os_error(11)))
         return 1
     }
     return code

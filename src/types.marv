@@ -318,6 +318,14 @@ fn is_scalar(self: *Types, t: i64) -> bool {
     }
 }
 
+// a pointer or a function value
+fn is_address(self: *Types, t: i64) -> bool {
+    match self.k(t) {
+        Ptr(_), Fn(_, _) => true
+        _ => false
+    }
+}
+
 priv fn names(self: *Types, v: Vec[i64]) -> str {
     parts := vec[str]()
     for t in v {

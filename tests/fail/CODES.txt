@@ -551,6 +551,7 @@ vec_user.marv 6:11 E0406
 vec_user.marv 7:14 E0406
 vec_user.marv 8:13 E0406
 vec_user.marv 9:5 W0001
+wasm_extern_value.marv 6:10 E0901
 when_define_type.marv 2:1 E0704
 when_define_type.marv 3:1 E0704
 when_define_type.marv 4:1 E0704

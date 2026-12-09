@@ -212,6 +212,7 @@ executables before and after); the conventions below describe the result.
 | `src/regalloc.marv` | the register allocator of both back ends (iterated register coalescing: liveness, interference graph, coalescing, simplify / select, spill choice and spill rounds), generic over the target's machine function and instruction types; the target supplies the rest ([register allocation](#register-allocation)) |
 | `src/x86/*.marv` | instruction selection, the x86-64 part of register allocation (register file, spill code with memory operands), encoder; `mod.marv` is the backend driver |
 | `src/arm64/*.marv`, `src/elf_arm64.marv` | the arm64 back end (`--target linux-arm64`) and its ELF writer: instruction selection, the arm64 part of register allocation (register file, spill loads and stores), encoder, driver ([arm64 target](#arm64-target)) |
+| `src/wasm/*.marv`, `src/wasm/loader.mjs`, `src/prelude_wasm.marv` | the WebAssembly back end (`--target wasm`): `emit.marv` (a function of the IR as a function body), `mod.marv` (driver and module writer), the JavaScript loader written next to every module, the run-time library layer; see [wasm target](#wasm-target) |
 | `src/elf.marv` | ELF writer (Linux) |
 | `src/pe.marv` | PE32+ writer (Windows, `--target windows`): sections, DLL import table, base relocations |
 | `src/rsrc.marv` | the resources of a Windows executable (`.rsrc`): manifest, icon (`--icon`), version information (`--version-info`); included by `pe.marv` |
@@ -879,6 +880,71 @@ is Linux); the differences are:
   `tests/sys/NAME.c` with clang for it (`--target=aarch64-linux-gnu`, freestanding, ld.lld:
   `clang` in PATH or `ALTEST_CLANG`), so `tests/sys/c_abi` runs Marvin code against C that clang
   compiled, in both directions. What only real hardware can check: `docs/ARM64_TEST.md`.
+
+## wasm target
+
+`--target wasm` makes a WebAssembly module (`prog.wasm`) and the JavaScript module that loads it
+(`prog.mjs`, the same file for every program: `src/wasm/loader.mjs`). `node prog.mjs` runs it;
+a page imports `run` from it. Experimental: the language, the core library, files (under
+Node.js) and `marvin test` work; threads, stack traces, `-g` and the bundled modules that talk
+to a system (std.window, std.net, std.audio, std.input, std.vk, ...) do not yet.
+`TARGET_OS == Wasm`, `TARGET_ARCH == Wasm32`. The front end and the optimiser are the ones of
+the other targets (the loop vectoriser is x86-64 only for now); the differences:
+
+- **Back end** (`src/wasm/emit.marv`). No machine IR and no register allocation: the engine
+  that runs the module allocates registers. A value with one use in its block is computed
+  where it is used (left on the operand stack); every other value has a local, and a local is
+  used again once the value's last use in its block is past. Phis are parallel copies on the
+  edges (all inputs pushed, then stored). i8 / i16 / i32 are `i32` (a narrow value is always
+  kept sign-extended), i64 and pointers `i64`, every vector type `v128` (vec2 / vec3 / vec4
+  arithmetic is SIMD). What the instruction set lacks is made from what it has: the high half
+  of a 64-bit product and byte swaps are helper functions the module writer adds; `fmin` /
+  `fmax` keep the x86 rule (`a < b ? a : b`) by a compare and a `select`, so floats give the
+  same bits as on the other targets. A float out of an integer's range converts to the nearest
+  integer (as on arm64; x86-64 gives the smallest).
+- **Memory**: the 32-bit linear memory, with 64-bit pointer values (an address is an `i64`
+  whose upper half is zero, wrapped where memory is accessed; a constant offset of an address
+  becomes the instruction's offset). Every struct has the layout of the other targets, and the
+  64-bit memory proposal (slower: explicit bounds checks; not in Safari) is not needed.
+  Address 0 is readable: **a nil dereference does not fault** on this target.
+- **Control flow** is structured: loop headers open a `loop`, blocks with several forward
+  predecessors follow a `block`, by a walk of the dominator tree (Ramsey, "Beyond Relooper",
+  ICFP 2022). A function whose graph is irreducible is one `loop` around a `br_table` over a
+  block number. A `Switch` is a `br_table`. Calls in tail position are `return_call`.
+- **Stack**: the engine's own call stack holds the locals; what has an address (`Alloca`)
+  lives on a second stack in the linear memory (`WASM_STACK`, 8 MiB, at address 0, growing
+  down; global 0 is its pointer). A function with a frame traps when the pointer would pass
+  the limit (global 1). The depth of recursion is the engine's limit, less than a native 8 MiB
+  stack gives at -O0.
+- **Calls of `extern` functions** are imports: `extern "lib" fn f(...)` imports `f` from the
+  module `lib` (the loader takes the functions from `options.imports[lib]`). Pointers and
+  function values cross as 32-bit integers, narrow integers extended to 32 bits, `i64` / `u64`
+  as 64-bit integers (a BigInt in JavaScript: prefer `i32` and `f64` in signatures that are
+  called often), floats as they are; no structs, no variadic functions, no `extern` variables,
+  and an imported function is not a function value (`lower_call.marv`: `emit_import_call`, a
+  `CallInd` with aux `WASM_CALL_AUX`). A function value is a slot of the module's one table
+  (slot 0: nil); only functions whose address is taken are in it. A call through a function
+  value with several results carries its result types (`wasm_ret_sigs`).
+- **Linking** (`src/wasm/mod.marv`): a function body refers to functions, types, globals and
+  table slots through relocations (5 bytes of padding each), which the writer replaces with
+  the shortest encoding once the module is laid out; read-only data that no kept code or data
+  refers to is left out. Sections: types, imports, functions, table, memory (at most 4 GiB),
+  globals (stack pointer, stack limit, thread block), exports (`memory`, `_start`,
+  `__indirect_function_table`, `__stack_pointer`, `__stack_limit`, `__tls_base`), elements,
+  code, data (runs of zeros left out) and the function names.
+- **Run-time library** (`src/prelude_wasm.marv`): the host functions are imports of the module
+  `marvin`; memory.grow and the globals are reached through `syscall` with a constant first
+  argument. There is no address space to reserve, so **an arena is a chain of chunks**: the
+  chunk in use grows in place while it is the last block of the memory (a program with one
+  arena has one chunk), else the arena continues in a new chunk of twice the size; `release` and
+  `reset` act on the chunk in use, and `region_free` gives every chunk back to a list of free
+  blocks that all arenas and `__os_map` share. A trap of the engine (division by zero, an
+  access outside the memory, the stack limit) is reported by the library as the panic the
+  other targets report: the loader calls `__wasm_fault` after it. `marvin test` runs every
+  test block in a new instance of the module.
+- **Tests**: `tests/run.sh --target wasm` builds tests/run, tests/std and tests/unit as modules
+  and runs them under Node.js (`node` on the PATH); `tests/wasm.skip` lists what does not run
+  and why.
 
 ## macOS target
 

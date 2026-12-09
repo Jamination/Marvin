@@ -1,0 +1,617 @@
+// Marvin run-time library, WebAssembly layer (--target wasm): the same functions as
+// src/prelude_linux.marv, on top of what a WebAssembly module has: its linear memory, and the
+// functions it imports from the JavaScript that instantiates it (module "marvin": the loader
+// src/wasm/loader.mjs, for Node.js and for browsers). Results are the Linux ones: a value, or
+// -errno.
+//
+// What the instruction set offers is reached through `syscall` with a constant first argument
+// (`intrinsic` in src/wasm/emit.marv): 0 memory.grow(pages), 1 memory.size, 2 the first address
+// after the program's data, 3 / 4 read / write the global of that number (0 the stack pointer,
+// 1 its limit, 2 the thread block), 5 memory.atomic.wait32, 6 memory.atomic.notify, 7 the size
+// of the thread block.
+//
+// Memory. There is no address space to reserve: the linear memory only grows, at its end, and
+// what is given back can only be used again. So an arena is a chain of chunks instead of one
+// reservation (see __heap_grow), and everything else comes from the same list of blocks.
+
+// ---------- the host ----------
+// Pointers cross as 32-bit numbers, sizes and descriptors as i32, times as f64.
+extern "marvin" fn __js_exit(code: i32)
+extern "marvin" fn __js_write(fd: i32, p: *u8, n: i32) -> i32
+extern "marvin" fn __js_read(fd: i32, p: *u8, n: i32) -> i32
+extern "marvin" fn __js_open(path: *u8, how: i32, perm: i32) -> i32
+extern "marvin" fn __js_close(fd: i32) -> i32
+extern "marvin" fn __js_fstat(fd: i32, out: *i64) -> i32
+extern "marvin" fn __js_stat(path: *u8, follow: i32, out: *i64) -> i32
+extern "marvin" fn __js_remove(path: *u8, dir: i32) -> i32
+extern "marvin" fn __js_mkdir(path: *u8, perm: i32) -> i32
+extern "marvin" fn __js_rename(from: *u8, to: *u8) -> i32
+extern "marvin" fn __js_list_dir(path: *u8, p: *u8, cap: i32) -> i32
+extern "marvin" fn __js_pwrite(fd: i32, p: *u8, n: i32, off: f64) -> i32
+extern "marvin" fn __js_fsync(fd: i32) -> i32
+extern "marvin" fn __js_chmod(path: *u8, mode: i32) -> i32
+extern "marvin" fn __js_set_mtime(path: *u8, ms: f64) -> i32
+extern "marvin" fn __js_clock() -> f64
+extern "marvin" fn __js_time() -> f64
+extern "marvin" fn __js_sleep(ms: f64)
+extern "marvin" fn __js_args(p: *u8, cap: i32) -> i32
+extern "marvin" fn __js_env(name: *u8, n: i32, p: *u8, cap: i32) -> i32
+extern "marvin" fn __js_cwd(p: *u8, cap: i32) -> i32
+extern "marvin" fn __js_test(start: fn(fn()), f: fn()) -> i32
+extern "marvin" fn __js_on_fault(f: fn(i64))
+extern "marvin" fn __js_cpus() -> i32
+
+// the stack of this thread, for the checks that ask for it
+__tls_stack_lo: i64
+__tls_stack_hi: i64
+
+priv const WPAGE = 65536
+
+// sp: not used (the module's stack pointer global is set already)
+fn __rt_init(sp: i64) {
+    __thread_init_main()
+    __tls_stack_hi = syscall(3, 0)
+    __tls_stack_lo = syscall(3, 1)
+    blk_top = syscall(2)
+    __js_on_fault(__wasm_fault)
+}
+
+// a trap of the engine (the host calls this after it): the panic the other targets report.
+// kind 1: a division by zero or one that overflowed; else an access outside the memory, the
+// stack below its limit, a call of nil.
+noinline fn __wasm_fault(kind: i64) {
+    if kind == 1 {
+        __die("panic: arithmetic fault (division by zero or overflow)", "", "")
+    }
+    __die_fault(0)
+}
+
+// a test block in a new instance of the module (see __os_test)
+fn __wasm_test(f: fn()) {
+    __rt_init(0)
+    f()
+    exit(0)
+}
+
+fn __os_stack_range() -> (i64, i64) {
+    return (__tls_stack_lo, __tls_stack_hi)
+}
+
+// the value of an environment variable in buf: its length, or -1
+priv fn env_raw(name: str, buf: []u8) -> i64 {
+    return i64(__js_env(ptr(name), i32(len(name)), ptr(buf), i32(len(buf))))
+}
+
+fn __os_backtrace_off() -> bool {
+    buf: [8]u8
+    return env_raw("MARVIN_BACKTRACE", buf[..]) == 1 && buf[0] == '0'
+}
+
+// (pages cannot be taken away from a linear memory: MARVIN_CHECK_MEMORY has no effect)
+fn __os_check_memory() -> bool {
+    return false
+}
+
+fn __os_page_size() -> i64 {
+    return WPAGE
+}
+
+fn __os_page_off(p: i64, n: i64) {}
+
+// ---------- stack traces through C libraries: there are none ----------
+const __BT_SAVED = 0
+
+noinline fn __os_bt_foreign(pc: i64) -> bool {
+    return false
+}
+
+noinline fn __os_bt_unwind(pc: i64, fault: bool, g: *__BtRegs, hi: i64) -> i64 {
+    return 0
+}
+
+noinline fn __os_bt_where(q: i64) -> (str, str, i64) {
+    return ("", "", 0)
+}
+
+// (the host ends the program by an exception that unwinds the module's frames)
+inline fn __os_exit(code: i64) {
+    __js_exit(i32(code))
+}
+
+inline fn __os_panic(kind: str, loc: str, msg: str) {}
+
+fn __write_all(fd: i64, p: i64, n: i64) -> i64 {
+    while n > 0 {
+        k := min(n, 1 << 30)
+        e := i64(__js_write(i32(fd), cast[*u8](p), i32(k)))
+        if e != 0 {
+            return e
+        }
+        p += k
+        n -= k
+    }
+    return 0
+}
+
+inline fn __os_read(fd: i64, p: i64, n: i64) -> i64 {
+    return i64(__js_read(i32(fd), cast[*u8](p), i32(min(n, 1 << 30))))
+}
+
+inline fn __os_open(path: *u8, write: bool) -> i64 {
+    return i64(__js_open(path, if write { i32(1) } else { i32(0) }, 420))
+}
+
+inline fn __os_close(fd: i64) -> i64 {
+    return i64(__js_close(i32(fd)))
+}
+
+inline fn __os_fstat(fd: i64) -> (i64, bool) {
+    st: [2]i64
+    if __js_fstat(i32(fd), ptr(st)) != 0 {
+        return (-1, false)
+    }
+    return (st[0], st[1] != 0)
+}
+
+// ---------- memory ----------
+// Blocks: every block starts with 16 bytes, the address of the arena chunk before it (0: none)
+// and its own size with them; the caller gets the address after them. A free block holds its
+// size and the next free block instead; the list is in the order of the addresses, and
+// neighbours are joined.
+priv blk_lock: i64
+priv blk_top: i64   // the end of the memory handed out so far
+priv blk_free: i64
+
+priv fn blk_enter() {
+    while !atomic_cas(&blk_lock, 0, 1).1 {
+    }
+}
+
+priv fn blk_leave() {
+    atomic_store(&blk_lock, 0)
+}
+
+// makes the memory reach `end`: false if the host refuses
+priv fn blk_reach(end: i64) -> bool {
+    have := syscall(1) * WPAGE
+    if end <= have {
+        return true
+    }
+    if end > (1 << 32) {
+        return false
+    }
+    // (at least 1 MiB at a time)
+    pages := (max(end - have, 1 << 20) + WPAGE - 1) / WPAGE
+    if syscall(0, pages) >= 0 {
+        return true
+    }
+    return syscall(0, (end - have + WPAGE - 1) / WPAGE) >= 0
+}
+
+// a block with room for n bytes, after the chunk `prev`: (its address, whether its memory was
+// never used: zero), or (0, false)
+priv fn blk_alloc(n: i64, prev: i64) -> (i64, bool) {
+    size := ((n + 15) & ~15) + 16
+    blk_enter()
+    last := 0
+    b := blk_free
+    while b != 0 {
+        h := cast[*i64](b)
+        if h[0] >= size {
+            rest := h[0] - size
+            next := h[1]
+            if rest >= 4096 {
+                // the block is the start of the free one
+                r := cast[*i64](b + size)
+                r[0] = rest
+                r[1] = next
+                next = b + size
+            } else {
+                size = h[0]
+            }
+            if last == 0 {
+                blk_free = next
+            } else {
+                cast[*i64](last)[1] = next
+            }
+            h[0] = prev
+            h[1] = size
+            blk_leave()
+            return (b + 16, false)
+        }
+        last = b
+        b = h[1]
+    }
+    b = blk_top
+    if !blk_reach(b + size) {
+        blk_leave()
+        return (0, false)
+    }
+    blk_top = b + size
+    h := cast[*i64](b)
+    h[0] = prev
+    h[1] = size
+    blk_leave()
+    return (b + 16, true)
+}
+
+// the block at p (and the chunks before it) back to the list
+priv fn blk_release(p: i64) {
+    blk_enter()
+    while p != 0 {
+        b := p - 16
+        h := cast[*i64](b)
+        p = h[0]
+        size := h[1]
+        last := 0
+        nx := blk_free
+        while nx != 0 && nx < b {
+            last = nx
+            nx = cast[*i64](nx)[1]
+        }
+        if nx != 0 && b + size == nx {
+            size += cast[*i64](nx)[0]
+            nx = cast[*i64](nx)[1]
+        }
+        if last != 0 && last + cast[*i64](last)[0] == b {
+            cast[*i64](last)[0] += size
+            cast[*i64](last)[1] = nx
+        } else {
+            h[0] = size
+            h[1] = nx
+            if last == 0 {
+                blk_free = b
+            } else {
+                cast[*i64](last)[1] = b
+            }
+        }
+    }
+    blk_leave()
+}
+
+// n more bytes for the block that ends at `end`, if it is the last one in memory
+priv fn blk_extend(end: i64, n: i64) -> bool {
+    blk_enter()
+    ok := end == blk_top && blk_reach(end + n)
+    if ok {
+        blk_top = end + n
+    }
+    blk_leave()
+    return ok
+}
+
+// The slow path of the allocator: the arena in use has no room for n bytes. An arena is a
+// chain of chunks. The chunk in use grows in place while it is the last block of the memory
+// (a program with one arena has one chunk); otherwise the arena goes on in a new chunk, twice
+// the size of the last one (the base arena of the main thread starts with 1 MiB, every other
+// arena with 64 KiB; at most 64 MiB, at least n). What is left of the old chunk is not used
+// again until the arena is freed (region_free, the end of a thread): release() and reset() act
+// on the chunk in use, which soon is as large as what the arena needs between them.
+noinline fn __heap_grow(n: i64) -> i64 {
+    if n >= 0 && n < (1 << 32) {
+        size := __heap_end - __heap_base
+        if __heap_base != 0 {
+            more := max(n - (__heap_end - __heap_cur), min(size / 2, 16 << 20))
+            more = (more + WPAGE - 1) & ~(WPAGE - 1)
+            if blk_extend(__heap_end, more) {
+                cast[*i64](__heap_base - 16)[1] += more
+                __heap_end += more
+                p := __heap_cur
+                __heap_cur = p + n
+                return p
+            }
+        }
+        first := if __region_depth == 0 && __tls_id == 1 { 1 << 20 } else { WPAGE }
+        size = max(min(max(size * 2, first), 64 << 20), n)
+        size = (size + 15) & ~15
+        p, fresh := blk_alloc(size, __heap_base)
+        if p != 0 {
+            __heap_base = p
+            __heap_cur = p + n
+            __heap_end = p + size
+            // (memory that was used before is cleared when it is handed out: see __alloc)
+            __heap_hwm = if fresh { p } else { p + size }
+            return p
+        }
+    }
+    __die("panic: out of memory", "", "")
+}
+
+// n bytes of zeroed memory outside the arena: the address, or -errno
+fn __os_map(n: i64) -> i64 {
+    if n < 0 || n >= (1 << 32) {
+        return -12
+    }
+    p, fresh := blk_alloc(n, 0)
+    if p == 0 {
+        return -12
+    }
+    if !fresh {
+        memfill(p, 0, n)
+    }
+    return p
+}
+
+// gives back memory of __os_map or the chunks of an arena (p: its last chunk)
+fn __os_unmap(p: i64, n: i64) -> i64 {
+    if p != 0 {
+        blk_release(p)
+    }
+    return 0
+}
+
+// runs a test block in an instance of its own (the host makes it): 1 passed, 0 failed
+inline fn __os_test(f: fn()) -> i64 {
+    return i64(__js_test(__wasm_test, f))
+}
+
+inline fn __os_error_text(e: i64) -> str {
+    return fmt("os error ", e)
+}
+
+fn clock_ns() -> i64 {
+    return i64(f64(__js_clock()) * 1000000.0)
+}
+
+// command line arguments (args()[0] is the program name)
+fn args() -> []str {
+    n := i64(__js_args(nil, 0))
+    buf := alloc[u8](n + 1)
+    __js_args(ptr(buf), i32(n))
+    out := vec[str]()
+    from := 0
+    for i in 0..n {
+        if buf[i] == 0 {
+            out.push(buf[from..i])
+            from = i + 1
+        }
+    }
+    return out.items()
+}
+
+// the value of an environment variable; ("", false) if it is not set
+fn env_get(name: str) -> (str, bool) {
+    small: [256]u8
+    n := env_raw(name, small[..])
+    if n < 0 {
+        return ("", false)
+    }
+    out := alloc[u8](n + 1)
+    if n <= 256 {
+        memcopy(ptr(out), ptr(small), n)
+    } else {
+        env_raw(name, out)
+    }
+    return (out[..n], true)
+}
+
+// ---------- std.asset: files, directories, paths ----------
+inline fn __os_is_sep(c: u8) -> bool {
+    return c == '/'
+}
+
+fn __os_path_root(p: str) -> i64 {
+    return if len(p) > 0 && p[0] == '/' { 1 } else { 0 }
+}
+
+fn __os_stat(path: *u8) -> (i64, i64, i64) {
+    st: [5]i64
+    if __js_stat(path, 1, ptr(st)) != 0 {
+        return (-1, 0, 0)
+    }
+    return (if st[0] == 1 || st[0] == 2 { st[0] } else { 0 }, st[1], st[2])
+}
+
+fn __os_remove_file(path: *u8) -> i64 {
+    return i64(__js_remove(path, 0))
+}
+
+fn __os_remove_dir(path: *u8) -> i64 {
+    return i64(__js_remove(path, 1))
+}
+
+fn __os_make_dir(path: *u8) -> i64 {
+    return i64(__js_mkdir(path, 493))
+}
+
+fn __os_rename(from: *u8, to: *u8) -> i64 {
+    return i64(__js_rename(from, to))
+}
+
+// appends the names of the entries of a directory except "." and ".." to names
+fn __os_list_dir(path: *u8, names: *Vec[str]) -> i64 {
+    n := i64(__js_list_dir(path, nil, 0))
+    if n < 0 {
+        return n
+    }
+    buf := alloc[u8](n + 1)
+    n = i64(__js_list_dir(path, ptr(buf), i32(n)))
+    if n < 0 {
+        return n
+    }
+    from := 0
+    for i in 0..min(n, len(buf)) {
+        if buf[i] == 0 {
+            names.push(buf[from..i])
+            from = i + 1
+        }
+    }
+    return 0
+}
+
+// ---------- std.time ----------
+fn __os_wall_time() -> i64 {
+    return i64(f64(__js_time()) / 1000.0)
+}
+
+fn __os_sleep_ns(ns: i64) {
+    if ns > 0 {
+        __js_sleep(f64(ns) / 1000000.0)
+    }
+}
+
+// ---------- std.os: processes (a module starts none) ----------
+fn __os_spawn(argv: []str, capture: i64) -> (i64, i64, i64) {
+    __io_result(-38)
+    return (-1, -1, -1)
+}
+
+fn __os_wait(pid: i64, handle: i64, block: bool) -> i64 {
+    __io_result(-38)
+    return -1
+}
+
+fn __os_kill(pid: i64, handle: i64, signal: i64) -> i64 {
+    return -38
+}
+
+fn __os_shm_create(size: i64) -> i64 {
+    return -38
+}
+
+fn __os_map_fd(fd: i64, size: i64, write: bool) -> i64 {
+    return -38
+}
+
+fn __os_process_id() -> i64 {
+    return 1
+}
+
+fn __os_current_dir() -> str {
+    n := i64(__js_cwd(nil, 0))
+    if n <= 0 {
+        __io_result(-38)
+        return ""
+    }
+    buf := alloc[u8](n)
+    __js_cwd(ptr(buf), i32(n))
+    return buf
+}
+
+const TARGET_OS = Os.Wasm
+const TARGET_ARCH = Arch.Wasm32
+
+// ---------- threads ----------
+// A lock word (the low 4 bytes of the 8 at p) is 0 unlocked, 1 locked. This version of the
+// layer starts no threads: a lock is never contended.
+fn __os_lock(p: *i64) {
+    w := cast[*u32](p)
+    while !atomic_cas(w, 0, 1).1 {
+    }
+}
+
+fn __os_unlock(p: *i64) {
+    atomic_store(cast[*u32](p), 0)
+}
+
+fn __os_try_lock(p: *i64) -> bool {
+    _, ok := atomic_cas(cast[*u32](p), 0, 1)
+    return ok
+}
+
+// (nobody can wake the only thread: it has waited long enough)
+fn __os_cond_wait(c: *i64, m: *i64, ns: i64) -> bool {
+    if ns > 0 {
+        __os_unlock(m)
+        __os_sleep_ns(ns)
+        __os_lock(m)
+    }
+    return false
+}
+
+fn __os_cond_wake(c: *i64, all: bool) {}
+
+fn __os_park() -> never {
+    loop {
+        __js_sleep(1000.0)
+    }
+}
+
+fn __os_cpu_count() -> i64 {
+    return max(i64(__js_cpus()), 1)
+}
+
+fn __os_thread_create(c: *__ThreadCtl) -> i64 {
+    return -38
+}
+
+fn __os_thread_join(c: *__ThreadCtl) {}
+
+fn __os_thread_setup(c: *__ThreadCtl) {}
+
+fn __os_thread_cleanup() {}
+
+fn __os_spawn_files(argv: []str, sin: str, sout: str, serr: str, env: []str, group: bool) -> (i64, i64, i64) {
+    __io_result(-38)
+    return (-1, -1, 0)
+}
+
+fn __os_kill_group(pid: i64, handle: i64, group: i64, signal: i64) -> i64 {
+    return -38
+}
+
+fn __os_group_close(group: i64) {}
+
+fn __os_wait_ns(pid: i64, handle: i64, ns: i64) -> i64 {
+    __io_result(-38)
+    return -1
+}
+
+// ---------- std.asset: open files, file information ----------
+fn __os_open_as(path: *u8, how: i64, perm: i64) -> i64 {
+    return i64(__js_open(path, i32(how), i32(perm)))
+}
+
+fn __os_pwrite(fd: i64, p: i64, n: i64, off: i64) -> i64 {
+    return i64(__js_pwrite(i32(fd), cast[*u8](p), i32(n), f64(off)))
+}
+
+fn __os_fsync(fd: i64) -> i64 {
+    return i64(__js_fsync(i32(fd)))
+}
+
+// (the host has nothing to do for a directory: only whether it is one is told)
+fn __os_dir_sync(path: *u8) -> i64 {
+    st: [5]i64
+    r := i64(__js_stat(path, 1, ptr(st)))
+    if r != 0 {
+        return r
+    }
+    return if st[0] == 2 { 0 } else { -20 }
+}
+
+fn __os_stat_full(path: *u8, follow: bool, out: []i64) -> i64 {
+    return i64(__js_stat(path, if follow { i32(1) } else { i32(0) }, ptr(out)))
+}
+
+fn __os_chmod(path: *u8, mode: i64) -> i64 {
+    return i64(__js_chmod(path, i32(mode & 0xFFF)))
+}
+
+fn __os_set_mtime(path: *u8, ns: i64) -> i64 {
+    return i64(__js_set_mtime(path, f64(ns) / 1000000.0))
+}
+
+fn __os_pipe_in(size: i64) -> (str, i64, i64) {
+    return ("", -38, -1)
+}
+
+fn __os_pipe_write(fd: i64, p: i64, n: i64) -> i64 {
+    return -38
+}
+
+fn __os_file_lock(fd: i64, exclusive: bool, wait: bool) -> i64 {
+    return 0
+}
+
+fn __os_file_unlock(fd: i64) -> i64 {
+    return 0
+}
+
+fn __os_thread_priority(nice: i64) -> i64 {
+    return -38
+}
+
+fn __os_make_dir_perm(path: *u8, perm: i64) -> i64 {
+    return i64(__js_mkdir(path, i32(perm & 0o7777)))
+}

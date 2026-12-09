@@ -1,0 +1,558 @@
+// The WebAssembly back end (--target wasm), part 2: the driver and the module writer.
+//
+// A module is one file: the types, the imported functions (the `extern` functions the code
+// calls: the library name is the import's module name), the functions, one table that holds
+// the functions whose address is taken (a function value is its slot, slot 0 is nil), one
+// linear memory, three globals (the stack pointer, its limit and the thread block's address)
+// and the data. Memory, from address 0:
+//
+//     the stack     WASM_STACK bytes, growing down from its top (a stack pointer below the
+//                   limit traps: every function with a frame checks it)
+//     the data      read-only globals, then the others
+//     the thread block of the main thread (see layout_tls)
+//     the heap      from the next 64 KiB boundary, grown with memory.grow (src/prelude_wasm.marv)
+//
+// The exports: `memory`, `_start` (the entry point `__entry`), `__indirect_function_table`,
+// `__stack_pointer`, `__stack_limit`, `__tls_base`. The loader that instantiates the module
+// (src/wasm/loader.mjs, written next to it) provides the imports of the run-time library.
+
+// the main thread's stack
+const WASM_STACK = 8 << 20
+// the stack a function may still use when the limit is reached (the report of the overflow)
+priv const STACK_RESERVE = 65536
+priv const PAGE = 65536
+
+struct WFunc {
+    fid: i64
+    code: WCode
+}
+
+struct WOutput {
+    funcs: Vec[WFunc]
+    err: str
+}
+
+fn wasm_compile(m: *Module) -> WOutput {
+    n := m.funcs.len
+    r := refs_new(n)
+    w := work_main()
+    for f in 0..n {
+        opt_finish(m, f, w)
+        refs_add(&r, m, f)
+    }
+    fids := reachable_funcs(m, &r)
+    funcs := vec[WFunc]()
+    err := ""
+    for fid in fids {
+        f := &m.funcs[fid]
+        if !f.lowered {
+            if len(err) == 0 {
+                err = fmt("`", f.name, "` is an imported function: on --target wasm it can be called but not used as a function value")
+            }
+            continue
+        }
+        f.w = w
+        work_begin(w)
+        opt_backend_cleanup(f, fid)
+        switch_lower(f, wasm_reducible(f))
+        preds := f.preds()
+        for b in 0..f.blocks.len {
+            match f.blocks[b].term {
+                Switch(_, &tab) => isel_split_switch_edges(f, b, tab, &preds)
+                _ => {}
+            }
+        }
+        code := wasm_emit(f, m)
+        work_end(w)
+        c := clone(code)
+        f.insts = vec[Inst]()
+        f.blocks = vec[BlockData]()
+        f.w = nil
+        if len(c.err) != 0 && len(err) == 0 {
+            err = c.err
+        }
+        funcs.push(WFunc{fid: fid, code: c})
+    }
+    return WOutput{funcs: funcs, err: err}
+}
+
+priv fn name(v: *Vec[u8], s: str) {
+    wasm_uleb(v, len(s))
+    v.extend(s)
+}
+
+// a section: its id, its size, its bytes
+priv fn section(out: *Vec[u8], id: i64, body: *Vec[u8]) {
+    out.push(u8(id))
+    wasm_uleb(out, body.len)
+    out.extend(body.items())
+}
+
+priv fn const_expr(v: *Vec[u8], wide: bool, k: i64) {
+    v.push(if wide { u8(0x42) } else { u8(0x41) })
+    wasm_sleb(v, k)
+    v.push(0x0B)
+}
+
+priv fn ops(v: *Vec[u8], bytes: []i64) {
+    for x in bytes {
+        v.push(u8(x))
+    }
+}
+
+priv fn k64(v: *Vec[u8], k: i64) {
+    v.push(0x42)
+    wasm_sleb(v, k)
+}
+
+// the bodies of the helper functions (with their locals), given the index of the first one
+priv fn helper_body(h: i64, first: i64) -> Vec[u8] {
+    v := vec[u8]()
+    m32 := 0xFFFF_FFFF
+    match h {
+        WH_MULHU => {
+            // a = p0, b = p1; mid1 = hi(a) * lo(b) + (lo(a) * lo(b) >> 32);
+            // mid2 = lo(a) * hi(b) + lo(mid1); the result: hi(a) * hi(b) + hi(mid1) + hi(mid2)
+            ops(&v, []i64{1, 2, 0x7E})
+            ops(&v, []i64{0x20, 0})
+            k64(&v, 32)
+            ops(&v, []i64{0x88, 0x20, 1})
+            k64(&v, m32)
+            ops(&v, []i64{0x83, 0x7E, 0x20, 0})
+            k64(&v, m32)
+            ops(&v, []i64{0x83, 0x20, 1})
+            k64(&v, m32)
+            ops(&v, []i64{0x83, 0x7E})
+            k64(&v, 32)
+            ops(&v, []i64{0x88, 0x7C, 0x21, 2})
+            ops(&v, []i64{0x20, 0})
+            k64(&v, m32)
+            ops(&v, []i64{0x83, 0x20, 1})
+            k64(&v, 32)
+            ops(&v, []i64{0x88, 0x7E, 0x20, 2})
+            k64(&v, m32)
+            ops(&v, []i64{0x83, 0x7C, 0x21, 3})
+            ops(&v, []i64{0x20, 0})
+            k64(&v, 32)
+            ops(&v, []i64{0x88, 0x20, 1})
+            k64(&v, 32)
+            ops(&v, []i64{0x88, 0x7E, 0x20, 2})
+            k64(&v, 32)
+            ops(&v, []i64{0x88, 0x7C, 0x20, 3})
+            k64(&v, 32)
+            ops(&v, []i64{0x88, 0x7C, 0x0B})
+        }
+        WH_MULHS => {
+            // the unsigned one, less b if a < 0, less a if b < 0
+            ops(&v, []i64{0, 0x20, 0, 0x20, 1, 0x10})
+            wasm_uleb(&v, first + WH_MULHU)
+            ops(&v, []i64{0x20, 0})
+            k64(&v, 63)
+            ops(&v, []i64{0x87, 0x20, 1, 0x83, 0x7D, 0x20, 1})
+            k64(&v, 63)
+            ops(&v, []i64{0x87, 0x20, 0, 0x83, 0x7D, 0x0B})
+        }
+        WH_BSWAP32 => {
+            // rotl(x & 0xFF00FF00, 8) | rotr(x & 0x00FF00FF, 8)
+            ops(&v, []i64{0, 0x20, 0, 0x41})
+            wasm_sleb(&v, -16711936)
+            ops(&v, []i64{0x71, 0x41, 8, 0x77, 0x20, 0, 0x41})
+            wasm_sleb(&v, 0x00FF00FF)
+            ops(&v, []i64{0x71, 0x41, 8, 0x78, 0x72, 0x0B})
+        }
+        _ => {
+            // the halves swapped, each with its bytes reversed
+            ops(&v, []i64{0, 0x20, 0, 0xA7, 0x10})
+            wasm_uleb(&v, first + WH_BSWAP32)
+            ops(&v, []i64{0xAD})
+            k64(&v, 32)
+            ops(&v, []i64{0x86, 0x20, 0})
+            k64(&v, 32)
+            ops(&v, []i64{0x88, 0xA7, 0x10})
+            wasm_uleb(&v, first + WH_BSWAP32)
+            ops(&v, []i64{0xAD, 0x84, 0x0B})
+        }
+    }
+    return v
+}
+
+priv fn helper_sig(h: i64) -> str {
+    return match h {
+        WH_MULHU, WH_MULHS => wasm_sig([]T{I64, I64}, []T{I64})
+        WH_BSWAP32 => wasm_sig([]T{I32}, []T{I32})
+        _ => wasm_sig([]T{I64}, []T{I64})
+    }
+}
+
+priv fn helper_name(h: i64) -> str {
+    return match h {
+        WH_MULHU => "__mulhu"
+        WH_MULHS => "__mulhs"
+        WH_BSWAP32 => "__bswap32"
+        _ => "__bswap64"
+    }
+}
+
+priv struct Types {
+    list: Vec[str]
+    ix: Map[str, i64]
+}
+
+priv fn of(self: *Types, s: str) -> i64 {
+    k, found := self.ix.get(s)
+    if found {
+        return k
+    }
+    self.list.push(s)
+    self.ix.set(s, self.list.len - 1)
+    return self.list.len - 1
+}
+
+// The module of the program; (bytes, "") or ("", an error).
+fn wasm_link(m: *Module, out: *WOutput) -> (str, str) {
+    if len(out.err) != 0 {
+        return ("", out.err)
+    }
+    nf := out.funcs.len
+    // ---- imports: the externs the code calls, by extern number ----
+    ext_sig := map[i64, str]()
+    exts := vec[i64]()
+    helpers := false
+    for ci in 0..nf {
+        c := &out.funcs[ci].code
+        for e in c.externs {
+            s := c.sigs[e.1]
+            old, has := ext_sig.get(e.0)
+            if !has {
+                ext_sig.set(e.0, s)
+                exts.push(e.0)
+            } else if old != s {
+                return ("", fmt("internal: the imported function `", m.externs[e.0].name, "` is called with two signatures"))
+            }
+        }
+        for r in c.relocs {
+            if r.kind == WR_HELPER {
+                helpers = true
+            }
+        }
+    }
+    sort(exts.items())
+    imp_ix := map[i64, i64]()
+    for k, x in exts {
+        imp_ix.set(x, k)
+    }
+    nimp := exts.len
+    func_ix := vec_fill(m.funcs.len, -1)
+    for ci in 0..nf {
+        func_ix[out.funcs[ci].fid] = nimp + ci
+    }
+    helper0 := nimp + nf
+    nhelp := if helpers { WH_COUNT } else { 0 }
+    // ---- the data that is kept: every writable global, and the read-only ones the code or
+    // kept data refers to ----
+    ng := m.globals.len
+    live := vec_fill(ng, false)
+    work := vec[i64]()
+    for gi in 0..ng {
+        if !m.globals[gi].readonly {
+            live[gi] = true
+            work.push(gi)
+        }
+    }
+    for ci in 0..nf {
+        for r in out.funcs[ci].code.relocs {
+            if (r.kind == WR_GADDR || r.kind == WR_TLSOFF) && !live[r.id] {
+                live[r.id] = true
+                work.push(r.id)
+            }
+        }
+    }
+    while !work.is_empty() {
+        g := work.pop()
+        for rl in m.globals[g].relocs {
+            match rl.1 {
+                Global(t, _) if !live[t] => {
+                    live[t] = true
+                    work.push(t)
+                }
+                _ => {}
+            }
+        }
+    }
+    for x in m.externs {
+        if x.data && live[x.got] {
+            return ("", fmt("`", x.name, "` is an imported variable: --target wasm imports functions only"))
+        }
+    }
+    // ---- the table: the functions whose address is taken, in the order of the functions ----
+    in_table := vec_fill(m.funcs.len, false)
+    for ci in 0..nf {
+        for r in out.funcs[ci].code.relocs {
+            if r.kind == WR_TABLE {
+                in_table[r.id] = true
+            }
+        }
+    }
+    for gi in 0..ng {
+        if live[gi] {
+            for rl in m.globals[gi].relocs {
+                match rl.1 {
+                    Func(f) => in_table[f] = true
+                    _ => {}
+                }
+            }
+        }
+    }
+    slot := vec_fill(m.funcs.len, 0)
+    table := vec[i64]()
+    for fid in 0..m.funcs.len {
+        if in_table[fid] {
+            if func_ix[fid] < 0 {
+                return ("", fmt("`", m.funcs[fid].name, "` is an imported function: on --target wasm it can be called but not used as a function value"))
+            }
+            table.push(func_ix[fid])
+            slot[fid] = table.len
+        }
+    }
+    // ---- memory layout ----
+    gaddr := vec_fill(ng, 0)
+    toff := vec_fill(ng, 0)
+    tls_size := layout_tls(m, &toff, false)
+    at := WASM_STACK
+    for pass in 0..2 {
+        for gi in 0..ng {
+            g := &m.globals[gi]
+            if live[gi] && !g.tls && g.readonly == (pass == 0) {
+                at = align_up(at, max(g.align, 1))
+                gaddr[gi] = at
+                at += max(g.size, 1)
+            }
+        }
+    }
+    tls_base := align_up(at, 16)
+    data_end := tls_base + tls_size
+    heap := align_up(data_end, PAGE)
+    image := vec_fill(tls_base - WASM_STACK, u8(0))
+    for gi in 0..ng {
+        g := &m.globals[gi]
+        if !live[gi] || g.tls {
+            continue
+        }
+        o := gaddr[gi] - WASM_STACK
+        match g.data {
+            Some(d) => {
+                for k in 0..d.len {
+                    image[o + k] = d[k]
+                }
+            }
+            None => {}
+        }
+        for rl in g.relocs {
+            match rl.1 {
+                Global(t, add) => set64(&image, o + rl.0, if m.globals[t].tls { toff[t] + add } else { gaddr[t] + add })
+                Func(f) => set64(&image, o + rl.0, slot[f])
+            }
+        }
+    }
+    // ---- types ----
+    types: Types
+    ftype := vec[i64]()
+    for ci in 0..nf {
+        ftype.push(types.of(out.funcs[ci].code.sig))
+    }
+    // ---- sections ----
+    o := vec[u8]()
+    ops(&o, []i64{0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00})
+    // code first: its type references complete the type section
+    code := vec[u8]()
+    wasm_uleb(&code, nf + nhelp)
+    body := vec[u8]()
+    for ci in 0..nf {
+        c := &out.funcs[ci].code
+        body.clear()
+        // the locals, as runs of one type
+        runs := 0
+        for k in 0..c.locals.len {
+            if k == 0 || c.locals[k] != c.locals[k - 1] {
+                runs += 1
+            }
+        }
+        wasm_uleb(&body, runs)
+        k := 0
+        while k < c.locals.len {
+            j := k
+            while j < c.locals.len && c.locals[j] == c.locals[k] {
+                j += 1
+            }
+            wasm_uleb(&body, j - k)
+            body.push(c.locals[k])
+            k = j
+        }
+        from := 0
+        for r in c.relocs {
+            body.extend(c.body[from..r.at])
+            from = r.at + 5
+            match r.kind {
+                WR_CALL => {
+                    if func_ix[r.id] < 0 {
+                        return ("", fmt("internal: function `", m.funcs[r.id].name, "` is called but was not compiled"))
+                    }
+                    wasm_uleb(&body, func_ix[r.id])
+                }
+                WR_TABLE => wasm_sleb(&body, slot[r.id])
+                WR_GADDR => wasm_sleb(&body, gaddr[r.id] + r.add)
+                WR_TLSOFF => wasm_sleb(&body, toff[r.id] + r.add)
+                WR_TYPE => wasm_uleb(&body, types.of(c.sigs[r.id]))
+                WR_IMPORT => wasm_uleb(&body, imp_ix.get(r.id).0)
+                WR_HELPER => wasm_uleb(&body, helper0 + r.id)
+                WR_HEAP => wasm_sleb(&body, heap)
+                _ => wasm_sleb(&body, tls_size)
+            }
+        }
+        body.extend(c.body[from..])
+        wasm_uleb(&code, body.len)
+        code.extend(body.items())
+    }
+    for h in 0..nhelp {
+        hb := helper_body(h, helper0)
+        wasm_uleb(&code, hb.len)
+        code.extend(hb.items())
+        ftype.push(types.of(helper_sig(h)))
+    }
+    imp_type := vec[i64]()
+    for x in exts {
+        imp_type.push(types.of(ext_sig.get(x).0))
+    }
+    s := vec[u8]()
+    // 1: types
+    wasm_uleb(&s, types.list.len)
+    for sg in types.list {
+        z := find(sg, "\0")
+        s.push(0x60)
+        name(&s, sg[..z])
+        name(&s, sg[z + 1..])
+    }
+    section(&o, 1, &s)
+    // 2: imports
+    if nimp > 0 {
+        s.clear()
+        wasm_uleb(&s, nimp)
+        for k, x in exts {
+            name(&s, m.externs[x].lib)
+            name(&s, m.externs[x].name)
+            s.push(0x00)
+            wasm_uleb(&s, imp_type[k])
+        }
+        section(&o, 2, &s)
+    }
+    // 3: functions
+    s.clear()
+    wasm_uleb(&s, ftype.len)
+    for t in ftype {
+        wasm_uleb(&s, t)
+    }
+    section(&o, 3, &s)
+    // 4: the table
+    s.clear()
+    ops(&s, []i64{1, 0x70, 0x01})
+    wasm_uleb(&s, table.len + 1)
+    wasm_uleb(&s, table.len + 1)
+    section(&o, 4, &s)
+    // 5: the memory (at most 4 GiB)
+    s.clear()
+    ops(&s, []i64{1, 0x01})
+    wasm_uleb(&s, heap / PAGE)
+    wasm_uleb(&s, 65536)
+    section(&o, 5, &s)
+    // 6: globals
+    s.clear()
+    s.push(3)
+    for g in 0..3 {
+        ops(&s, []i64{0x7E, 0x01})
+        const_expr(&s, true, if g == WG_SP { WASM_STACK } else if g == WG_LIMIT { STACK_RESERVE } else { tls_base })
+    }
+    section(&o, 6, &s)
+    // 7: exports
+    s.clear()
+    s.push(6)
+    name(&s, "memory")
+    ops(&s, []i64{2, 0})
+    name(&s, "_start")
+    s.push(0)
+    wasm_uleb(&s, func_ix[m.entry])
+    name(&s, "__indirect_function_table")
+    ops(&s, []i64{1, 0})
+    name(&s, "__stack_pointer")
+    ops(&s, []i64{3, WG_SP})
+    name(&s, "__stack_limit")
+    ops(&s, []i64{3, WG_LIMIT})
+    name(&s, "__tls_base")
+    ops(&s, []i64{3, WG_TLS})
+    section(&o, 7, &s)
+    // 9: the elements of the table, from slot 1
+    if !table.is_empty() {
+        s.clear()
+        ops(&s, []i64{1, 0})
+        const_expr(&s, false, 1)
+        wasm_uleb(&s, table.len)
+        for f in table {
+            wasm_uleb(&s, f)
+        }
+        section(&o, 9, &s)
+    }
+    // 10: code
+    section(&o, 10, &code)
+    // 11: data, without the long runs of zeros
+    segs := vec[(i64, i64)]()
+    i := 0
+    n := image.len
+    while i < n {
+        if image[i] == 0 {
+            i += 1
+            continue
+        }
+        // a segment ends before 32 zero bytes
+        j := i
+        z := 0
+        while j < n && z < 32 {
+            z = if image[j] == 0 { z + 1 } else { 0 }
+            j += 1
+        }
+        end := j - z
+        segs.push((i, end))
+        i = j
+    }
+    if !segs.is_empty() {
+        s.clear()
+        wasm_uleb(&s, segs.len)
+        for sg in segs {
+            s.push(0)
+            const_expr(&s, false, WASM_STACK + sg.0)
+            wasm_uleb(&s, sg.1 - sg.0)
+            s.extend(image[sg.0..sg.1])
+        }
+        section(&o, 11, &s)
+    }
+    // the names of the functions, for the stack traces of the engine
+    s.clear()
+    name(&s, "name")
+    sub := vec[u8]()
+    wasm_uleb(&sub, nimp + nf + nhelp)
+    for k, x in exts {
+        wasm_uleb(&sub, k)
+        name(&sub, m.externs[x].name)
+    }
+    for ci in 0..nf {
+        wasm_uleb(&sub, nimp + ci)
+        name(&sub, m.funcs[out.funcs[ci].fid].name)
+    }
+    for h in 0..nhelp {
+        wasm_uleb(&sub, helper0 + h)
+        name(&sub, helper_name(h))
+    }
+    s.push(1)
+    wasm_uleb(&s, sub.len)
+    s.extend(sub.items())
+    section(&o, 0, &s)
+    return (o.items(), "")
+}

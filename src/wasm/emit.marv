@@ -1,0 +1,1797 @@
+// The WebAssembly back end (--target wasm), part 1: one function of the SSA IR as the body of a
+// WebAssembly function. No machine IR and no register allocation: the engine that runs the
+// module allocates registers, so a value is either left on the operand stack (a value with one
+// use in its block is computed where it is used) or kept in a local.
+//
+// Types: i8, i16 and i32 are i32 (a narrow value is always kept sign-extended, as ir_canon
+// keeps constants: the operations that can leave that form restore it), i64 and pointers are
+// i64, f32 / f64 are themselves, every vector type is v128. Memory is the 32-bit linear memory:
+// an address is an i64 whose upper half is zero, wrapped to i32 where memory is accessed, so
+// structs have the same layout as on the other targets (8-byte pointers).
+//
+// Control flow is structured (WebAssembly has no jumps): the blocks are emitted by the walk of
+// the dominator tree of N. Ramsey, "Beyond Relooper: Recursive Translation of Unstructured
+// Control Flow to Structured Control Flow" (ICFP 2022): a loop header opens a `loop`, a block
+// with several forward predecessors follows a `block` that its predecessors leave with `br`,
+// every other block is emitted where its one predecessor ends. That needs a reducible flow
+// graph, which Marvin's statements always give; a function whose graph an optimisation made
+// irreducible is emitted as one loop around a `br_table` over a block number instead.
+//
+// What depends on the whole module is left as a relocation (WReloc): 5 bytes of padding in the
+// body that the linker (src/wasm/mod.marv) replaces with the number in its shortest form. A
+// body holds no byte offsets, so its bytes can move freely.
+
+// the aux of a CallInd that calls an imported function (lower_call.marv): k is the extern
+const WASM_CALL_AUX = 4
+
+const WR_CALL = 0    // the index of function `id`
+const WR_TABLE = 1   // the table slot of function `id` (a function value)
+const WR_GADDR = 2   // the address of global `id` plus `add`
+const WR_TLSOFF = 3  // the offset of thread-local global `id` in the thread block
+const WR_TYPE = 4    // the type index of the signature `id` of the body's own list
+const WR_IMPORT = 5  // the index of the imported function of extern `id`
+const WR_HELPER = 6  // the index of helper function `id` (WH_*)
+const WR_HEAP = 7    // the first address after the program's data
+const WR_TLSSIZE = 8 // the size of the thread block
+
+// helper functions the linker adds when a body refers to them
+const WH_MULHU = 0   // (i64, i64) -> i64: the high half of the unsigned product
+const WH_MULHS = 1   // the same, signed
+const WH_BSWAP32 = 2 // (i32) -> i32
+const WH_BSWAP64 = 3 // (i64) -> i64
+const WH_COUNT = 4
+
+// the globals of a module
+const WG_SP = 0      // the stack pointer of the memory stack (i64)
+const WG_LIMIT = 1   // the lowest value it may take (i64)
+const WG_TLS = 2     // the address of this thread's thread block (i64)
+
+// value types
+const WT_I32: u8 = 0x7F
+const WT_I64: u8 = 0x7E
+const WT_F32: u8 = 0x7D
+const WT_F64: u8 = 0x7C
+const WT_V128: u8 = 0x7B
+
+struct WReloc {
+    at: i64
+    kind: i64
+    id: i64
+    add: i64
+}
+
+struct WCode {
+    body: Vec[u8]   // the instructions, ending with `end` (no locals, no size)
+    locals: Vec[u8] // the value types of the locals after the parameters
+    relocs: Vec[WReloc]
+    sigs: Vec[str]  // the signatures the body refers to (WR_TYPE)
+    sig: str        // its own
+    externs: Vec[(i64, i64)] // (extern, index in sigs) of the calls of imported functions
+    err: str
+}
+
+fn wasm_type(t: T) -> u8 {
+    match t {
+        I8, I16, I32 => WT_I32
+        I64 => WT_I64
+        F32 => WT_F32
+        F64 => WT_F64
+        _ => WT_V128
+    }
+}
+
+// a signature as a string: the parameter types, a zero byte, the result types
+fn wasm_sig(params: []T, rets: []T) -> str {
+    s := vec[u8]()
+    for t in params {
+        s.push(wasm_type(t))
+    }
+    s.push(0)
+    for t in rets {
+        if t != Void {
+            s.push(wasm_type(t))
+        }
+    }
+    return s.items()
+}
+
+fn wasm_uleb(v: *Vec[u8], x0: i64) {
+    x := u64(x0)
+    while true {
+        b := u8(x & 0x7F)
+        x = x >> 7
+        if x == 0 {
+            v.push(b)
+            return
+        }
+        v.push(b | 0x80)
+    }
+}
+
+fn wasm_sleb(v: *Vec[u8], x: i64) {
+    while true {
+        b := u8(x & 0x7F)
+        x = x >> 7
+        if (x == 0 && (b & 0x40) == 0) || (x == -1 && (b & 0x40) != 0) {
+            v.push(b)
+            return
+        }
+        v.push(b | 0x80)
+    }
+}
+
+// the number of a list of result types in wasm_ret_sigs, plus 1
+fn wasm_ret_sig(ts: []T) -> i64 {
+    key := wasm_sig(nil, ts)
+    k, found := wasm_ret_ix.get(key)
+    if found {
+        return k + 1
+    }
+    wasm_ret_sigs.push(vec_of(ts))
+    wasm_ret_ix.set(key, wasm_ret_sigs.len - 1)
+    return wasm_ret_sigs.len
+}
+
+// label kinds of the control stack
+priv const L_IF = 0
+priv const L_LOOP = 1
+priv const L_BLOCK = 2
+
+priv struct W {
+    f: *Func
+    m: *Module
+    cfg: Cfg
+    out: Vec[u8]
+    relocs: Vec[WReloc]
+    sigs: Vec[str]
+    sig_ix: Map[str, i64]
+    externs: Vec[(i64, i64)]
+    err: str
+    uses: Vec[i32]
+    blk_of: Vec[i32]
+    inl: Vec[bool]   // computed where it is used
+    local: Vec[i32]  // the local of a value, -1: none
+    esc: Vec[bool]   // used outside the block that defines it
+    last: Vec[i32]   // the position in its block of the last use of a value that does not escape
+    rel: Vec[Vec[(i32, i32)]] // by block: (position, value) of the last uses, positions descending
+    ltypes: Vec[u8]
+    free: Vec[Vec[i64]] // free locals by type (index 0x7F - type)
+    nparams: i64
+    fp: i64          // the local that holds the frame's address, -1: no frame
+    frame: i64
+    slot: Vec[i64]   // the offset in the frame of an Alloca
+    projs: Map[i64, Vec[(i64, i64)]]
+    ctl: Vec[(i64, i64)]
+    merge: Vec[bool]
+    loophead: Vec[bool]
+    has_phi: Vec[bool]
+    pc: i64          // irreducible functions: the local of the block number
+    tail_br: i64     // where the last `br 0` stands, -1: none
+}
+
+// the result types of the calls through function values with several results: such a CallInd
+// has k = its index here + 1 (lower_call.marv; the types of results nobody uses are not in
+// the IR otherwise)
+wasm_ret_sigs: Vec[Vec[T]]
+wasm_ret_ix: Map[str, i64]
+
+priv fn b(self: *W, x: i64) {
+    self.out.push(u8(x))
+}
+
+priv fn b2(self: *W, x: i64, y: i64) {
+    self.out.push(u8(x))
+    self.out.push(u8(y))
+}
+
+priv fn uleb(self: *W, x: i64) {
+    wasm_uleb(&self.out, x)
+}
+
+priv fn fail(self: *W, msg: str) {
+    if len(self.err) == 0 {
+        self.err = fmt("function `", self.f.name, "`: ", msg)
+    }
+}
+
+// 5 bytes that the linker replaces
+priv fn reloc(self: *W, kind: i64, id: i64, add: i64) {
+    self.relocs.push(WReloc{at: self.out.len, kind: kind, id: id, add: add})
+    for k in 0..5 {
+        self.out.push(0)
+    }
+}
+
+priv fn i32c(self: *W, k: i64) {
+    self.b(0x41)
+    wasm_sleb(&self.out, i64(i32(k)))
+}
+
+priv fn i64c(self: *W, k: i64) {
+    self.b(0x42)
+    wasm_sleb(&self.out, k)
+}
+
+priv fn sig_id(self: *W, s: str) -> i64 {
+    k, found := self.sig_ix.get(s)
+    if found {
+        return k
+    }
+    self.sigs.push(s)
+    self.sig_ix.set(s, self.sigs.len - 1)
+    return self.sigs.len - 1
+}
+
+priv fn new_local(self: *W, t: u8) -> i64 {
+    fl := &self.free[0x7F - i64(t)]
+    if !fl.is_empty() {
+        return fl.pop()
+    }
+    self.ltypes.push(t)
+    return self.nparams + self.ltypes.len - 1
+}
+
+priv fn free_local(self: *W, l: i64) {
+    t := self.ltypes[l - self.nparams]
+    self.free[0x7F - i64(t)].push(l)
+}
+
+priv fn lget(self: *W, l: i64) {
+    self.b(0x20)
+    self.uleb(l)
+}
+
+priv fn lset(self: *W, l: i64) {
+    self.b(0x21)
+    self.uleb(l)
+}
+
+priv fn ltee(self: *W, l: i64) {
+    self.b(0x22)
+    self.uleb(l)
+}
+
+priv fn ty(self: *W, v: i64) -> T {
+    return self.f.insts[v].ty
+}
+
+priv fn wt(self: *W, v: i64) -> u8 {
+    return wasm_type(self.f.insts[v].ty)
+}
+
+// a value that is never kept in a local: it is made again at every use
+priv fn is_leaf(op: Op) -> bool {
+    return op == Const || op == FConst || op == GAddr || op == FAddr || op == Alloca
+}
+
+// may be computed later in its block than where it stands: pure, or one that only reads memory
+// or traps (then only while nothing with an effect lies between)
+priv fn can_defer(op: Op) -> bool {
+    match op {
+        Load, SDiv, UDiv, SRem, URem => true
+        Param, Phi, Proj, Call, CallInd, Syscall, Store, MemCpy, MemSet, Atomic, Alloca, RaAddr => false
+        _ => true
+    }
+}
+
+// does the operation leave a value on the stack? (the type of a Store is that of what it
+// stores)
+priv fn has_result(i: *Inst) -> bool {
+    match i.op {
+        Store, MemCpy, MemSet => return false
+        Atomic => return i.k != ATOMIC_STORE && i.k != ATOMIC_FENCE
+        _ => return i.ty != Void
+    }
+}
+
+priv fn has_effect(op: Op) -> bool {
+    match op {
+        Call, CallInd, Syscall, Store, MemCpy, MemSet, Atomic => true
+        _ => false
+    }
+}
+
+// ---------- which values are computed where they are used ----------
+
+// a use of value a by the root at position q of block bl (a root: an instruction that is
+// emitted where it stands, or the terminator)
+priv fn note_use(self: *W, a: i64, bl: i64, q: i64, cnt: []i32) {
+    i := &self.f.insts[a]
+    if is_leaf(i.op) {
+        return
+    }
+    if i64(self.blk_of[a]) == bl && self.uses[a] == 1 && can_defer(i.op) && i.op != Phi {
+        p := i64(self.last[a]) // (its position, see plan)
+        if i.op.is_pure() || cnt[q] - cnt[p + 1] == 0 {
+            self.inl[a] = true
+            for x in i.args {
+                self.note_use(x, bl, q, cnt)
+            }
+            return
+        }
+    }
+    if !self.esc[a] && i64(self.blk_of[a]) == bl && i.op != Phi && i.op != Param && self.local[a] != -2 {
+        // (the first use met is the last one: the block is walked backwards)
+        self.local[a] = -2
+        self.rel[bl].push((i32(q), i32(a)))
+    }
+}
+
+priv fn plan(self: *W) {
+    f := self.f
+    n := f.insts.len
+    nb := f.blocks.len
+    self.uses = f.use_counts()
+    self.blk_of = f.block_of()
+    self.inl = vec_fill(n, false)
+    self.local = vec_fill(n, i32(-1))
+    self.esc = vec_fill(n, false)
+    self.last = vec_fill(n, i32(-1))
+    self.slot = vec_fill(n, 0)
+    self.has_phi = vec_fill(nb, false)
+    none: Vec[(i32, i32)]
+    self.rel = vec_fill(nb, none)
+    for bi in 0..nb {
+        self.rel[bi] = vec[(i32, i32)]()
+        bl := &f.blocks[bi]
+        for p, v in bl.insts {
+            i := &f.insts[v]
+            self.last[v] = i32(p) // (its position, until note_use has seen its uses)
+            if i.op == Phi {
+                self.has_phi[bi] = true
+                fr := i.from()
+                for k, a in i.args {
+                    if i64(self.blk_of[a]) != fr[k] {
+                        self.esc[a] = true
+                    }
+                }
+                continue
+            }
+            if i.op == Proj {
+                pl, _ := self.projs.get(i.args[0])
+                pl.push((i.k, i64(v)))
+                self.projs.set(i.args[0], pl)
+            }
+            if i.op == Alloca {
+                al := max(i64(i.aux), 1)
+                self.frame = align_up(self.frame, al)
+                self.slot[v] = self.frame
+                self.frame += max(i.k, 1)
+            }
+            for a in i.args {
+                if i64(self.blk_of[a]) != bi {
+                    self.esc[a] = true
+                }
+            }
+        }
+        for a in term_args(&bl.term) {
+            if i64(self.blk_of[a]) != bi {
+                self.esc[a] = true
+            }
+        }
+    }
+    self.frame = align_up(self.frame, 16)
+    cnt := vec[i32]()
+    for bi in 0..nb {
+        bl := &f.blocks[bi]
+        nn := bl.insts.len
+        // cnt[p]: the instructions with an effect before position p
+        cnt.clear()
+        cnt.push(0)
+        for v in bl.insts {
+            cnt.push(cnt.last() + if has_effect(f.insts[v].op) { i32(1) } else { i32(0) })
+        }
+        for a in term_args(&bl.term) {
+            self.note_use(a, bi, nn, cnt.items())
+        }
+        for s in f.succs(bi) {
+            for v in f.blocks[s].insts {
+                i := &f.insts[v]
+                if i.op != Phi {
+                    break
+                }
+                a := i.phi_input(bi)
+                if a != NOV {
+                    self.note_use(a, bi, nn, cnt.items())
+                }
+            }
+        }
+        for p in nn - 1..=0 by -1 {
+            v := i64(bl.insts[p])
+            i := &f.insts[v]
+            if self.inl[v] || i.op == Phi || is_leaf(i.op) {
+                continue
+            }
+            if i.op.is_pure() && self.uses[v] == 0 {
+                continue
+            }
+            for a in i.args {
+                self.note_use(a, bi, p, cnt.items())
+            }
+        }
+    }
+    for v in 0..n {
+        self.local[v] = -1
+    }
+}
+
+// ---------- values ----------
+
+// pushes value v
+priv fn val(self: *W, v: i64) {
+    l := self.local[v]
+    if l >= 0 {
+        self.lget(i64(l))
+        return
+    }
+    i := &self.f.insts[v]
+    match i.op {
+        Const => {
+            if i.ty == I64 {
+                self.i64c(i.k)
+            } else {
+                self.i32c(i.k)
+            }
+        }
+        FConst => {
+            if i.ty == F32 {
+                self.b(0x43)
+                x := u32(i.k)
+                for k in 0..4 {
+                    self.b(i64((x >> u32(8 * k)) & 0xFF))
+                }
+            } else if i.ty == F64 {
+                self.b(0x44)
+                x := u64(i.k)
+                for k in 0..8 {
+                    self.b(i64((x >> u64(8 * k)) & 0xFF))
+                }
+            } else {
+                // (vectors: only zero)
+                self.b2(0xFD, 0x0C)
+                for k in 0..16 {
+                    self.b(0)
+                }
+            }
+        }
+        GAddr => {
+            if self.m.globals[i.k].tls {
+                self.b2(0x23, WG_TLS)
+                self.b(0x42)
+                self.reloc(WR_TLSOFF, i.k, 0)
+                self.b(0x7C)
+            } else {
+                self.b(0x42)
+                self.reloc(WR_GADDR, i.k, 0)
+            }
+        }
+        FAddr => {
+            self.b(0x42)
+            self.reloc(WR_TABLE, i.k, 0)
+        }
+        Alloca => {
+            self.lget(self.fp)
+            if self.slot[v] != 0 {
+                self.i64c(self.slot[v])
+                self.b(0x7C)
+            }
+        }
+        _ => {
+            if self.inl[v] {
+                self.op(v)
+            } else {
+                self.fail(fmt("internal: value ", v, " (", i.op, ") has no local"))
+                self.b(0x00)
+            }
+        }
+    }
+}
+
+// pushes value v as the WebAssembly type `want` (integers: i32 or i64)
+priv fn val_as(self: *W, v: i64, want: u8, signed: bool) {
+    self.val(v)
+    have := self.wt(v)
+    if have == want {
+        return
+    }
+    if have == WT_I64 && want == WT_I32 {
+        self.b(0xA7)
+    } else if have == WT_I32 && want == WT_I64 {
+        self.b(if signed { 0xAC } else { 0xAD })
+    } else {
+        self.fail(fmt("internal: value ", v, " of type ", self.ty(v), " where another type is needed"))
+    }
+}
+
+// the local of value v (a scratch local that holds it if it has none: free it with done_local)
+priv fn in_local(self: *W, v: i64) -> i64 {
+    if self.local[v] >= 0 {
+        return i64(self.local[v])
+    }
+    l := self.new_local(self.wt(v))
+    self.val(v)
+    self.lset(l)
+    return l
+}
+
+priv fn done_local(self: *W, v: i64, l: i64) {
+    if i64(self.local[v]) != l {
+        self.free_local(l)
+    }
+}
+
+// a narrow integer on the stack back to its sign-extended form
+priv fn canon(self: *W, t: T) {
+    if t == I8 {
+        self.b(0xC0)
+    } else if t == I16 {
+        self.b(0xC1)
+    }
+}
+
+// the narrow integer on the stack zero-extended
+priv fn zmask(self: *W, t: T) {
+    if t == I8 {
+        self.i32c(0xFF)
+        self.b(0x71)
+    } else if t == I16 {
+        self.i32c(0xFFFF)
+        self.b(0x71)
+    }
+}
+
+// pushes the address a as an i32 and returns the constant offset to add to it
+priv fn addr(self: *W, a: i64) -> i64 {
+    i := &self.f.insts[a]
+    if self.local[a] < 0 {
+        if i.op == GAddr && !self.m.globals[i.k].tls {
+            self.b(0x41)
+            self.reloc(WR_GADDR, i.k, 0)
+            return 0
+        }
+        if i.op == Alloca {
+            self.lget(self.fp)
+            self.b(0xA7)
+            return self.slot[a]
+        }
+        if i.op == Add && self.inl[a] {
+            match self.f.is_const(i.args[1]) {
+                Some(c) if c >= 0 && c < (1 << 20) => {
+                    return self.addr(i.args[0]) + c
+                }
+                _ => {}
+            }
+        }
+    }
+    self.val(a)
+    self.b(0xA7)
+    return 0
+}
+
+priv fn memarg(self: *W, align: i64, off: i64) {
+    self.uleb(align)
+    self.uleb(off)
+}
+
+// a load of type t from address a, the result as the IR type `as` (I64 from a narrower t: the
+// value extended, signed or not)
+priv fn load(self: *W, a: i64, t: T, wide: bool, signed: bool) {
+    if t == V3 {
+        // x and y as one 8-byte load, z into lane 2
+        self.val(a)
+        self.b(0xA7)
+        l := self.new_local(WT_I32)
+        self.ltee(l)
+        self.b2(0xFD, 0x5D)
+        self.memarg(0, 0)
+        self.lget(l)
+        self.b(0x2A)
+        self.memarg(0, 8)
+        self.b2(0xFD, 0x20)
+        self.b(2)
+        self.free_local(l)
+        return
+    }
+    off := self.addr(a)
+    match t {
+        I8 => self.b(if wide { if signed { 0x30 } else { 0x31 } } else { 0x2C })
+        I16 => self.b(if wide { if signed { 0x32 } else { 0x33 } } else { 0x2E })
+        I32 => self.b(if wide { if signed { 0x34 } else { 0x35 } } else { 0x28 })
+        I64 => self.b(0x29)
+        F32 => self.b(0x2A)
+        F64 => self.b(0x2B)
+        V2 => self.b2(0xFD, 0x5D)
+        _ => self.b2(0xFD, 0x00)
+    }
+    self.memarg(0, off)
+}
+
+// ---------- operations ----------
+
+priv fn bin(self: *W, v: i64, op32: i64, op64: i64) {
+    i := &self.f.insts[v]
+    self.val(i.args[0])
+    self.val_as(i.args[1], self.wt(v), false)
+    self.b(if i.ty == I64 { op64 } else { op32 })
+}
+
+priv fn fbin(self: *W, v: i64, op32: i64, op64: i64, vop: i64) {
+    i := &self.f.insts[v]
+    self.val(i.args[0])
+    self.val(i.args[1])
+    if i.ty.is_vec() {
+        self.b(0xFD)
+        self.uleb(vop)
+    } else {
+        self.b(if i.ty == F64 { op64 } else { op32 })
+    }
+}
+
+priv fn fun(self: *W, v: i64, op32: i64, op64: i64, vop: i64) {
+    i := &self.f.insts[v]
+    self.val(i.args[0])
+    if i.ty.is_vec() {
+        self.b(0xFD)
+        self.uleb(vop)
+    } else {
+        self.b(if i.ty == F64 { op64 } else { op32 })
+    }
+}
+
+priv fn cmp(self: *W, v: i64) {
+    i := &self.f.insts[v]
+    a := i.args[0]
+    t := self.ty(a)
+    self.val(a)
+    self.val_as(i.args[1], self.wt(a), true)
+    if t == F32 || t == F64 {
+        o := match i.op {
+            FEq => 0
+            FNe => 1
+            FLt => 2
+            FGt => 3
+            FLe => 4
+            _ => 5
+        }
+        self.b(if t == F32 { 0x5B + o } else { 0x61 + o })
+        return
+    }
+    o := match i.op {
+        Eq => 0
+        Ne => 1
+        Slt => 2
+        Ult => 3
+        Sgt => 4
+        Ugt => 5
+        Sle => 6
+        Ule => 7
+        Sge => 8
+        _ => 9
+    }
+    self.b(if t == I64 { 0x51 + o } else { 0x46 + o })
+}
+
+priv fn shift(self: *W, v: i64) {
+    i := &self.f.insts[v]
+    t := i.ty
+    w := self.wt(v)
+    narrow := t == I8 || t == I16
+    bits := t.bits()
+    if i.op == Rotl || i.op == Rotr {
+        if !narrow {
+            self.val(i.args[0])
+            self.val_as(i.args[1], w, false)
+            if t == I64 {
+                self.b(if i.op == Rotl { 0x89 } else { 0x8A })
+            } else {
+                self.b(if i.op == Rotl { 0x77 } else { 0x78 })
+            }
+            return
+        }
+        // (x << l) | (x >> (bits - l)) on the zero-extended value, l the count to the left
+        x := self.new_local(WT_I32)
+        c := self.new_local(WT_I32)
+        self.val(i.args[0])
+        self.zmask(t)
+        self.lset(x)
+        self.val_as(i.args[1], WT_I32, false)
+        if i.op == Rotr {
+            self.lset(c)
+            self.i32c(bits)
+            self.lget(c)
+            self.b(0x6B)
+        }
+        self.i32c(bits - 1)
+        self.b(0x71)
+        self.lset(c)
+        self.lget(x)
+        self.lget(c)
+        self.b(0x74)
+        self.lget(x)
+        self.i32c(bits)
+        self.lget(c)
+        self.b(0x6B)
+        self.b(0x76)
+        self.b(0x72)
+        self.canon(t)
+        self.free_local(x)
+        self.free_local(c)
+        return
+    }
+    self.val(i.args[0])
+    if narrow && i.op == LShr {
+        self.zmask(t)
+    }
+    self.val_as(i.args[1], w, false)
+    if narrow {
+        self.i32c(bits - 1)
+        self.b(0x71)
+    }
+    o := match i.op {
+        Shl => 0
+        AShr => 1
+        _ => 2
+    }
+    self.b(if t == I64 { 0x86 + o } else { 0x74 + o })
+    if i.op != AShr {
+        self.canon(t)
+    }
+}
+
+priv fn divrem(self: *W, v: i64) {
+    i := &self.f.insts[v]
+    t := i.ty
+    signed := i.op == SDiv || i.op == SRem
+    self.val(i.args[0])
+    if !signed {
+        self.zmask(t)
+    }
+    self.val_as(i.args[1], self.wt(v), signed)
+    if !signed {
+        self.zmask(t)
+    }
+    o := match i.op {
+        SDiv => 0
+        UDiv => 1
+        SRem => 2
+        _ => 3
+    }
+    self.b(if t == I64 { 0x7F + o } else { 0x6D + o })
+    self.canon(t)
+}
+
+// the kinds of VBin with one WebAssembly instruction: the opcode after the 0xFD prefix, 0: none
+priv fn vbin_op(kind: i64, e: T) -> i64 {
+    match kind {
+        VK_ADD => match e {
+            I8 => 0x6E
+            I16 => 0x8E
+            I32 => 0xAE
+            I64 => 0xCE
+            F64 => 0xF0
+            _ => 0xE4
+        }
+        VK_SUB => match e {
+            I8 => 0x71
+            I16 => 0x91
+            I32 => 0xB1
+            I64 => 0xD1
+            F64 => 0xF1
+            _ => 0xE5
+        }
+        VK_MUL => match e {
+            I16 => 0x95
+            I32 => 0xB5
+            F64 => 0xF2
+            F32 => 0xE6
+            _ => 0
+        }
+        VK_AND => 0x4E
+        VK_OR => 0x50
+        VK_XOR => 0x51
+        VK_FDIV => if e == F64 { 0xF3 } else { 0xE7 }
+        VK_FSQRT => if e == F64 { 0xEF } else { 0xE3 }
+        VK_FNEG => if e == F64 { 0xED } else { 0xE1 }
+        VK_FABS => if e == F64 { 0xEC } else { 0xE0 }
+        VK_CEQ => match e {
+            I8 => 0x23
+            I16 => 0x2D
+            I32 => 0x37
+            _ => 0
+        }
+        VK_CGT => match e {
+            I8 => 0x27
+            I16 => 0x31
+            I32 => 0x3B
+            _ => 0
+        }
+        VK_CGTU => match e {
+            I8 => 0x28
+            I16 => 0x32
+            I32 => 0x3C
+            _ => 0
+        }
+        _ => 0
+    }
+}
+
+priv fn vbin(self: *W, v: i64) {
+    i := &self.f.insts[v]
+    kind := i.k & 255
+    imm := i.k >> 8
+    e := i.ty.vec_elem()
+    match kind {
+        VK_ANDN => {
+            // ~a & b: v128.andnot(b, a)
+            self.val(i.args[1])
+            self.val(i.args[0])
+            self.b2(0xFD, 0x4F)
+        }
+        VK_FMIN, VK_FMAX => {
+            // a < b ? a : b is pmin(b, a); a > b ? a : b is pmax(b, a)
+            self.val(i.args[1])
+            self.val(i.args[0])
+            self.b(0xFD)
+            self.uleb(if e == F64 { if kind == VK_FMIN { 0xF6 } else { 0xF7 } } else { if kind == VK_FMIN { 0xEA } else { 0xEB } })
+        }
+        VK_SHL, VK_LSHR, VK_ASHR => {
+            self.val(i.args[0])
+            if len(i.args) > 1 {
+                self.val_as(i.args[1], WT_I32, false)
+            } else {
+                self.i32c(imm)
+            }
+            base := match e {
+                I8 => 0x6B
+                I16 => 0x8B
+                I32 => 0xAB
+                _ => 0xCB
+            }
+            self.b(0xFD)
+            self.uleb(base + if kind == VK_SHL { 0 } else if kind == VK_ASHR { 1 } else { 2 })
+        }
+        VK_FCMP => {
+            self.val(i.args[0])
+            self.val(i.args[1])
+            et := self.ty(i.args[0]).vec_elem()
+            o := match imm {
+                0 => 0
+                1 => 2
+                2 => 4
+                _ => 1
+            }
+            self.b(0xFD)
+            self.uleb(if et == F64 { 0x47 + o } else { 0x41 + o })
+        }
+        VK_SEL => {
+            // (m & a) | (~m & b): v128.bitselect(a, b, m)
+            self.val(i.args[1])
+            self.val(i.args[2])
+            self.val(i.args[0])
+            self.b2(0xFD, 0x52)
+        }
+        _ => {
+            o := vbin_op(kind, e)
+            if o == 0 {
+                self.fail(fmt("internal: vector operation ", kind, " on ", i.ty, " is not implemented for --target wasm"))
+                self.b(0x00)
+                return
+            }
+            for a in i.args {
+                self.val(a)
+            }
+            self.b(0xFD)
+            self.uleb(o)
+        }
+    }
+}
+
+// a call; `tail`: in place of the function's return (return_call: the callee's results are the
+// function's)
+priv fn call(self: *W, v: i64, tail: bool) {
+    i := &self.f.insts[v]
+    rets := vec[T]()
+    if i.op == Call {
+        g := &self.m.funcs[i.k]
+        for k, a in i.args {
+            if k < g.params.len {
+                self.val_as(a, wasm_type(g.params[k]), true)
+            } else {
+                self.val(a)
+            }
+        }
+        self.b(if tail { 0x12 } else { 0x10 })
+        self.reloc(WR_CALL, i.k, 0)
+        rets = clone(g.rets)
+    } else {
+        ps := vec[T]()
+        for a in i.args[1..] {
+            self.val(a)
+            ps.push(self.ty(a))
+        }
+        if i.k > 0 && i.aux == 0 {
+            rets = clone(wasm_ret_sigs[i.k - 1])
+        } else if i.ty != Void {
+            rets.push(i.ty)
+        }
+        s := self.sig_id(wasm_sig(ps.items(), rets.items()))
+        if i.aux == WASM_CALL_AUX {
+            self.b(0x10)
+            self.reloc(WR_IMPORT, i.k, 0)
+            self.externs.push((i.k, s))
+        } else {
+            self.val(i.args[0])
+            self.b(0xA7)
+            self.b(if tail { 0x13 } else { 0x11 })
+            self.reloc(WR_TYPE, s, 0)
+            self.b(0x00)
+        }
+    }
+    if tail {
+        return
+    }
+    if i.ty != Void {
+        if i.aux == WASM_CALL_AUX {
+            self.canon(i.ty)
+        }
+        return
+    }
+    // several results: the last one is on top
+    ps, _ := self.projs.get(v)
+    for k in rets.len - 1..=0 by -1 {
+        p := -1
+        for kp in ps {
+            if kp.0 == k {
+                p = kp.1
+            }
+        }
+        if p >= 0 && self.uses[p] > 0 {
+            l := self.new_local(self.wt(p))
+            self.local[p] = i32(l)
+            self.lset(l)
+        } else {
+            self.b(0x1A)
+        }
+    }
+}
+
+// the built-in operations of the run-time library's OS layer (`syscall(n, ...)` with a
+// constant n; src/prelude_wasm.marv)
+priv fn intrinsic(self: *W, v: i64) {
+    i := &self.f.insts[v]
+    n := match self.f.is_const(i.args[0]) {
+        Some(k) => k
+        None => -1
+    }
+    a := i.args[1..]
+    match n {
+        0 if len(a) == 1 => {
+            // memory.grow(pages): the size before in pages, or -1
+            self.val(a[0])
+            self.b(0xA7)
+            self.b2(0x40, 0x00)
+            self.b(0xAC)
+        }
+        1 if len(a) == 0 => {
+            self.b2(0x3F, 0x00)
+            self.b(0xAD)
+        }
+        2 if len(a) == 0 => {
+            self.b(0x42)
+            self.reloc(WR_HEAP, 0, 0)
+        }
+        3 if len(a) == 1 => {
+            // a global
+            self.b(0x23)
+            self.uleb(self.f.is_const(a[0]).or(0))
+        }
+        4 if len(a) == 2 => {
+            self.val(a[1])
+            self.b(0x24)
+            self.uleb(self.f.is_const(a[0]).or(0))
+            self.i64c(0)
+        }
+        5 if len(a) == 3 => {
+            // memory.atomic.wait32(address, expected, ns): 0 woken, 1 not equal, 2 timed out
+            self.val(a[0])
+            self.b(0xA7)
+            self.val(a[1])
+            self.b(0xA7)
+            self.val(a[2])
+            self.b2(0xFE, 0x01)
+            self.memarg(2, 0)
+            self.b(0xAD)
+        }
+        6 if len(a) == 2 => {
+            // memory.atomic.notify(address, count): the number woken
+            self.val(a[0])
+            self.b(0xA7)
+            self.val(a[1])
+            self.b(0xA7)
+            self.b2(0xFE, 0x00)
+            self.memarg(2, 0)
+            self.b(0xAD)
+        }
+        7 if len(a) == 0 => {
+            self.b(0x42)
+            self.reloc(WR_TLSSIZE, 0, 0)
+        }
+        _ => {
+            self.fail("makes a system call: the module it belongs to uses Linux system interfaces and is not available for --target wasm")
+            self.b(0x00)
+        }
+    }
+}
+
+priv fn atomic(self: *W, v: i64) {
+    i := &self.f.insts[v]
+    if i.k == ATOMIC_FENCE {
+        self.b2(0xFE, 0x03)
+        self.b(0x00)
+        return
+    }
+    t := i.ty
+    // the forms of an operation: i32, i64, i32 8-bit, i32 16-bit
+    form := match t {
+        I64 => 1
+        I8 => 2
+        I16 => 3
+        _ => 0
+    }
+    align := match t {
+        I64 => 3
+        I8 => 0
+        I16 => 1
+        _ => 2
+    }
+    off := self.addr(i.args[0])
+    match i.k {
+        ATOMIC_LOAD => {
+            self.b(0xFE)
+            self.uleb(0x10 + form)
+        }
+        ATOMIC_STORE => {
+            self.val(i.args[1])
+            self.b(0xFE)
+            self.uleb(if form == 0 { 0x17 } else if form == 1 { 0x18 } else if form == 2 { 0x19 } else { 0x1A })
+        }
+        ATOMIC_SWAP, ATOMIC_ADD => {
+            self.val(i.args[1])
+            base := if i.k == ATOMIC_ADD { 0x1E } else { 0x41 }
+            self.b(0xFE)
+            self.uleb(base + form)
+        }
+        _ => {
+            self.val(i.args[1])
+            self.zmask(t)
+            self.val(i.args[2])
+            self.b(0xFE)
+            self.uleb(0x48 + form)
+        }
+    }
+    self.memarg(align, off)
+    if i.k != ATOMIC_STORE {
+        self.canon(t)
+    }
+}
+
+// the operation of value v: its result (if it has one) is left on the stack
+priv fn op(self: *W, v: i64) {
+    i := &self.f.insts[v]
+    t := i.ty
+    match i.op {
+        Add => {
+            self.bin(v, 0x6A, 0x7C)
+            self.canon(t)
+        }
+        Sub => {
+            self.bin(v, 0x6B, 0x7D)
+            self.canon(t)
+        }
+        Mul => {
+            self.bin(v, 0x6C, 0x7E)
+            self.canon(t)
+        }
+        And => self.bin(v, 0x71, 0x83)
+        Or => self.bin(v, 0x72, 0x84)
+        Xor => self.bin(v, 0x73, 0x85)
+        Shl, LShr, AShr, Rotl, Rotr => self.shift(v)
+        SDiv, UDiv, SRem, URem => self.divrem(v)
+        MulHiS, MulHiU => {
+            signed := i.op == MulHiS
+            if t == I64 {
+                self.val(i.args[0])
+                self.val(i.args[1])
+                self.b(0x10)
+                self.reloc(WR_HELPER, if signed { WH_MULHS } else { WH_MULHU }, 0)
+            } else {
+                for a in i.args {
+                    self.val(a)
+                    if !signed {
+                        self.zmask(t)
+                    }
+                    self.b(if signed { 0xAC } else { 0xAD })
+                }
+                self.b(0x7E)
+                self.i64c(t.bits())
+                self.b(if signed { 0x87 } else { 0x88 })
+                self.b(0xA7)
+                self.canon(t)
+            }
+        }
+        FAdd => self.fbin(v, 0x92, 0xA0, if t == VF64 { 0xF0 } else { 0xE4 })
+        FSub => self.fbin(v, 0x93, 0xA1, if t == VF64 { 0xF1 } else { 0xE5 })
+        FMul => self.fbin(v, 0x94, 0xA2, if t == VF64 { 0xF2 } else { 0xE6 })
+        FDiv => self.fbin(v, 0x95, 0xA3, if t == VF64 { 0xF3 } else { 0xE7 })
+        FMin, FMax => {
+            if t.is_vec() {
+                self.val(i.args[1])
+                self.val(i.args[0])
+                self.b(0xFD)
+                self.uleb(if t == VF64 { if i.op == FMin { 0xF6 } else { 0xF7 } } else { if i.op == FMin { 0xEA } else { 0xEB } })
+            } else {
+                // a < b ? a : b (a > b for FMax); unordered: b
+                x := self.in_local(i.args[0])
+                y := self.in_local(i.args[1])
+                self.lget(x)
+                self.lget(y)
+                self.lget(x)
+                self.lget(y)
+                if t == F32 {
+                    self.b(if i.op == FMin { 0x5D } else { 0x5E })
+                } else {
+                    self.b(if i.op == FMin { 0x63 } else { 0x64 })
+                }
+                self.b(0x1B)
+                self.done_local(i.args[0], x)
+                self.done_local(i.args[1], y)
+            }
+        }
+        FSqrt => self.fun(v, 0x91, 0x9F, if t == VF64 { 0xEF } else { 0xE3 })
+        FNeg => self.fun(v, 0x8C, 0x9A, if t == VF64 { 0xED } else { 0xE1 })
+        FAbs => self.fun(v, 0x8B, 0x99, if t == VF64 { 0xEC } else { 0xE0 })
+        FExt => {
+            self.val(i.args[0])
+            self.b(0xBB)
+        }
+        FTrunc => {
+            self.val(i.args[0])
+            self.b(0xB6)
+        }
+        SExt, ZExt => {
+            a := i.args[0]
+            st := self.ty(a)
+            signed := i.op == SExt
+            ai := &self.f.insts[a]
+            if ai.op == Load && self.inl[a] && self.local[a] < 0 && (t == I64 || !signed) {
+                // the load extends
+                if t == I64 {
+                    self.load(ai.args[0], st, true, signed)
+                } else {
+                    off := self.addr(ai.args[0])
+                    self.b(if st == I8 { 0x2D } else { 0x2F })
+                    self.memarg(0, off)
+                }
+                return
+            }
+            self.val(a)
+            if !signed {
+                self.zmask(st)
+            }
+            if t == I64 {
+                self.b(if signed { 0xAC } else { 0xAD })
+            }
+        }
+        Trunc => {
+            a := i.args[0]
+            self.val(a)
+            if self.wt(a) == WT_I64 {
+                self.b(0xA7)
+            }
+            self.canon(t)
+        }
+        SIToF => {
+            a := i.args[0]
+            self.val(a)
+            if self.wt(a) == WT_I64 {
+                self.b(if t == F32 { 0xB4 } else { 0xB9 })
+            } else {
+                self.b(if t == F32 { 0xB2 } else { 0xB7 })
+            }
+        }
+        FToSI => {
+            // (out of range: the nearest value, as on arm64; NaN: 0)
+            a := i.args[0]
+            self.val(a)
+            from64 := self.ty(a) == F64
+            self.b(0xFC)
+            if t == I64 {
+                self.b(if from64 { 6 } else { 4 })
+            } else {
+                self.b(if from64 { 2 } else { 0 })
+                self.canon(t)
+            }
+        }
+        BitsToF => {
+            self.val(i.args[0])
+            self.b(if t == F32 { 0xBE } else { 0xBF })
+        }
+        FToBits => {
+            self.val(i.args[0])
+            self.b(if t == I64 { 0xBD } else { 0xBC })
+        }
+        Select => {
+            self.val(i.args[1])
+            self.val(i.args[2])
+            self.cond(i.args[0])
+            self.b(0x1B)
+        }
+        Load => self.load(i.args[0], t, false, false)
+        Store => {
+            a := i.args[0]
+            x := i.args[1]
+            if t == V3 {
+                // x and y, then z
+                l := self.new_local(WT_I32)
+                xl := self.in_local(x)
+                self.val(a)
+                self.b(0xA7)
+                self.ltee(l)
+                self.lget(xl)
+                self.b2(0xFD, 0x5B)
+                self.memarg(0, 0)
+                self.b(0)
+                self.lget(l)
+                self.lget(xl)
+                self.b2(0xFD, 0x5A)
+                self.memarg(0, 8)
+                self.b(2)
+                self.free_local(l)
+                self.done_local(x, xl)
+                return
+            }
+            off := self.addr(a)
+            self.val(x)
+            match t {
+                I8 => self.b(0x3A)
+                I16 => self.b(0x3B)
+                I32 => self.b(0x36)
+                I64 => self.b(0x37)
+                F32 => self.b(0x38)
+                F64 => self.b(0x39)
+                V2 => self.b2(0xFD, 0x5B)
+                _ => self.b2(0xFD, 0x0B)
+            }
+            self.memarg(0, off)
+            if t == V2 {
+                self.b(0)
+            }
+        }
+        Call, CallInd => self.call(v, false)
+        Syscall => self.intrinsic(v)
+        Atomic => self.atomic(v)
+        MemCpy => {
+            for a in i.args {
+                self.val_as(a, WT_I32, false)
+            }
+            self.b2(0xFC, 0x0A)
+            self.b2(0x00, 0x00)
+        }
+        MemSet => {
+            for a in i.args {
+                self.val_as(a, WT_I32, false)
+            }
+            self.b2(0xFC, 0x0B)
+            self.b(0x00)
+        }
+        VSplat => {
+            self.val(i.args[0])
+            self.b2(0xFD, 0x13)
+        }
+        VBuild => {
+            self.b2(0xFD, 0x0C)
+            for k in 0..16 {
+                c := 0
+                if k / 4 < len(i.args) && self.f.insts[i.args[k / 4]].op == FConst {
+                    c = (self.f.insts[i.args[k / 4]].k >> (8 * (k & 3))) & 0xFF
+                }
+                self.b(c)
+            }
+            for k, a in i.args {
+                if self.f.insts[a].op != FConst {
+                    self.val(a)
+                    self.b2(0xFD, 0x20)
+                    self.b(k)
+                }
+            }
+        }
+        VExt => {
+            self.val(i.args[0])
+            self.b2(0xFD, 0x1F)
+            self.b(i.k)
+        }
+        VIns => {
+            self.val(i.args[0])
+            self.val(i.args[1])
+            self.b2(0xFD, 0x20)
+            self.b(i.k)
+        }
+        VShuf => {
+            // lanes 0, 1 from a and 2, 3 from b, by the two-bit fields of k
+            self.val(i.args[0])
+            self.val(i.args[1])
+            self.b2(0xFD, 0x0D)
+            for l in 0..4 {
+                src := (i.k >> (2 * l)) & 3
+                for k in 0..4 {
+                    self.b(4 * src + k + if l >= 2 { 16 } else { 0 })
+                }
+            }
+        }
+        VBin => self.vbin(v)
+        RaAddr => self.i64c(0)
+        Carry => {
+            // 1 if s <u a
+            self.val(i.args[0])
+            self.val(i.args[1])
+            self.b(if t == I64 { 0x54 } else { 0x49 })
+            if t == I64 {
+                self.b(0xAD)
+            }
+        }
+        Bswap => {
+            self.val(i.args[0])
+            if t == I64 {
+                self.b(0x10)
+                self.reloc(WR_HELPER, WH_BSWAP64, 0)
+            } else if t != I8 {
+                self.b(0x10)
+                self.reloc(WR_HELPER, WH_BSWAP32, 0)
+                if t == I16 {
+                    self.i32c(16)
+                    self.b(0x75)
+                }
+            }
+        }
+        Popcnt => {
+            self.val(i.args[0])
+            self.zmask(t)
+            self.b(if t == I64 { 0x7B } else { 0x69 })
+        }
+        Ctz => {
+            self.val(i.args[0])
+            if t == I8 || t == I16 {
+                // a bit just above the type: a zero counts as its width
+                self.i32c(1 << t.bits())
+                self.b(0x72)
+            }
+            self.b(if t == I64 { 0x7A } else { 0x68 })
+        }
+        Clz => {
+            self.val(i.args[0])
+            self.zmask(t)
+            self.b(if t == I64 { 0x79 } else { 0x67 })
+            if t == I8 || t == I16 {
+                self.i32c(32 - t.bits())
+                self.b(0x6B)
+            }
+        }
+        _ => {
+            if i.op.is_cmp() {
+                self.cmp(v)
+            } else {
+                self.fail(fmt("internal: operation ", i.op, " is not implemented for --target wasm"))
+                self.b(0x00)
+            }
+        }
+    }
+}
+
+// pushes the condition c as an i32 that is zero or not
+priv fn cond(self: *W, c: i64) {
+    self.val(c)
+    if self.wt(c) == WT_I64 {
+        self.i64c(0)
+        self.b(0x52)
+    }
+}
+
+// ---------- control flow ----------
+
+// the number of labels between the innermost one and label (kind, b)
+priv fn depth(self: *W, kind: i64, bl: i64) -> i64 {
+    for k in self.ctl.len - 1..=0 by -1 {
+        if self.ctl[k].0 == kind && self.ctl[k].1 == bl {
+            return self.ctl.len - 1 - k
+        }
+    }
+    self.fail(fmt("internal: no label for block ", bl))
+    return 0
+}
+
+// the phis of s take their inputs from p: all inputs are pushed, then stored (a parallel copy)
+priv fn phi_copies(self: *W, p: i64, s: i64) {
+    if !self.has_phi[s] {
+        return
+    }
+    f := self.f
+    dst := vec[i64]()
+    for v in f.blocks[s].insts {
+        i := &f.insts[v]
+        if i.op != Phi {
+            break
+        }
+        if self.uses[v] == 0 {
+            continue
+        }
+        a := i.phi_input(p)
+        if a == NOV || a == i64(v) {
+            continue
+        }
+        self.val_as(a, self.wt(i64(v)), true)
+        dst.push(i64(self.local[v]))
+    }
+    for k in dst.len - 1..=0 by -1 {
+        self.lset(dst[k])
+    }
+}
+
+priv fn is_back(self: *W, p: i64, s: i64) -> bool {
+    return self.cfg.rpo_idx[s] <= self.cfg.rpo_idx[p]
+}
+
+// the edge p -> s is a branch to a label and needs no copies
+priv fn plain_edge(self: *W, p: i64, s: i64) -> bool {
+    return !self.has_phi[s] && (self.is_back(p, s) || self.merge[s])
+}
+
+priv fn branch(self: *W, p: i64, s: i64) {
+    if self.pc >= 0 {
+        self.phi_copies(p, s)
+        self.i32c(i64(self.cfg.rpo_idx[s]))
+        self.lset(self.pc)
+        self.b(0x0C)
+        self.uleb(self.depth(L_LOOP, -1))
+        return
+    }
+    self.phi_copies(p, s)
+    if self.is_back(p, s) {
+        self.b(0x0C)
+        self.uleb(self.depth(L_LOOP, s))
+    } else if self.merge[s] {
+        d := self.depth(L_BLOCK, s)
+        if d == 0 {
+            self.tail_br = self.out.len
+        }
+        self.b(0x0C)
+        self.uleb(d)
+    } else {
+        self.tree(s)
+    }
+}
+
+// the label a `br` to block s from block p needs
+priv fn label_of(self: *W, p: i64, s: i64) -> i64 {
+    return if self.is_back(p, s) { self.depth(L_LOOP, s) } else { self.depth(L_BLOCK, s) }
+}
+
+priv fn restore_sp(self: *W) {
+    if self.fp >= 0 {
+        self.lget(self.fp)
+        self.i64c(self.frame)
+        self.b(0x7C)
+        self.b2(0x24, WG_SP)
+    }
+}
+
+// the call of block x that returns for the function (tre_sibling_call), if its results have
+// the types of the function's: -1 if none
+priv fn sibling(self: *W, x: i64) -> i64 {
+    v, _ := tre_sibling_call(self.m, self.f, x)
+    if v < 0 {
+        return -1
+    }
+    i := &self.f.insts[v]
+    rets := vec[T]()
+    if i.op == Call {
+        rets = clone(self.m.funcs[i.k].rets)
+    } else if i.ty != Void {
+        rets.push(i.ty)
+    }
+    if wasm_sig(nil, rets.items()) != wasm_sig(nil, self.f.rets.items()) {
+        return -1
+    }
+    return v
+}
+
+// the instructions of block x and its terminator
+priv fn block(self: *W, x: i64) {
+    f := self.f
+    bl := &f.blocks[x]
+    rel := &self.rel[x]
+    ri := rel.len - 1
+    sib := self.sibling(x)
+    for p, v0 in bl.insts {
+        v := i64(v0)
+        i := &f.insts[v]
+        if i.op == Phi || i.op == Param || i.op == Proj || is_leaf(i.op) || self.inl[v] {
+            continue
+        }
+        if i.op.is_pure() && self.uses[v] == 0 {
+            continue
+        }
+        if v == sib {
+            self.call(v, true)
+            return
+        }
+        self.op(v)
+        // the locals whose last use this was
+        while ri >= 0 && i64(rel[ri].0) <= p {
+            if i64(rel[ri].0) == p {
+                a := i64(rel[ri].1)
+                if self.local[a] >= 0 {
+                    self.free_local(i64(self.local[a]))
+                }
+            }
+            ri -= 1
+        }
+        if has_result(i) {
+            if self.uses[v] > 0 {
+                l := self.new_local(wasm_type(i.ty))
+                self.local[v] = i32(l)
+                self.lset(l)
+            } else {
+                self.b(0x1A)
+            }
+        }
+    }
+    tm := bl.term
+    match tm {
+        Jmp(t) => self.branch(x, t)
+        Br(c, t, e) => {
+            if t == e {
+                self.branch(x, t)
+                return
+            }
+            if self.pc < 0 && self.plain_edge(x, t) {
+                self.cond(c)
+                self.b(0x0D)
+                self.uleb(self.label_of(x, t))
+                self.branch(x, e)
+                return
+            }
+            if self.pc < 0 && self.plain_edge(x, e) {
+                self.cond(c)
+                self.b(0x45)
+                self.b(0x0D)
+                self.uleb(self.label_of(x, e))
+                self.branch(x, t)
+                return
+            }
+            self.cond(c)
+            self.b2(0x04, 0x40)
+            self.ctl.push((L_IF, -2))
+            self.branch(x, t)
+            self.b(0x05)
+            self.branch(x, e)
+            self.ctl.pop()
+            self.b(0x0B)
+        }
+        Ret(vals) => {
+            for k, v in vals {
+                if k < f.rets.len {
+                    self.val_as(v, wasm_type(f.rets[k]), true)
+                } else {
+                    self.val(v)
+                }
+            }
+            self.restore_sp()
+            self.b(0x0F)
+        }
+        Switch(c, tab) => self.switch(x, c, &tab)
+        _ => self.b(0x00)
+    }
+}
+
+// a Switch as a `br_table` over the key less the smallest key (switch_lower left only tables
+// whose keys are dense; every target has a label: see `shape`)
+priv fn switch(self: *W, x: i64, c: i64, tab: *Vec[i64]) {
+    n := sw_ncases(tab)
+    if n == 0 {
+        self.b(0x0C)
+        self.uleb(self.label_of(x, sw_default(tab)))
+        return
+    }
+    lo := sw_key(tab, 0)
+    span := sw_key(tab, n - 1) - lo + 1
+    if self.wt(c) == WT_I64 {
+        // the index, or `span` (the default) when the key is not within 32 bits of the lowest
+        l := self.new_local(WT_I64)
+        self.val(c)
+        self.i64c(lo)
+        self.b(0x7D)
+        self.ltee(l)
+        self.b(0xA7)
+        self.i32c(span)
+        self.lget(l)
+        self.i64c(span)
+        self.b(0x54)
+        self.b(0x1B)
+        self.free_local(l)
+    } else {
+        self.val(c)
+        if lo != 0 {
+            self.i32c(lo)
+            self.b(0x6B)
+        }
+    }
+    self.b(0x0E)
+    self.uleb(span)
+    for k in 0..span {
+        self.uleb(self.label_of(x, sw_target_of(tab, lo + k)))
+    }
+    self.uleb(self.label_of(x, sw_default(tab)))
+}
+
+// block x, then the blocks it dominates: within the `block`s that its children with several
+// predecessors follow, the one latest in reverse postorder outermost
+priv fn within(self: *W, x: i64, ys: []i64) {
+    if len(ys) == 0 {
+        self.block(x)
+        return
+    }
+    y := ys[0]
+    self.b2(0x02, 0x40)
+    self.ctl.push((L_BLOCK, y))
+    self.within(x, ys[1..])
+    self.ctl.pop()
+    // (a `br` to the label that ends here, as the last instruction: falls through instead)
+    if self.out.len >= 2 && self.out.len - 2 == self.tail_br {
+        self.out.resize(self.out.len - 2, 0)
+    }
+    self.tail_br = -1
+    self.b(0x0B)
+    self.tree(y)
+}
+
+priv fn tree(self: *W, x: i64) {
+    ys := vec[i64]()
+    for c in self.cfg.children[x] {
+        if self.merge[c] {
+            ys.push(c)
+        }
+    }
+    sort_by(ys.items(), &self.cfg, fn(cfg: *Cfg, a: i64, b: i64) -> bool { cfg.rpo_idx[a] > cfg.rpo_idx[b] })
+    if self.loophead[x] {
+        self.b2(0x03, 0x40)
+        self.ctl.push((L_LOOP, x))
+        self.within(x, ys.items())
+        self.ctl.pop()
+        self.b(0x0B)
+    } else {
+        self.within(x, ys.items())
+    }
+}
+
+// which blocks are loop headers and which follow a `block`; false: the graph is irreducible
+priv fn shape(self: *W) -> bool {
+    f := self.f
+    nb := f.blocks.len
+    self.merge = vec_fill(nb, false)
+    self.loophead = vec_fill(nb, false)
+    fwd := vec_fill(nb, 0)
+    for p in self.cfg.rpo {
+        for s in f.succs(p) {
+            if self.is_back(p, s) {
+                if !self.cfg.dom(s, p) {
+                    return false
+                }
+                self.loophead[s] = true
+            } else {
+                fwd[s] += 1
+                if fwd[s] > 1 {
+                    self.merge[s] = true
+                }
+            }
+        }
+        match f.blocks[p].term {
+            Switch(_, tab) => {
+                for j in 1..1 + tab[0] {
+                    if !self.is_back(p, tab[j]) {
+                        self.merge[tab[j]] = true
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    return true
+}
+
+// an irreducible graph: a loop around a `br_table` over the number of the next block
+priv fn dispatch(self: *W) {
+    n := self.cfg.rpo.len
+    self.pc = self.new_local(WT_I32)
+    self.b2(0x03, 0x40)
+    for k in 0..n {
+        self.b2(0x02, 0x40)
+    }
+    self.lget(self.pc)
+    self.b(0x0E)
+    self.uleb(n - 1)
+    for k in 0..n {
+        self.uleb(k)
+    }
+    for k in 0..n {
+        self.b(0x0B)
+        // (inside block k: the blocks after it, then the loop)
+        self.ctl.clear()
+        self.ctl.push((L_LOOP, -1))
+        for j in k + 1..n {
+            self.ctl.push((L_BLOCK, -3))
+        }
+        self.block(self.cfg.rpo[k])
+    }
+    self.b(0x0B)
+}
+
+// can the flow graph of f be emitted as nested loops and blocks?
+fn wasm_reducible(f: *Func) -> bool {
+    cfg := cfg_new(f)
+    for p in cfg.rpo {
+        for s in f.succs(p) {
+            if cfg.rpo_idx[s] <= cfg.rpo_idx[p] && !cfg.dom(s, p) {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+fn wasm_emit(f: *Func, m: *Module) -> WCode {
+    w := W{f: f, m: m, fp: -1, pc: -1, tail_br: -1}
+    for k in 0..5 {
+        w.free.push(vec[i64]())
+    }
+    w.nparams = f.params.len
+    w.cfg = cfg_new(f)
+    w.plan()
+    for v in f.blocks[0].insts {
+        i := &f.insts[v]
+        if i.op == Param && i.k >= 0 && i.k < f.params.len {
+            w.local[v] = i32(i.k)
+        }
+    }
+    // the locals of the phis and of the values used in another block than their own
+    for bi in 0..f.blocks.len {
+        for v in f.blocks[bi].insts {
+            i := &f.insts[v]
+            if i.op == Phi && w.uses[v] > 0 {
+                w.local[v] = i32(w.new_local(wasm_type(i.ty)))
+            }
+        }
+    }
+    if w.frame > 0 {
+        // the frame: below the stack pointer, which must stay above the limit
+        w.fp = w.new_local(WT_I64)
+        w.b2(0x23, WG_SP)
+        w.i64c(w.frame)
+        w.b(0x7D)
+        w.ltee(w.fp)
+        w.b2(0x23, WG_LIMIT)
+        w.b(0x53)
+        w.b2(0x04, 0x40)
+        w.b(0x00)
+        w.b(0x0B)
+        w.lget(w.fp)
+        w.b2(0x24, WG_SP)
+    }
+    if w.shape() {
+        w.tree(0)
+    } else {
+        w.dispatch()
+    }
+    w.b(0x00)
+    w.b(0x0B)
+    return WCode{body: w.out, locals: w.ltypes, relocs: w.relocs, sigs: w.sigs, sig: wasm_sig(f.params.items(), f.rets.items()), externs: w.externs, err: w.err}
+}

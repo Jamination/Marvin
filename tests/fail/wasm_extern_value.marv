@@ -1,0 +1,8 @@
+// --target wasm: an imported function can be called, but it is no function value (it has no
+// slot in the module's table)
+extern "host" fn beep(n: i32) -> i32
+
+fn main() {
+    f := beep
+    print(f(1))
+}

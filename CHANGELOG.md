@@ -9,6 +9,21 @@ can break a program is listed under **Breaking**. A patch version never breaks o
 ## [Unreleased]
 
 ### Added
+- **`--target wasm` (experimental): WebAssembly.** `marvin build --target wasm prog.marv` writes
+  `prog.wasm` and `prog.mjs`, the JavaScript module that loads it under Node.js
+  (`node prog.mjs`) or in a page (`import { run }`); `marvin run` and `marvin test` take the
+  target too. A third back end (`src/wasm/`), written from the compiler's own IR like the
+  other two: values stay on the operand stack or in locals (the engine allocates registers),
+  control flow is rebuilt as loops and blocks from the dominator tree, vec2 / vec3 / vec4 are
+  SIMD, tail calls are `return_call`, and memory is the 32-bit linear memory with 64-bit
+  pointer values, so structs have the layout of the other targets. `extern "lib" fn` imports a
+  function of the host (pointers as numbers). Arenas are chains of chunks there (no address
+  space to reserve). `TARGET_OS == Wasm`, `TARGET_ARCH == Wasm32`. Works: the language, the
+  core library, std.asset files under Node.js, std.crypto, `test` blocks (each in an instance
+  of its own). Not yet: threads, stack traces, `-g`, and the modules that need a window, a
+  sound device or sockets. Not as on the other targets: a nil dereference does not fault.
+  `tests/run.sh --target wasm` runs tests/run, tests/std and tests/unit under Node.js (777
+  pass; `tests/wasm.skip` lists the rest with the reason). docs/BOOTSTRAP.md, "wasm target".
 - **std.crypto: the modern primitives.** X25519 (`x25519(private, public) -> ([32]u8, bool)`,
   false for an all-zero secret; `x25519_public`, `x25519_keygen`), ChaCha20 (`chacha20_xor`),
   Poly1305 (`poly1305`, `poly1305_new` / `_update` / `_final`), the ChaCha20-Poly1305 AEAD of

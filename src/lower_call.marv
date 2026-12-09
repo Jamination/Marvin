@@ -263,6 +263,45 @@ priv fn emit_extern_call(self: *Fx, x: i64, ptys: []i64, rty: i64, args: Vec[Val
     return self.sval(rty, c)
 }
 
+// --target wasm: the call of an imported function (the `extern` x), a CallInd with aux
+// WASM_CALL_AUX and k = x whose first argument is not used. Pointers and function values cross
+// as 32-bit integers (the host's numbers: a 64-bit integer would be a BigInt in JavaScript),
+// narrow integers extended to 32 bits, i64 / u64 as 64-bit integers, floats as they are.
+priv fn emit_import_call(self: *Fx, x: i64, ptys: []i64, rty: i64, args: Vec[Val]) -> Val {
+    ir_args := vec_one(self.ins(Const, I64, vec[i64](), 0))
+    for i in 0..min(args.len, len(ptys)) {
+        v := args[i]
+        pt := ptys[i]
+        s := self.scalar(v)
+        it := self.irt(pt)
+        if it == I8 || it == I16 {
+            op := if self.cx.types.is_signed(pt) { SExt } else { ZExt }
+            s = self.ins(op, I32, vec_one(s), 0)
+        } else if self.cx.types.is_address(pt) {
+            s = self.ins(Trunc, I32, vec_one(s), 0)
+        }
+        ir_args.push(s)
+    }
+    rt := match self.cx.abi_ret(rty) {
+        Scalar(t) => t
+        _ => T.Void
+    }
+    addr := rt != Void && self.cx.types.is_address(rty)
+    c := self.ins(CallInd, if addr { T.I32 } else { rt }, ir_args, x)
+    self.f.im(c).aux = WASM_CALL_AUX
+    if rty == T_NEVER {
+        self.terminate(Trap)
+        return val_never()
+    }
+    if rt == Void {
+        return val_unit()
+    }
+    if addr {
+        c = self.ins(ZExt, I64, vec_one(c), 0)
+    }
+    return self.sval(rty, c)
+}
+
 priv fn emit_call(self: *Fx, callee: Callee, ptys: []i64, rty: i64, args: Vec[Val]) -> Val {
     for a in args {
         if a.ty == T_ERR {
@@ -281,6 +320,9 @@ priv fn emit_call(self: *Fx, callee: Callee, ptys: []i64, rty: i64, args: Vec[Va
                     if target_arch == ArchArm64 {
                         // the AAPCS64 C convention, laid out in lower_ccall.marv
                         return self.c_call_a64(self.extern_slot(x), self.cx.fn_sigs[fid].0.len, ptys, rty, args)
+                    }
+                    if target_arch == ArchWasm32 {
+                        return self.emit_import_call(x, ptys, rty, args)
                     }
                     if target_os != TargetWindows {
                         return self.emit_extern_call(x, ptys, rty, args)
@@ -364,6 +406,15 @@ priv fn emit_call(self: *Fx, callee: Callee, ptys: []i64, rty: i64, args: Vec[Va
                 a := self.add_off(tmp, i64(l0.off))
                 self.store_raw(a, c, l0.t, l0.alias)
             } else {
+                if target_arch == ArchWasm32 && op == CallInd {
+                    // (the result types of the call, which the back end cannot take from the
+                    // Projs: one whose value nobody uses is removed)
+                    lt := vec[T]()
+                    for l in leaves {
+                        lt.push(l.t)
+                    }
+                    k = wasm_ret_sig(lt.items())
+                }
                 c := self.ins(op, Void, ir_args, k)
                 for i in 0..leaves.len {
                     l := leaves[i]
@@ -854,6 +905,10 @@ fn fn_value(self: *Fx, n: str, explicit: Opt[Vec[i64]], expect: Opt[i64], pos: P
             Some(x) => {
                 if self.cx.module.externs[x].variadic {
                     self.err(pos, fmt("the C function `", ast_plain(d.name), "` takes a variable number of arguments (`...`) and cannot be used as a function value: call it directly"))
+                    return Some(val_err())
+                }
+                if target_arch == ArchWasm32 {
+                    self.err(pos, fmt("the imported function `", ast_plain(d.name), "` cannot be used as a function value on --target wasm: call it directly"))
                     return Some(val_err())
                 }
                 if target_arch == ArchArm64 {

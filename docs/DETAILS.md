@@ -807,6 +807,17 @@ fn main() {
 - Typed memory: the optimizer assumes a location written as one scalar type is not read as a
   different scalar type (except through `u8`), as in C.
 
+**WebAssembly** (`--target wasm`, experimental): `marvin build --target wasm prog.marv` writes
+`prog.wasm` and its loader `prog.mjs`; `node prog.mjs args` runs it, as do `marvin run` and
+`marvin test` with `--target wasm` (Node.js on the PATH, or `MARVIN_NODE`). In a page:
+`import { run } from "./prog.mjs"; await run({ args, env, stdout, stderr, imports })`.
+`extern "lib" fn f(p: *u8, n: i32) -> f64` imports `f` from the module `lib`, which the page
+passes as `imports.lib`: pointers arrive as numbers (offsets into `memory`), `i64` as BigInt.
+What differs from the other targets: a nil dereference does not fault (address 0 is memory),
+`MARVIN_CHECK_MEMORY` has no effect, a float out of an integer's range converts to the nearest
+integer, the depth of recursion is the engine's, a panic has no stack trace yet, and there are
+no threads, processes or sockets yet. How it is built: [BOOTSTRAP.md](BOOTSTRAP.md#wasm-target).
+
 **arm64 Linux** (`--target linux-arm64`, experimental): C functions are called by the Arm
 procedure call standard (AAPCS64), as GCC and Clang call them there:
 

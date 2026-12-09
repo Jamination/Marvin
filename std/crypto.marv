@@ -1184,6 +1184,23 @@ when TARGET_OS == Windows {
         }
         return true
     }
+} else when TARGET_OS == Wasm {
+    priv extern "marvin" fn __js_random(buf: *u8, n: i32) -> i32
+
+    // Fills `out` with cryptographically secure random bytes from the host (the Web Crypto
+    // API's getRandomValues, which gives at most 65536 bytes at a time).
+    fn random_bytes(out: []u8) -> bool {
+        at := 0
+        n := len(out)
+        while at < n {
+            chunk := min(n - at, 65536)
+            if __js_random(ptr(out[at..]), i32(chunk)) != 0 {
+                return false
+            }
+            at += chunk
+        }
+        return true
+    }
 } else {
     when TARGET_ARCH == Arm64 {
         priv const SYS_GETRANDOM = 278

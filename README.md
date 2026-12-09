@@ -81,6 +81,8 @@ each. The compiler runs on both and builds for both (`--target linux|windows`), 
 for arm64 Linux (`--target linux-arm64`, with C libraries through the Arm calling convention;
 so far verified only under the project's own emulator, C calls against C compiled by clang,
 never on arm64 hardware or with a real C library: see [docs/ARM64_TEST.md](docs/ARM64_TEST.md)),
+for WebAssembly (`--target wasm`: a module and its JavaScript loader, run by Node.js or a
+browser; the language and the core library, no threads, windows or sockets yet),
 and for macOS on Apple silicon (`--target macos`: Mach-O executables that have never run on a
 Mac, checked structurally only: see [docs/MACOS_TEST.md](docs/MACOS_TEST.md)).
 

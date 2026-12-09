@@ -1,0 +1,94 @@
+# Tests that are not run by `tests/run.sh --target wasm`: "dir/name reason". Everything else of
+# tests/run, tests/std and tests/unit is built as a WebAssembly module and run under Node.js.
+# What is listed is what a module cannot do (start programs, fault on address 0) and what the
+# wasm run-time library does not do yet (threads, stack traces, std.net, std.input).
+run/backtrace_assert a panic has no stack trace on wasm yet (the trace lines of NAME.err)
+run/backtrace_bounds a panic has no stack trace on wasm yet (the trace lines of NAME.err)
+run/backtrace_div a panic has no stack trace on wasm yet (the trace lines of NAME.err)
+run/backtrace_generic a panic has no stack trace on wasm yet (the trace lines of NAME.err)
+run/backtrace_inline a panic has no stack trace on wasm yet (the trace lines of NAME.err)
+run/backtrace_library a panic has no stack trace on wasm yet (the trace lines of NAME.err)
+std/backtrace_module a panic has no stack trace on wasm yet (the trace lines of NAME.err)
+run/backtrace_nested a panic has no stack trace on wasm yet (the trace lines of NAME.err)
+run/backtrace_nil a nil dereference or a use of released memory does not fault in a linear memory (address 0 is readable; MARVIN_CHECK_MEMORY cannot take pages away)
+run/backtrace_overflow a panic has no stack trace on wasm yet (the trace lines of NAME.err)
+run/backtrace_overflow_big a panic has no stack trace on wasm yet (the trace lines of NAME.err)
+run/backtrace_unwrap a panic has no stack trace on wasm yet (the trace lines of NAME.err)
+run/backtrace_vec a panic has no stack trace on wasm yet (the trace lines of NAME.err)
+run/bce_range runs the compiler as a child process: a WebAssembly module starts none
+run/bce_stepped runs the compiler as a child process: a WebAssembly module starts none
+run/byref_param runs the compiler as a child process: a WebAssembly module starts none
+run/check_memory_frame a nil dereference or a use of released memory does not fault in a linear memory (address 0 is readable; MARVIN_CHECK_MEMORY cannot take pages away)
+run/check_memory_stale a nil dereference or a use of released memory does not fault in a linear memory (address 0 is readable; MARVIN_CHECK_MEMORY cannot take pages away)
+run/const_typed_fold a float out of an integer's range converts to the nearest integer in WebAssembly (as on arm64), to the smallest one on x86-64: `u8(1.0e30)` is 255, not 0
+run/debug_info -g: no debug information for --target wasm yet
+run/emit_asm runs the compiler as a child process: a WebAssembly module starts none
+run/enum_from_int_bad a panic has no stack trace on wasm yet (the trace lines of NAME.err)
+run/frame_too_large runs the compiler as a child process: a WebAssembly module starts none
+run/lib_alloc_limits starts programs (std.os spawn / run): a WebAssembly module starts none
+run/lib_args_empty_argv makes Linux system calls itself
+run/lib_fmtf_negative starts programs (std.os spawn / run): a WebAssembly module starts none
+run/lib_stdout_errors makes Linux system calls itself
+run/link_too_large runs the compiler as a child process: a WebAssembly module starts none
+run/loop_pad a panic has no stack trace on wasm yet (the trace lines of NAME.err)
+run/nil_deref a nil dereference or a use of released memory does not fault in a linear memory (address 0 is readable; MARVIN_CHECK_MEMORY cannot take pages away)
+run/runner_args makes Linux system calls itself
+run/runner_eol makes Linux system calls itself
+run/sibling_calls recursion a hundred thousand calls deep without the tail calls of -O1: the engine's call stack is smaller than an 8 MiB native stack
+run/spill_dead_store runs the compiler as a child process: a WebAssembly module starts none
+run/tailrec recursion a hundred thousand calls deep without the tail calls of -O1: the engine's call stack is smaller than an 8 MiB native stack
+run/tailrec_join recursion a hundred thousand calls deep without the tail calls of -O1: the engine's call stack is smaller than an 8 MiB native stack
+run/thread_alloc threads: the wasm run-time library starts none yet (thread_spawn fails)
+run/thread_cas threads: the wasm run-time library starts none yet (thread_spawn fails)
+run/thread_cond threads: the wasm run-time library starts none yet (thread_spawn fails)
+run/thread_join_twice threads: the wasm run-time library starts none yet (thread_spawn fails)
+run/thread_local_paths threads: the wasm run-time library starts none yet (thread_spawn fails)
+run/thread_map threads: the wasm run-time library starts none yet (thread_spawn fails)
+run/thread_nested threads: the wasm run-time library starts none yet (thread_spawn fails)
+run/thread_nil threads: the wasm run-time library starts none yet (thread_spawn fails)
+run/thread_overflow threads: the wasm run-time library starts none yet (thread_spawn fails)
+run/thread_panic threads: the wasm run-time library starts none yet (thread_spawn fails)
+run/thread_print threads: the wasm run-time library starts none yet (thread_spawn fails)
+run/thread_region threads: the wasm run-time library starts none yet (thread_spawn fails)
+run/thread_region_other threads: the wasm run-time library starts none yet (thread_spawn fails)
+run/thread_spin threads: the wasm run-time library starts none yet (thread_spawn fails)
+run/thread_sum threads: the wasm run-time library starts none yet (thread_spawn fails)
+run/thread_unlock threads: the wasm run-time library starts none yet (thread_spawn fails)
+run/when_platform makes Linux system calls itself
+run/when_top its `when` chain names the systems it knows (Linux, Windows)
+std/asset_cloexec makes Linux system calls itself
+std/asset_file set_modified_time: Node.js sets times as floating-point seconds, so the nanoseconds of the test's time come back rounded
+std/asset_user_dirs starts programs (std.os spawn / run): a WebAssembly module starts none
+std/file_lock starts programs (std.os spawn / run): a WebAssembly module starts none
+std/input std.input has no WebAssembly layer yet
+std/input_gamepad_watch std.input has no WebAssembly layer yet
+std/net_dns std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
+std/net_http std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
+std/net_http_safety std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
+std/net_ipv6 std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
+std/net_tcp std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
+std/net_udp std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
+std/os makes Linux system calls itself
+std/os_files starts programs (std.os spawn / run): a WebAssembly module starts none
+std/os_pipe starts programs (std.os spawn / run): a WebAssembly module starts none
+std/os_run starts programs (std.os spawn / run): a WebAssembly module starts none
+std/os_shm starts programs (std.os spawn / run): a WebAssembly module starts none
+std/os_spawn starts programs (std.os spawn / run): a WebAssembly module starts none
+std/os_spawn_threads threads: the wasm run-time library starts none yet (thread_spawn fails)
+std/os_split starts programs (std.os spawn / run): a WebAssembly module starts none
+std/p0_safety threads: the wasm run-time library starts none yet (thread_spawn fails)
+std/portable_launch starts programs (std.os spawn / run): a WebAssembly module starts none
+std/portable_process starts programs (std.os spawn / run): a WebAssembly module starts none
+std/rudp_channels std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
+std/rudp_fuzz std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
+std/rudp_handshake std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
+std/rudp_limits std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
+std/rudp_many std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
+std/rudp_release std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
+std/rudp_reliable std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
+std/rudp_seal std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
+std/rudp_socket std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
+std/rudp_steady std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
+std/rudp_timeout std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
+std/rudp_wrap std.net has no WebAssembly layer yet (a browser has no sockets; WebSocket / WebTransport are to come)
+std/time_huge starts programs (std.os spawn / run): a WebAssembly module starts none

@@ -1,0 +1,1 @@
+the imported function `beep` cannot be used as a function value on --target wasm: call it directly

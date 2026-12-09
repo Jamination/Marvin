@@ -25,6 +25,8 @@ when TARGET_OS == Windows {
 }
 
 priv const ROOTS = [5]str{"src", "std", "examples", "tests", "bench"}
+// files of other languages that src/main.marv embeds: the copy of the tree needs them to build
+priv const EMBEDDED = [1]str{"src/wasm/loader.mjs"}
 
 priv failures: i64
 
@@ -275,6 +277,10 @@ fn main() -> i64 {
         t := slurp(f)
         orig.set(f, t)
         put_file(fmt(tree, "/", f), t)
+    }
+    // (what the compiler embeds that is not Marvin source, as it is)
+    for f in EMBEDDED {
+        put_file(fmt(tree, "/", f), slurp(f))
     }
 
     // 1. the tree formatted; files with syntax errors untouched
