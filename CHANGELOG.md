@@ -189,6 +189,8 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   several lines (src/rsrc.marv), made the syntax function fail with "Invalid search bound",
   after which brackets and strings were not recognised in that buffer. `M-.` falls back to a
   search for the declaration when no server answers.
+  `M-a` / `M-e` / `M-k` moved by paragraph in code (text sentences): they move by statement,
+  and by sentence only inside a comment or a string.
 - **x86-64: a carry taken from an addition could overwrite the sum.** `c := u64(s < a)` with
   `s := a + x` (the carry out of the add, compiled as zero c; add; setc c) could get the same
   register as `s` when registers ran short, so the `setc` replaced the low byte of the sum. A

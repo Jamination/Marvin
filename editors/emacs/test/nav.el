@@ -446,6 +446,105 @@ C-x n d narrows to the declaration."
     (marvin-nav-keys "C-M-k")
     (should (equal (marvin-nav-line) "fn step -> f32 {"))))
 
+;; ---------- M-a, M-e, M-k ----------
+
+(defconst marvin-nav-statements "\
+fn step(g: *Game) -> f32 {
+    total := g.score +
+        1
+    // A comment.  Two sentences of it.
+    if total > 3 {
+        total = 0   // reset
+        print(total)
+    } else {
+        total += 1
+    }
+
+    x := foo(a,
+        b)
+    return f32(total)
+}
+"
+  "A function for the tests of movement by statement.")
+
+(ert-deftest marvin-nav-statements ()
+  "M-e and M-a move by statement; in a comment, by sentence."
+  (with-temp-buffer
+    (insert marvin-nav-statements)
+    (marvin-mode)
+    (cl-flet ((here () (list (line-number-at-pos) (current-column)))
+              (at (text &optional off)
+                (goto-char (point-min))
+                (search-forward text)
+                (goto-char (+ (match-beginning 0) (or off 0)))))
+      ;; forward: a wrapped statement, a whole if / else, a call of two lines, the last one,
+      ;; then out to the end of the function
+      (at "total :=")
+      (let (ends)
+        (dotimes (_ 5)
+          (marvin-nav-keys "M-e")
+          (push (here) ends))
+        (should (equal (nreverse ends) '((3 9) (10 5) (13 10) (14 21) (15 1)))))
+      ;; inside a block: its statements (before a comment at the end of the line), then the
+      ;; end of the statement the block belongs to
+      (at "total = 0")
+      (let (ends)
+        (dotimes (_ 3)
+          (marvin-nav-keys "M-e")
+          (push (here) ends))
+        (should (equal (nreverse ends) '((6 17) (7 20) (10 5)))))
+      ;; backward
+      (at "return f32" 9)
+      (let (starts)
+        (dotimes (_ 5)
+          (marvin-nav-keys "M-a")
+          (push (here) starts))
+        (should (equal (nreverse starts) '((14 4) (12 4) (5 4) (2 4) (1 0)))))
+      (at "total += 1" 3)
+      (let (starts)
+        (dotimes (_ 2)
+          (marvin-nav-keys "M-a")
+          (push (here) starts))
+        ;; (the start of the whole if / else, not the `} else {' line)
+        (should (equal (nreverse starts) '((9 8) (5 4)))))
+      (at "b)")
+      (marvin-nav-keys "M-a")
+      (should (equal (here) '(12 4)))
+      (at "1\n")
+      (marvin-nav-keys "M-a")
+      (should (equal (here) '(2 4)))
+      ;; in a comment: sentences of text
+      (at "A comment.")
+      (marvin-nav-keys "M-e")
+      (should (looking-back "A comment\\." (line-beginning-position)))
+      (marvin-nav-keys "M-e")
+      (should (looking-back "Two sentences of it\\." (line-beginning-position)))
+      ;; M-k kills to the end of the statement
+      (at "x := foo")
+      (marvin-nav-keys "M-k")
+      (should (looking-at-p "\n    return f32"))
+      (should (equal (current-kill 0) "x := foo(a,\n        b)")))))
+
+(ert-deftest marvin-nav-statements-of-the-sources ()
+  "In src/lsp.marv, M-e from the start of every declaration is its end, and M-a comes back."
+  (with-temp-buffer
+    (insert-file-contents (expand-file-name "src/lsp.marv" marvin-nav-root))
+    (marvin-mode)
+    (let ((n 0)
+          (more (or (marvin--decl-start-p) (marvin--next-decl))))
+      (while more
+        (let ((start (point))
+              (end (save-excursion (marvin-end-of-defun) (skip-chars-backward " \t") (point))))
+          (unless (save-excursion (goto-char end) (nth 4 (syntax-ppss)))
+            (setq n (1+ n))
+            (forward-sentence 1)
+            (should (equal (list (line-number-at-pos start) (point)) (list (line-number-at-pos start) end)))
+            (forward-sentence -1)
+            (should (equal (point) start)))
+          (goto-char start))
+        (setq more (marvin--next-decl)))
+      (should (> n 50)))))
+
 ;; ---------- M-. ----------
 
 (defun marvin-nav-write (dir files)

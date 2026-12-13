@@ -15,6 +15,7 @@
 ;;   `marvin-build` (`C-c C-b`) with clickable `compilation-mode` error patterns
 ;; - `beginning-of-defun' / `end-of-defun' (`C-M-a', `C-M-e', `C-M-h', `narrow-to-defun')
 ;;   by top-level declaration, also those inside a top-level `when'
+;; - `M-a' / `M-e' / `M-k' by statement (by sentence inside a comment)
 ;; - `imenu` navigation for functions, structs, enums, constants, variables, and tests
 ;; - `M-.' through `marvin lsp' (Eglot or lsp-mode), and by a search of the project's
 ;;   declarations when no server answers
@@ -362,13 +363,12 @@ The value of `beginning-of-defun-function' in `marvin-mode'."
     (and (not (bolp))
          (memq (char-before) '(?+ ?- ?* ?/ ?% ?^ ?& ?| ?= ?< ?> ?, ?.)))))
 
-(defun marvin-end-of-defun ()
-  "Move from the start of a declaration to its end.
-That is the end of the first line after which no bracket or raw string
-of the declaration is open and which does not end in an operator.
-The value of `end-of-defun-function' in `marvin-mode'."
-  (let ((base (car (syntax-ppss (line-beginning-position))))
-        done)
+(defun marvin--end-of-construct (base)
+  "Move to the end of the declaration or statement point is in.
+BASE is the bracket depth it starts at.  The end is the end of the first
+line after which no bracket or raw string of it is open and which does
+not end in an operator."
+  (let (done)
     (while (not done)
       (end-of-line)
       (let ((ppss (syntax-ppss)))
@@ -378,7 +378,7 @@ The value of `end-of-defun-function' in `marvin-mode'."
               (goto-char (nth 8 ppss))
               (forward-sexp 1))
              ((> (car ppss) base)
-              (goto-char (nth (- (length (nth 9 ppss)) (- (car ppss) base)) (nth 9 ppss)))
+              (goto-char (nth base (nth 9 ppss)))
               (forward-sexp 1))
              ((and (not (eobp)) (marvin--line-continues-p))
               (forward-line 1))
@@ -386,6 +386,68 @@ The value of `end-of-defun-function' in `marvin-mode'."
           (scan-error
            (goto-char (point-max))
            (setq done t)))))))
+
+(defun marvin-end-of-defun ()
+  "Move from the start of a declaration to its end.
+The value of `end-of-defun-function' in `marvin-mode'."
+  (marvin--end-of-construct (car (syntax-ppss (line-beginning-position)))))
+
+;; ---------- Statements: M-a, M-e, M-k ----------
+
+;; A statement ends with its line, unless a bracket is open or the line ends in an operator;
+;; `if c {' ... `} else {' ... `}' is one statement, and the ones in its blocks are statements
+;; too.  In a comment or a string the commands move by sentences of text.
+
+(defun marvin--end-of-statement ()
+  "Move to the end of the statement point is in or before.
+From the end of the last statement of a block: to the end of the
+statement the block belongs to."
+  (forward-comment (buffer-size))
+  (unless (eobp)
+    (when (memq (char-after) '(?\) ?\] ?\}))
+      (forward-char 1))
+    (marvin--end-of-construct (car (syntax-ppss)))
+    ;; before a comment at the end of the line
+    (let ((ppss (syntax-ppss)))
+      (when (nth 4 ppss)
+        (goto-char (nth 8 ppss))))
+    (skip-chars-backward " \t")))
+
+(defun marvin--beginning-of-statement ()
+  "Move to the start of the statement point is in or after.
+From the start of the first statement of a block: to the start of the
+statement the block belongs to."
+  (forward-comment (- (buffer-size)))
+  (unless (bobp)
+    (when (memq (char-before) '(?\( ?\[ ?\{))
+      (backward-char 1))
+    (let ((depth (car (syntax-ppss)))
+          done)
+      (while (not done)
+        (back-to-indentation)
+        (let ((ppss (syntax-ppss)))
+          (cond
+           ;; the line starts inside a bracket of the statement: to the line that opens it
+           ((> (car ppss) depth)
+            (goto-char (nth depth (nth 9 ppss))))
+           ((nth 3 ppss)
+            (goto-char (nth 8 ppss)))
+           ((and (marvin--prev-code-line-ends-cont-p)
+                 (zerop (forward-line -1)))
+            (while (and (looking-at-p "[ \t]*$") (zerop (forward-line -1)))))
+           (t (setq done t))))))))
+
+(defun marvin-forward-sentence (&optional arg)
+  "Move forward to the end of a statement, ARG times; backward if ARG is negative.
+In a comment or a string: by sentences of its text.
+The value of `forward-sentence-function' in `marvin-mode'."
+  (let ((arg (or arg 1)))
+    (if (nth 8 (syntax-ppss))
+        (forward-sentence-default-function arg)
+      (dotimes (_ (abs arg))
+        (if (> arg 0)
+            (marvin--end-of-statement)
+          (marvin--beginning-of-statement))))))
 
 (defun marvin--decl-name ()
   "The name of the declaration `marvin--decl-start-p' just matched."
@@ -700,6 +762,7 @@ a variable."
   (setq-local beginning-of-defun-function #'marvin-beginning-of-defun)
   (setq-local end-of-defun-function #'marvin-end-of-defun)
   (setq-local add-log-current-defun-function #'marvin-current-defun)
+  (setq-local forward-sentence-function #'marvin-forward-sentence)
   (setq-local imenu-create-index-function #'marvin-imenu-create-index)
   ;; (in front of Eglot's backend, which it asks first: see `xref-backend-definitions')
   (add-hook 'xref-backend-functions #'marvin--xref-backend -90 t)
