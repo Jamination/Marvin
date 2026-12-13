@@ -416,15 +416,73 @@ priv fn lsp_reset_frontend() {
     lower_fn_reset()
 }
 
-priv fn lsp_uri_for(srv: *LspServer, fname: str) -> str {
-    if starts_with(fname, "<std/") && ends_with(fname, ".marv>") && len(srv.root_path) > 0 {
-        cand := path_join(srv.root_path, fname[1..len(fname) - 1])
-        if file_exists(cand) {
-            return lsp_path_to_uri(cand)
+// the directory of the user's cached files, or "" if the environment names none
+priv fn lsp_cache_dir() -> str {
+    if TARGET_OS == Windows {
+        d, ok := env_get("LOCALAPPDATA")
+        return if ok && len(d) > 0 { path_join(d, "marvin") } else { "" }
+    }
+    d, ok := env_get("XDG_CACHE_HOME")
+    if ok && host_root(d) > 0 {
+        return path_join(d, "marvin")
+    }
+    h, okh := env_get("HOME")
+    return if okh && len(h) > 0 { path_join(h, ".cache/marvin") } else { "" }
+}
+
+// The file an editor opens for a source of the library built into the compiler (`<std/x.marv>`,
+// `<prelude>`, `<prelude_linux>`): the one of the workspace if it has the text this compiler
+// was built with, else the one of the checkout around the compiler (<checkout>/build/marvin),
+// else a copy in the cache directory, written when it is first asked for (one directory per
+// library stamp, see `marvin --version`). "" if there is no such source or no place for it.
+priv fn lsp_lib_file(srv: *LspServer, fname: str) -> str {
+    if len(fname) < 3 || fname[0] != '<' {
+        return ""
+    }
+    is_std := starts_with(fname, "<std/") && ends_with(fname, ".marv>")
+    if !is_std && !starts_with(fname, "<prelude") {
+        return ""
+    }
+    inner := fname[1..len(fname) - 1]
+    text := sigs_text(fname)
+    if len(text) == 0 {
+        return ""
+    }
+    rel := if is_std { inner } else { fmt("src/", inner, ".marv") }
+    if len(srv.root_path) > 0 {
+        cand := lsp_abs_path(path_join(srv.root_path, rel))
+        t, ok := read_file(cand)
+        if ok && t == text {
+            return cand
         }
     }
-    if starts_with(fname, "<") {
+    checkout := path_parent(path_parent(host_exe()).or("")).or("")
+    if len(checkout) > 0 {
+        cand := lsp_abs_path(path_join(checkout, rel))
+        if file_exists(cand) && file_exists(path_join(checkout, "std/crypto.marv")) {
+            return cand
+        }
+    }
+    cache := lsp_cache_dir()
+    if len(cache) == 0 {
         return ""
+    }
+    dir := path_join(cache, fmt("lib-", lsp_library_stamp()))
+    cand := lsp_abs_path(path_join(dir, if is_std { inner } else { fmt(inner, ".marv") }))
+    t, ok := read_file(cand)
+    if ok && t == text {
+        return cand
+    }
+    if !make_dir(path_parent(cand).or(dir)) || !write_file(cand, text) {
+        return ""
+    }
+    return cand
+}
+
+priv fn lsp_uri_for(srv: *LspServer, fname: str) -> str {
+    if starts_with(fname, "<") {
+        lib := lsp_lib_file(srv, fname)
+        return if len(lib) > 0 { lsp_path_to_uri(lib) } else { "" }
     }
     norm := lsp_abs_path(fname)
     u, ok := srv.uris.get(norm)
@@ -452,11 +510,171 @@ priv fn lsp_find_file_idx(names: *Vec[str], norm_path: str) -> i64 {
     return -1
 }
 
+// ---------- The program a file belongs to ----------
+// A file that is one of several of a program (`use "sim.marv"` in main.marv) uses names of the
+// others without including them itself: analysed alone, every such name is unknown. So a file
+// is analysed as part of the program that includes it.
+
+// the files `file` includes with `use "path"` (anywhere in it: also in a `when`), absolute
+priv fn lsp_includes(docs: *Map[str, str], file: str, memo: *Map[str, Vec[str]]) -> Vec[str] {
+    known, has := memo.get(file)
+    if has {
+        return known
+    }
+    out := vec[str]()
+    text, open := docs.get(file)
+    if !open {
+        t, ok := read_file(file)
+        text = if ok { t } else { "" }
+    }
+    dir := path_parent(file).or(".")
+    at := 0
+    loop {
+        k := find(text[at..], "use \"")
+        if k < 0 {
+            break
+        }
+        at += k
+        // (the first thing on its line)
+        ls := at
+        while ls > 0 && (text[ls - 1] == ' ' || text[ls - 1] == '\t') {
+            ls -= 1
+        }
+        at += 5
+        q := find(text[at..], "\"")
+        if q <= 0 {
+            break
+        }
+        if ls == 0 || text[ls - 1] == '\n' {
+            out.push(lsp_abs_path(path_join(dir, text[at..at + q])))
+        }
+        at += q + 1
+    }
+    memo.set(file, out)
+    return out
+}
+
+// the files of the program that starts at `from` (itself included), at most LSP_WS_FILES
+priv fn lsp_closure(docs: *Map[str, str], from: str, memo: *Map[str, Vec[str]]) -> Map[str, bool] {
+    seen := map[str, bool]()
+    stack := vec[str]()
+    stack.push(from)
+    n := 0
+    while stack.len > 0 && n < LSP_WS_FILES {
+        f := stack.pop()
+        if seen.has(f) {
+            continue
+        }
+        seen.set(f, true)
+        n += 1
+        for inc in lsp_includes(docs, f, memo) {
+            stack.push(inc)
+        }
+    }
+    return seen
+}
+
+// The file to analyse `path` from: a file of its directory or of one above it whose program
+// includes `path` and that no other such file includes; of several, the one that declares
+// `main`, then the one named main.marv, then the nearest. `path` itself if no file includes it.
+// The directories above: two, and further ones up to the workspace root (an editor without a
+// project gives the directory of the first file it opened as the root, which says nothing).
+priv fn lsp_entry_for(srv: *LspServer, path: str, docs: *Map[str, str]) -> str {
+    memo := map[str, Vec[str]]()
+    cands := vec[str]()
+    dir := path_parent(path).or("")
+    for level in 0..8 {
+        if len(dir) == 0 || cands.len >= LSP_WS_FILES {
+            break
+        }
+        names := vec_of(list_dir(dir))
+        sort(names.items())
+        for n in names {
+            p := lsp_abs_path(path_join(dir, n))
+            if ends_with(n, ".marv") && n[0] != '.' && p != path && cands.len < LSP_WS_FILES {
+                cands.push(p)
+            }
+        }
+        here := lsp_abs_path(dir)
+        below_root := len(srv.root_path) > 0 && starts_with(here, concat(srv.root_path, "/"))
+        if level >= 2 && !below_root {
+            break
+        }
+        up := path_parent(dir).or("")
+        if up == dir {
+            break
+        }
+        dir = up
+    }
+    users := vec[str]()
+    closures := vec[Map[str, bool]]()
+    for c in cands {
+        cl := lsp_closure(docs, c, &memo)
+        if cl.has(path) {
+            users.push(c)
+            closures.push(cl)
+        }
+    }
+    best := path
+    best_score := -1
+    for i in 0..users.len {
+        inner := false
+        for j in 0..users.len {
+            // (two files that include each other: the first one counts as the outer)
+            if j != i && closures[j].has(users[i]) && (!closures[i].has(users[j]) || j < i) {
+                inner = true
+                break
+            }
+        }
+        if inner {
+            continue
+        }
+        text, open := docs.get(users[i])
+        if !open {
+            text = read_file(users[i]).0
+        }
+        score := 0
+        if starts_with(text, "fn main(") || find(text, "\nfn main(") >= 0 {
+            score += 2
+        }
+        if ends_with(users[i], "/main.marv") {
+            score += 1
+        }
+        if score > best_score {
+            best = users[i]
+            best_score = score
+        }
+    }
+    return best
+}
+
+// lsp_analyze of the program `path` belongs to; of `path` alone if that program does not reach
+// it after all (a `use` in a branch of a `when` that is not taken) or cannot be read because of
+// errors in its other files
+priv fn lsp_analyze_for(srv: *LspServer, path: str, docs: *Map[str, str]) -> (Sources, i64, Cx, bool) {
+    entry := lsp_entry_for(srv, path, docs)
+    if entry != path {
+        src, n, cx, ok := lsp_analyze(entry, docs)
+        cur := lsp_find_file_idx(&src.names, path)
+        mine := false
+        for d in src.errs {
+            if d.pos.file == cur {
+                mine = true
+            }
+        }
+        if cur >= 0 && (ok || mine) {
+            return (src, n, cx, ok)
+        }
+        lsp_reset_frontend()
+    }
+    return lsp_analyze(path, docs)
+}
+
 // ---------- Diagnostics ----------
 priv fn lsp_publish_diags(srv: *LspServer, path: str, uri: str) {
     r := region()
     enter(&r)
-    src, _, cx, ok := lsp_analyze(path, &srv.docs)
+    src, _, cx, ok := lsp_analyze_for(srv, path, &srv.docs)
     cur_file := lsp_find_file_idx(&src.names, path)
     cur_text := srv.docs.get_or(path, "")
     all_errs := vec[Diag]()
@@ -793,7 +1011,7 @@ priv fn lsp_doc_comment(srv: *LspServer, names: *Vec[str], def_pos: Pos) -> str 
 priv fn lsp_handle_hover(srv: *LspServer, id_json: str, path: str, line0: i64, col0: i64) {
     r := region()
     enter(&r)
-    src, _, cx, ok := lsp_analyze(path, &srv.docs)
+    src, _, cx, ok := lsp_analyze_for(srv, path, &srv.docs)
     cur_file := lsp_find_file_idx(&src.names, path)
     cur_text := lsp_text_for(srv, path)
     word, ws, we := lsp_word_at(cur_text, line0, col0)
@@ -847,17 +1065,14 @@ priv fn lsp_use_target(srv: *LspServer, cur_path: str, line_text: str) -> str {
                 return cand
             }
         }
-    } else if starts_with(rest, "std.") && len(srv.root_path) > 0 {
+    } else if starts_with(rest, "std.") {
         mname := rest[4..]
         // stop at space or comment
         sp := find(mname, " ")
         if sp >= 0 {
             mname = mname[..sp]
         }
-        cand := lsp_abs_path(path_join(srv.root_path, fmt("std/", mname, ".marv")))
-        if file_exists(cand) {
-            return cand
-        }
+        return lsp_lib_file(srv, fmt("<std/", mname, ".marv>"))
     }
     return ""
 }
@@ -875,7 +1090,7 @@ priv fn lsp_handle_definition(srv: *LspServer, id_json: str, path: str, line0: i
         region_free(&r)
         return
     }
-    src, _, cx, ok := lsp_analyze(path, &srv.docs)
+    src, _, cx, ok := lsp_analyze_for(srv, path, &srv.docs)
     cur_file := lsp_find_file_idx(&src.names, path)
     def_pos := Pos{file: -1}
     dlen := 1
@@ -916,7 +1131,7 @@ priv fn lsp_handle_definition(srv: *LspServer, id_json: str, path: str, line0: i
 priv fn lsp_handle_references(srv: *LspServer, id_json: str, path: str, line0: i64, col0: i64, include_decl: bool) {
     r := region()
     enter(&r)
-    src, _, cx, ok := lsp_analyze(path, &srv.docs)
+    src, _, cx, ok := lsp_analyze_for(srv, path, &srv.docs)
     cur_file := lsp_find_file_idx(&src.names, path)
     cur_text := lsp_text_for(srv, path)
     def_pos := Pos{file: -1}
@@ -1043,7 +1258,7 @@ priv fn lsp_handle_completion(srv: *LspServer, id_json: str, path: str, line0: i
 
     // Analyze the current buffers first; if dot completion is on an incomplete line like `p.`
     // that failed to parse, retry with `.<prefix>` replaced by spaces so `p` type-checks.
-    src, _, cx, ok := lsp_analyze(path, &srv.docs)
+    src, _, cx, ok := lsp_analyze_for(srv, path, &srv.docs)
     if is_dot && !ok {
         ov := map[str, str]()
         for k in srv.docs.keys() {
@@ -1056,7 +1271,7 @@ priv fn lsp_handle_completion(srv: *LspServer, id_json: str, path: str, line0: i
             spaces := repeat(" ", end_off - dot_off)
             patched := fmt(cur_text[..dot_off], spaces, cur_text[end_off..])
             ov.set(path, patched)
-            src, _, cx, ok = lsp_analyze(path, &ov)
+            src, _, cx, ok = lsp_analyze_for(srv, path, &ov)
         }
     }
     cur_file := lsp_find_file_idx(&src.names, path)
@@ -1313,7 +1528,7 @@ priv fn lsp_handle_sig_help(srv: *LspServer, id_json: str, path: str, line0: i64
         region_free(&r)
         return
     }
-    src, _, cx, ok := lsp_analyze(path, &srv.docs)
+    src, _, cx, ok := lsp_analyze_for(srv, path, &srv.docs)
     cur_file := lsp_find_file_idx(&src.names, path)
     sigs := vec[str]()
     if ok {

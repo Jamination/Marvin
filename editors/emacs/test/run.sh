@@ -1,6 +1,7 @@
 #!/bin/bash
 # Tests of editors/emacs/marvin-mode.el: it byte-compiles without a warning, its indentation leaves
-# the sources that marvin fmt laid out (src/, std/) as they are, and Eglot talks to `marvin lsp`.
+# the sources that marvin fmt laid out (src/, std/) as they are, and Eglot talks to `marvin lsp`
+# (sweep.el); the syntax table, movement by declaration and by expression, and M-. (nav.el).
 # Usage: editors/emacs/test/run.sh [path/to/marvin]   (default: build/marvin)
 set -u
 cd "$(dirname "$0")/../../.." || exit 2
@@ -15,5 +16,9 @@ fi
 mkdir "$tmp/work"
 if ! emacs -Q --batch -L editors/emacs -l editors/emacs/test/sweep.el -- "$root" "$marvin" "$tmp/work"; then
   echo "emacs: FAIL"; exit 1
+fi
+mkdir "$tmp/nav"
+if ! emacs -Q --batch -L editors/emacs -l editors/emacs/test/nav.el -- "$root" "$marvin" "$tmp/nav"; then
+  echo "emacs: FAIL (nav.el)"; exit 1
 fi
 echo "emacs: ok"

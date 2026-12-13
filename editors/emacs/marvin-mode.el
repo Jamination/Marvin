@@ -13,12 +13,18 @@
 ;; - `marvin-fmt-buffer` (`C-c C-f`) and optional format-on-save (`marvin-format-on-save`)
 ;; - `marvin-check` (`C-c C-c`), `marvin-test` (`C-c C-t`), `marvin-run` (`C-c C-r`),
 ;;   `marvin-build` (`C-c C-b`) with clickable `compilation-mode` error patterns
-;; - `imenu` navigation for functions, structs, enums, constants, and tests
+;; - `beginning-of-defun' / `end-of-defun' (`C-M-a', `C-M-e', `C-M-h', `narrow-to-defun')
+;;   by top-level declaration, also those inside a top-level `when'
+;; - `imenu` navigation for functions, structs, enums, constants, variables, and tests
+;; - `M-.' through `marvin lsp' (Eglot or lsp-mode), and by a search of the project's
+;;   declarations when no server answers
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'compile)
 (require 'prog-mode)
+(require 'xref)
 
 (defgroup marvin nil
   "Support for Marvin (Marvin)."
@@ -63,6 +69,10 @@
     (modify-syntax-entry ?\\ "\\" st)
     ;; Underscore is part of symbols/identifiers
     (modify-syntax-entry ?_ "_" st)
+    ;; `@label': one expression with its name, which stays a symbol of its own
+    (modify-syntax-entry ?@ "'" st)
+    ;; A backtick is a string delimiter only where `marvin--syntax-propertize' says so
+    (modify-syntax-entry ?` "." st)
     ;; Paired delimiters
     (modify-syntax-entry ?\( "()" st)
     (modify-syntax-entry ?\) ")(" st)
@@ -73,20 +83,32 @@
     st)
   "Syntax table for `marvin-mode'.")
 
-(defconst marvin--syntax-propertize-function
-  (syntax-propertize-rules
-   ("`"
-    (0 (prog1 (string-to-syntax "|")
-         (let ((ppss (save-excursion (syntax-ppss (match-beginning 0)))))
-           (unless (or (nth 3 ppss) (nth 4 ppss))
-             ;; Mark backslashes inside the raw string as punctuation
-             (let ((close (save-excursion (search-forward "`" (point-max) t))))
-               (when close
-                 (save-excursion
-                   (goto-char (match-end 0))
-                   (while (search-forward "\\" (1- close) t)
-                     (put-text-property (1- (point)) (point)
-                                        'syntax-table (string-to-syntax ".")))))))))))))
+(defun marvin--propertize-raw-string (end)
+  "Mark the rest of the raw string point is in, up to END.
+Its backslashes are ordinary characters, and its closing backtick (when
+it comes before END) is a string delimiter.  Leaves point after it."
+  (let ((close (save-excursion (search-forward "`" end t))))
+    (while (search-forward "\\" (if close (1- close) end) t)
+      (put-text-property (1- (point)) (point) 'syntax-table (string-to-syntax ".")))
+    (if (not close)
+        (goto-char end)
+      (put-text-property (1- close) close 'syntax-table (string-to-syntax "|"))
+      (goto-char close))))
+
+(defun marvin--syntax-propertize (start end)
+  "Give the raw strings between START and END their syntax.
+A raw string is written between backticks and may span lines.  A backtick
+inside a comment, a string or a character literal is left alone."
+  (goto-char start)
+  (let ((ppss (syntax-ppss)))
+    ;; START may be inside a raw string that began before it
+    (when (and (nth 3 ppss) (eq (char-after (nth 8 ppss)) ?`))
+      (marvin--propertize-raw-string end)))
+  (while (search-forward "`" end t)
+    (let ((ppss (save-excursion (syntax-ppss (1- (point))))))
+      (unless (or (nth 3 ppss) (nth 4 ppss))
+        (put-text-property (1- (point)) (point) 'syntax-table (string-to-syntax "|"))
+        (marvin--propertize-raw-string end)))))
 
 ;; ---------- Font Lock ----------
 
@@ -256,15 +278,155 @@ one that ends in a binary operator is one level deeper again."
           (save-excursion (indent-line-to indent))
         (indent-line-to indent)))))
 
-;; ---------- Imenu ----------
+;; ---------- Declarations: defun movement, Imenu ----------
 
-(defvar marvin-imenu-generic-expression
-  '(("Functions" "^[ \t]*\\(?:priv[ \t]+\\)?\\(?:inline[ \t]+\\|noinline[ \t]+\\)?\\(?:extern[ \t]+[^ \t]+[ \t]+\\)?fn[ \t]+\\([A-Za-z_][A-Za-z0-9_]*\\)" 1)
-    ("Structs"   "^[ \t]*\\(?:priv[ \t]+\\)?struct[ \t]+\\([A-Za-z_][A-Za-z0-9_]*\\)" 1)
-    ("Enums"     "^[ \t]*\\(?:priv[ \t]+\\)?enum[ \t]+\\([A-Za-z_][A-Za-z0-9_]*\\)" 1)
-    ("Constants" "^[ \t]*\\(?:priv[ \t]+\\)?const[ \t]+\\([A-Za-z_][A-Za-z0-9_]*\\)" 1)
-    ("Tests"     "^[ \t]*test[ \t]+\"\\([^\"]+\\)\"" 1))
-  "Imenu patterns for `marvin-mode'.")
+;; The top-level forms (src/parser.marv, `decl'): `fn', `struct', `enum', `const', a variable
+;; (`name: T', `name := value'), `test "name"', `use', `when'; `priv', `inline' / `noinline'
+;; and `extern LIB' stand in front.  The ones with a name are the "defuns"; those inside a
+;; top-level `when' count too.
+
+(defconst marvin--decl-regexp
+  (concat "^[ \t]*\\(?:priv[ \t]+\\)?"
+          "\\(?:\\(?:inline\\|noinline\\)[ \t]+\\)?"
+          "\\(?:extern[ \t]+\\(?:\"[^\"\n]*\"\\|[A-Za-z_][A-Za-z0-9_]*\\)[ \t]+\\)?"
+          "\\(?:\\(fn\\|struct\\|enum\\|const\\)[ \t]+\\([A-Za-z_][A-Za-z0-9_]*\\)"
+          "\\|\\(test\\)[ \t]+\"\\([^\"\n]*\\)\""
+          "\\|\\([A-Za-z_][A-Za-z0-9_]*\\)[ \t]*:\\)")
+  "A line that starts a declaration, if it is at top level.
+Groups: 1 the keyword and 2 the name, or 3 `test' and 4 its name, or 5
+the name of a variable.  See `marvin--top-level-p'.")
+
+(defun marvin--top-level-p (pos)
+  "Non-nil if POS is at top level.
+That is outside all brackets except the braces of top-level `when' blocks."
+  (save-excursion
+    (let ((ppss (syntax-ppss pos))
+          (ok t))
+      (and (not (nth 3 ppss))
+           (not (nth 4 ppss))
+           (dolist (open (nth 9 ppss) ok)
+             (goto-char open)
+             (unless (and (eq (char-after) ?\{)
+                          (progn
+                            (back-to-indentation)
+                            (looking-at-p
+                             "\\(?:}[ \t]*else[ \t]+\\)?when\\_>\\|}[ \t]*else[ \t]*{")))
+               (setq ok nil)))))))
+
+(defun marvin--decl-start-p ()
+  "Non-nil if a declaration starts on the line point is at the beginning of.
+Sets the match data to that of `marvin--decl-regexp'."
+  (and (marvin--top-level-p (save-excursion (back-to-indentation) (point)))
+       (looking-at marvin--decl-regexp)))
+
+(defun marvin--prev-decl ()
+  "Move to the start of the nearest declaration that begins before point.
+Return non-nil if there is one; else move to the beginning of the buffer."
+  (let ((orig (point))
+        found)
+    (end-of-line)
+    (while (and (not found) (re-search-backward marvin--decl-regexp nil 'move))
+      (setq found (and (< (point) orig) (marvin--decl-start-p))))
+    found))
+
+(defun marvin--next-decl ()
+  "Move to the start of the nearest declaration that begins after point's line.
+Return non-nil if there is one; else move to the end of the buffer."
+  (let (found)
+    (end-of-line)
+    (while (and (not found) (re-search-forward marvin--decl-regexp nil 'move))
+      (beginning-of-line)
+      (unless (setq found (marvin--decl-start-p))
+        (end-of-line)))
+    found))
+
+(defun marvin-beginning-of-defun (&optional arg)
+  "Move backward to the start of a declaration, ARG times.
+Forward to the start of the next one if ARG is negative.
+The value of `beginning-of-defun-function' in `marvin-mode'."
+  (let ((arg (or arg 1))
+        (found t))
+    (dotimes (_ (abs arg))
+      (unless (if (> arg 0) (marvin--prev-decl) (marvin--next-decl))
+        (setq found nil)))
+    found))
+
+(defun marvin--line-continues-p ()
+  "Non-nil if the code of the line point is on ends in an operator or a comma."
+  (save-excursion
+    (end-of-line)
+    (let ((ppss (syntax-ppss)))
+      (when (nth 4 ppss)
+        (goto-char (nth 8 ppss))))
+    (skip-chars-backward " \t")
+    (and (not (bolp))
+         (memq (char-before) '(?+ ?- ?* ?/ ?% ?^ ?& ?| ?= ?< ?> ?, ?.)))))
+
+(defun marvin-end-of-defun ()
+  "Move from the start of a declaration to its end.
+That is the end of the first line after which no bracket or raw string
+of the declaration is open and which does not end in an operator.
+The value of `end-of-defun-function' in `marvin-mode'."
+  (let ((base (car (syntax-ppss (line-beginning-position))))
+        done)
+    (while (not done)
+      (end-of-line)
+      (let ((ppss (syntax-ppss)))
+        (condition-case nil
+            (cond
+             ((nth 3 ppss)
+              (goto-char (nth 8 ppss))
+              (forward-sexp 1))
+             ((> (car ppss) base)
+              (goto-char (nth (- (length (nth 9 ppss)) (- (car ppss) base)) (nth 9 ppss)))
+              (forward-sexp 1))
+             ((and (not (eobp)) (marvin--line-continues-p))
+              (forward-line 1))
+             (t (setq done t)))
+          (scan-error
+           (goto-char (point-max))
+           (setq done t)))))))
+
+(defun marvin--decl-name ()
+  "The name of the declaration `marvin--decl-start-p' just matched."
+  (or (match-string-no-properties 2)
+      (match-string-no-properties 4)
+      (match-string-no-properties 5)))
+
+(defun marvin-current-defun ()
+  "Return the name of the declaration point is in, or nil.
+The value of `add-log-current-defun-function' in `marvin-mode'."
+  (save-excursion
+    (let ((orig (point)))
+      (end-of-line)
+      (when (marvin--prev-decl)
+        (let ((name (marvin--decl-name)))
+          (marvin-end-of-defun)
+          (and (<= orig (point)) name))))))
+
+(defun marvin-imenu-create-index ()
+  "Return the Imenu index of the buffer: its declarations, by kind."
+  (let (fns structs enums consts vars tests)
+    (save-excursion
+      (goto-char (point-min))
+      (when (bolp)
+        (forward-line -1))
+      (let ((more (if (marvin--decl-start-p) t (marvin--next-decl))))
+        (while more
+          (let ((item (cons (marvin--decl-name) (point)))
+                (kind (or (match-string-no-properties 1) (match-string-no-properties 3))))
+            (pcase kind
+              ("fn" (push item fns))
+              ("struct" (push item structs))
+              ("enum" (push item enums))
+              ("const" (push item consts))
+              ("test" (push item tests))
+              (_ (push item vars))))
+          (setq more (marvin--next-decl)))))
+    (cl-loop for (title . items) in `(("Functions" . ,fns) ("Structs" . ,structs)
+                                      ("Enums" . ,enums) ("Constants" . ,consts)
+                                      ("Variables" . ,vars) ("Tests" . ,tests))
+             when items collect (cons title (nreverse items)))))
 
 ;; ---------- Compilation Error Pattern ----------
 
@@ -375,6 +537,139 @@ one that ends in a binary operator is one level deeper again."
       :activation-fn (lsp-activate-on "marvin")
       :server-id 'marvin-lsp))))
 
+;; ---------- Go to definition (xref) ----------
+
+;; `M-.' asks the language server when Eglot manages the buffer.  Where it has no answer (no
+;; server, or a file it cannot analyse because of a syntax error), the declaration is searched
+;; for by name: a local of the function around point, then the declarations of the buffer and
+;; of the project's other files.  lsp-mode binds its own commands and is not involved here.
+
+(defvar eglot--managed-mode)
+
+(defun marvin--xref-backend ()
+  "The xref backend of `marvin-mode' buffers."
+  'marvin)
+
+(defun marvin--eglot-xref (generic &rest args)
+  "Call the xref method GENERIC of Eglot's backend with ARGS.
+Nil if Eglot does not manage the buffer or the server cannot be asked."
+  (when (bound-and-true-p eglot--managed-mode)
+    (condition-case nil
+        (apply generic 'eglot args)
+      (error nil))))
+
+(defun marvin--project-files ()
+  "The Marvin files to search for a declaration.
+Those of the buffer's directory, then those of its project; without a
+project, those of the two directories above."
+  (let* ((dir (expand-file-name default-directory))
+         (pattern "\\`[^.].*\\.marv\\'")
+         (near (directory-files dir t pattern))
+         (project (project-current nil dir))
+         (rest (if project
+                   (cl-remove-if-not (lambda (f) (string-suffix-p ".marv" f))
+                                     (mapcar #'expand-file-name (project-files project)))
+                 (let* ((up (file-name-directory (directory-file-name dir)))
+                        (up2 (and up (file-name-directory (directory-file-name up)))))
+                   (append (and up (directory-files up t pattern))
+                           (and up2 (not (equal up2 up)) (directory-files up2 t pattern)))))))
+    (delete-dups (append near rest))))
+
+(defun marvin--decl-of-regexp (name)
+  "A regexp for the line that declares NAME at top level."
+  (concat "^[ \t]*\\(?:priv[ \t]+\\)?"
+          "\\(?:\\(?:inline\\|noinline\\)[ \t]+\\)?"
+          "\\(?:extern[ \t]+\\(?:\"[^\"\n]*\"\\|[A-Za-z_][A-Za-z0-9_]*\\)[ \t]+\\)?"
+          "\\(?:\\(?:fn\\|struct\\|enum\\|const\\)[ \t]+\\)?"
+          "\\(" (regexp-quote name) "\\)\\_>"))
+
+(defun marvin--decls-in-buffer (name file)
+  "The xref items of the declarations of NAME in the current buffer.
+It has the text of FILE."
+  (let ((re (marvin--decl-of-regexp name))
+        items)
+    (save-excursion
+      (save-restriction
+        (widen)
+        (goto-char (point-min))
+        (while (re-search-forward re nil t)
+          (let ((col (- (match-beginning 1) (line-beginning-position)))
+                (line (line-number-at-pos)))
+            (when (save-excursion
+                    (beginning-of-line)
+                    (and (marvin--decl-start-p) (equal (marvin--decl-name) name)))
+              (push (xref-make (string-trim (buffer-substring-no-properties
+                                             (line-beginning-position) (line-end-position)))
+                               (xref-make-file-location file line col))
+                    items))))))
+    (nreverse items)))
+
+(defun marvin--local-definition (name)
+  "The xref item of the local NAME of the declaration around point, or nil.
+That is the first `NAME:' or `NAME :=' in it before point: a parameter or
+a variable."
+  (when buffer-file-name
+    (save-excursion
+      (let ((orig (point))
+            (re (concat "\\_<\\(" (regexp-quote name) "\\)\\_>[ \t]*:"))
+            found)
+        (end-of-line)
+        (when (marvin--prev-decl)
+          (while (and (not found) (< (point) orig) (re-search-forward re orig t))
+            (let ((ppss (save-excursion (syntax-ppss (match-beginning 1)))))
+              (unless (or (nth 3 ppss) (nth 4 ppss))
+                (setq found (match-beginning 1)))))
+          (when found
+            (goto-char found)
+            (list (xref-make (string-trim (buffer-substring-no-properties
+                                           (line-beginning-position) (line-end-position)))
+                             (xref-make-file-location buffer-file-name (line-number-at-pos)
+                                                      (current-column))))))))))
+
+(defun marvin--search-definitions (name)
+  "The xref items of the declarations of NAME, found by searching the sources."
+  (or (marvin--local-definition name)
+      (let ((here (and buffer-file-name (expand-file-name buffer-file-name)))
+            items)
+        (when here
+          (setq items (marvin--decls-in-buffer name here)))
+        (dolist (file (marvin--project-files))
+          (unless (equal file here)
+            (let ((open (get-file-buffer file)))
+              (if open
+                  (with-current-buffer open
+                    (setq items (append items (marvin--decls-in-buffer name file))))
+                (with-temp-buffer
+                  (insert-file-contents file)
+                  (when (save-excursion (search-forward name nil t))
+                    (delay-mode-hooks (marvin-mode))
+                    (setq items (append items (marvin--decls-in-buffer name file)))))))))
+        items)))
+
+(cl-defmethod xref-backend-identifier-at-point ((_backend (eql 'marvin)))
+  (let ((sym (thing-at-point 'symbol t)))
+    (and sym (string-match-p "\\`[A-Za-z_][A-Za-z0-9_]*\\'" sym) sym)))
+
+(cl-defmethod xref-backend-definitions ((_backend (eql 'marvin)) identifier)
+  (or (marvin--eglot-xref #'xref-backend-definitions identifier)
+      (marvin--search-definitions (substring-no-properties identifier))))
+
+(cl-defmethod xref-backend-references ((_backend (eql 'marvin)) identifier)
+  (or (marvin--eglot-xref #'xref-backend-references identifier)
+      (xref-matches-in-files (concat "\\_<" (regexp-quote (substring-no-properties identifier))
+                                     "\\_>")
+                             (marvin--project-files))))
+
+(cl-defmethod xref-backend-apropos ((_backend (eql 'marvin)) pattern)
+  (marvin--eglot-xref #'xref-backend-apropos pattern))
+
+(cl-defmethod xref-backend-identifier-completion-table ((_backend (eql 'marvin)))
+  (or (marvin--eglot-xref #'xref-backend-identifier-completion-table)
+      (let (names)
+        (dolist (group (marvin-imenu-create-index) names)
+          (unless (equal (car group) "Tests")
+            (setq names (append (mapcar #'car (cdr group)) names)))))))
+
 ;; ---------- Keymap & Major Mode ----------
 
 (defvar marvin-mode-map
@@ -398,9 +693,16 @@ one that ends in a binary operator is one level deeper again."
   (setq-local indent-tabs-mode nil)
   (setq-local tab-width marvin-indent-offset)
   (setq-local indent-line-function #'marvin-indent-line)
-  (setq-local syntax-propertize-function marvin--syntax-propertize-function)
+  (setq-local syntax-propertize-function #'marvin--syntax-propertize)
   (setq-local font-lock-defaults '(marvin-font-lock-keywords))
-  (setq-local imenu-generic-expression marvin-imenu-generic-expression)
+  (setq-local parse-sexp-ignore-comments t)
+  (setq-local open-paren-in-column-0-is-defun-start nil)
+  (setq-local beginning-of-defun-function #'marvin-beginning-of-defun)
+  (setq-local end-of-defun-function #'marvin-end-of-defun)
+  (setq-local add-log-current-defun-function #'marvin-current-defun)
+  (setq-local imenu-create-index-function #'marvin-imenu-create-index)
+  ;; (in front of Eglot's backend, which it asks first: see `xref-backend-definitions')
+  (add-hook 'xref-backend-functions #'marvin--xref-backend -90 t)
   (setq-local electric-indent-chars (append '(?\{ ?\} ?\( ?\) ?\[ ?\] ?\n) electric-indent-chars))
   (add-hook 'before-save-hook #'marvin--before-save-hook nil t))
 

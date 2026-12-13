@@ -165,6 +165,21 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   rules name the `marvin query` commands. Antigravity plugins cannot register a language server.
 
 ### Fixed
+- **`marvin lsp`: a file of a larger program, and definitions in the library.** A file that
+  another file includes (`use "sim.marv"` in main.marv) was analysed alone: the names it gets
+  from the program were "unknown function" diagnostics, and go to definition, hover and
+  completion did not know them. It is now analysed as part of the program that includes it
+  (found in its directory and the ones above; docs/DETAILS.md, "marvin lsp"). Go to
+  definition on a function of `std` or of the prelude, and on `use std.name`, answered `null`
+  outside a Marvin checkout: it now opens the checkout's file or a copy in
+  `~/.cache/marvin/lib-<stamp>/`. Hover and `marvin sigs --std` show the doc comments of
+  `std` functions (they were always empty: the module's text was looked up under a cut-off name).
+- **Emacs (`editors/emacs/marvin-mode.el`).** `C-M-a` / `C-M-e` went to the start and end of
+  the buffer: they now move by top-level declaration, and `C-M-h`, `narrow-to-defun`,
+  `which-function-mode` and Imenu follow. An empty raw string, and some raw strings over
+  several lines (src/rsrc.marv), made the syntax function fail with "Invalid search bound",
+  after which brackets and strings were not recognised in that buffer. `M-.` falls back to a
+  search for the declaration when no server answers.
 - **x86-64: a carry taken from an addition could overwrite the sum.** `c := u64(s < a)` with
   `s := a + x` (the carry out of the add, compiled as zero c; add; setc c) could get the same
   register as `s` when registers ran short, so the `setc` replaced the low byte of the sum. A

@@ -288,6 +288,140 @@ assert rc == 0, f"expected exit 0, got {rc}, stderr={stderr_out}"
 print("lsp_e2e_ok")
 PY
 
+# A file of a larger program is analysed as part of it, and the definitions of the built-in
+# library have a file: a copy in the cache directory when no checkout is around the compiler
+# (here: a copy of the compiler in a directory without std/).
+PROG="$WORK/prog"
+mkdir -p "$PROG/src/parts" "$WORK/away/bin" "$WORK/cache"
+cp "$MARVIN" "$WORK/away/bin/marvin"
+XDG_CACHE_HOME="$WORK/cache" python3 - "$WORK/away/bin/marvin" "$PROG" "$WORK/cache" <<'PY'
+import json
+import os
+import subprocess
+import sys
+
+marvin, prog, cache = sys.argv[1], sys.argv[2], sys.argv[3]
+files = {
+    "src/main.marv": """use std.crypto
+use "types.marv"
+use "parts/sim.marv"
+
+fn main() {
+    g := Game{score: 1}
+    h := sha256_new()
+    print(step(&g), h.buf_len)
+}
+""",
+    "src/types.marv": """struct Game {
+    score: i64
+}
+
+// One more point.
+fn bonus(g: *Game) -> i64 {
+    return g.score + 1
+}
+""",
+    # includes nothing: `Game`, `bonus` and `sha256_new` (std.crypto) come from the program
+    "src/parts/sim.marv": """fn step(g: *Game) -> i64 {
+    h := sha256_new()
+    return bonus(g) + h.buf_len + abs(-1)
+}
+""",
+    # not part of the program above: on its own
+    "src/alone.marv": """fn main() {
+    print(1)
+}
+""",
+}
+for rel, text in files.items():
+    with open(os.path.join(prog, rel), "w") as f:
+        f.write(text)
+
+def uri(rel):
+    return "file://" + os.path.abspath(os.path.join(prog, rel))
+
+proc = subprocess.Popen([marvin, "lsp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+def send(obj):
+    raw = json.dumps(obj).encode("utf-8")
+    proc.stdin.write(f"Content-Length: {len(raw)}\r\n\r\n".encode("ascii") + raw)
+    proc.stdin.flush()
+
+def recv():
+    clen = None
+    while True:
+        line = proc.stdout.readline()
+        if not line:
+            raise RuntimeError("EOF from marvin lsp")
+        s = line.decode("ascii").strip()
+        if s == "":
+            if clen is not None:
+                break
+            continue
+        if s.lower().startswith("content-length:"):
+            clen = int(s.split(":", 1)[1].strip())
+    return json.loads(proc.stdout.read(clen).decode("utf-8"))
+
+def request(req_id, method, params):
+    send({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+    while True:
+        msg = recv()
+        if msg.get("id") == req_id:
+            return msg
+
+def open_doc(rel):
+    send({"jsonrpc": "2.0", "method": "textDocument/didOpen",
+          "params": {"textDocument": {"uri": uri(rel), "languageId": "marvin", "version": 1, "text": files[rel]}}})
+    msg = recv()
+    assert msg["method"] == "textDocument/publishDiagnostics" and msg["params"]["uri"] == uri(rel), msg
+    return msg["params"]["diagnostics"]
+
+def definition(req_id, rel, line, col):
+    return request(req_id, "textDocument/definition",
+                   {"textDocument": {"uri": uri(rel)}, "position": {"line": line, "character": col}})["result"]
+
+assert "result" in request(1, "initialize", {"rootUri": "file://" + os.path.abspath(prog), "capabilities": {}})
+send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+
+# sim.marv alone knows neither Game nor bonus: as a file of main.marv's program it has no error
+assert open_doc("src/parts/sim.marv") == [], "sim.marv is not analysed as part of main.marv"
+assert open_doc("src/alone.marv") == []
+
+# `bonus` -> types.marv, which sim.marv does not include
+d = definition(2, "src/parts/sim.marv", 2, 13)
+assert d is not None and d["uri"] == uri("src/types.marv") and d["range"]["start"]["line"] == 5, d
+# `Game` in the signature
+d = definition(3, "src/parts/sim.marv", 0, 14)
+assert d is not None and d["uri"] == uri("src/types.marv") and d["range"]["start"]["line"] == 0, d
+# hover has the doc comment of the other file
+h = request(4, "textDocument/hover", {"textDocument": {"uri": uri("src/parts/sim.marv")}, "position": {"line": 2, "character": 13}})
+assert "One more point." in h["result"]["contents"]["value"], h
+
+def lib_file(d, name, decl):
+    assert d is not None, f"no definition for {decl}"
+    path = d["uri"][len("file://"):]
+    assert path.startswith(os.path.abspath(cache) + "/marvin/lib-") and path.endswith("/" + name), d
+    lines = open(path).read().split("\n")
+    assert lines[d["range"]["start"]["line"]].startswith(decl), (d, lines[d["range"]["start"]["line"]])
+
+# `sha256_new` (std.crypto, included by main.marv): the cached copy of the module, at the declaration
+lib_file(definition(5, "src/parts/sim.marv", 1, 10), "std/crypto.marv", "fn sha256_new(")
+# `abs`: the prelude
+lib_file(definition(6, "src/parts/sim.marv", 2, 35), "prelude.marv", "fn abs")
+# `use std.crypto` -> the module
+open_doc("src/main.marv")
+d = definition(7, "src/main.marv", 0, 9)
+assert d is not None and d["uri"].endswith("/std/crypto.marv") and d["range"]["start"]["line"] == 0, d
+# hover on a function of a module has its doc comment
+h = request(8, "textDocument/hover", {"textDocument": {"uri": uri("src/main.marv")}, "position": {"line": 6, "character": 10}})
+assert "Creates a new incremental SHA-256 hasher." in h["result"]["contents"]["value"], h
+
+assert request(9, "shutdown", {})["result"] is None
+send({"jsonrpc": "2.0", "method": "exit", "params": {}})
+assert proc.wait(timeout=10) == 0
+print("lsp_program_ok")
+PY
+
 # One-shot CLI semantic queries (`marvin query`)
 "$MARVIN" query --help | grep -q "usage: marvin query"
 "$MARVIN" query hover "$WORK/main.marv:10:13" | grep -q "fn add_points(a: Point, b: Point) -> Point"

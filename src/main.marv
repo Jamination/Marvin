@@ -1287,7 +1287,7 @@ priv fn sigs_extern(ext: Opt[str], named: bool) -> str {
 // module, the run-time library (as `load` reads it), a file of the program; "" if unknown
 fn sigs_text(name: str) -> str {
     if starts_with(name, "<std/") {
-        return std_text(name[5..len(name) - 4]).or("")
+        return std_text(name[5..len(name) - 6]).or("")
     }
     if !starts_with(name, "<prelude") {
         if starts_with(name, "<") {
@@ -1661,6 +1661,11 @@ priv fn check_all(ar: *Args) -> i64 {
 // Helpers used by `marvin lsp` (src/lsp.marv)
 fn lsp_version() -> str {
     return VERSION
+}
+
+// the stamp of the library built into this compiler (`marvin --version`)
+fn lsp_library_stamp() -> str {
+    return library_stamp(builtin_library().items())
 }
 
 fn lsp_std_modules() -> Vec[str] {

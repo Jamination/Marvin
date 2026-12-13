@@ -1077,6 +1077,20 @@ Supported requests and notifications:
 - **Document Symbols** (`textDocument/documentSymbol`): functions, structs (with field children), enums (with variant children), constants, globals, and `test` blocks
 - **Formatting** (`textDocument/formatting`): in-process `marvin fmt`
 
+A file that is one of several of a program is analysed as part of that program: the server
+looks, in the file's directory and the directories above it (two, and further ones up to the
+workspace root), for a file whose `use "..."` lines reach it and that no other such file
+includes (of several: the one that declares `main`, then `main.marv`, then the nearest). So
+`src/sim.marv` knows what only `src/main.marv` includes, and its diagnostics are those of the
+build. A file nothing includes is analysed alone, and so is one whose program cannot be read
+because of a syntax error in another file.
+
+A definition in the built-in library (`std`, the prelude) is a file too: the one in the
+workspace if it has the text the compiler was built with, else the one of the checkout around
+the compiler (`<checkout>/build/marvin`), else a copy written on first use to
+`$XDG_CACHE_HOME/marvin/lib-<stamp>/` (`~/.cache/marvin/`; `%LOCALAPPDATA%\marvin\` on
+Windows), `<stamp>` being the library stamp of `marvin --version`.
+
 When another build replaces the compiler's executable while the server runs (`./build.sh`
 renames the new one over it), the server says so at the next message (`window/showMessage`,
 and an error for a request) and ends with status 1, so that the editor starts the new
