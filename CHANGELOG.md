@@ -9,6 +9,13 @@ can break a program is listed under **Breaking**. A patch version never breaks o
 ## [Unreleased]
 
 ### Added
+- **Neovim (`editors/nvim`): what the Emacs mode has.** `[[` `]]` `[]` `][` move by
+  top-level declaration, `af` / `if` are text objects of one, `:MarvinOutline` lists them and
+  `require("marvin").current_decl()` names the one around the cursor (a statusline). `gd` and
+  `CTRL-]` ask `marvin lsp` and fall back to a search for the declaration when no server
+  answers. `%` skips brackets in comments, strings and character literals, `//` comments
+  continue on the next line, `gf` follows `use "file.marv"`, `:MarvinBuild`. `keymaps = false`
+  in `setup` leaves the mappings out.
 - **wasm in a browser: `run_frames`, std.window, std.input, std.webgpu.**
   `run_frames(frame, ctx)` (std.window) is the main loop that also works where the system
   drives it: the browser calls the frame function once per frame. `std.window` is a canvas of

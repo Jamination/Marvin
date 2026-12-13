@@ -58,6 +58,9 @@ syn keyword marvinTodo contained TODO FIXME XXX NOTE HACK
 syn match marvinComment "//.*$" contains=marvinTodo,marvinFmtDirective,@Spell
 syn match marvinFmtDirective "//\s*marvin fmt:\s*\(off\|on\)\>.*"
 
+" A raw string may span many lines (a shader, a manifest): look far enough back for its start
+syn sync minlines=500
+
 " Highlight links
 hi def link marvinComment      Comment
 hi def link marvinFmtDirective PreProc

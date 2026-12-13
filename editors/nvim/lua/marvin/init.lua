@@ -6,6 +6,8 @@ M.config = {
   lsp = true,
   format_on_save = false,
   on_attach = nil,
+  -- buffer-local mappings: [[ ]] [] ][ (declarations), af / if (text objects), gd (definition)
+  keymaps = true,
   root_markers = { ".lsp.json", "build.sh", ".git" },
 }
 
@@ -90,6 +92,25 @@ function M.run_cmd(subcmd, extra)
   local out = vim.trim((res.stdout or "") .. "\n" .. (res.stderr or ""))
   local lvl = res.code == 0 and vim.log.levels.INFO or vim.log.levels.ERROR
   vim.notify(out ~= "" and out or ("marvin " .. subcmd .. ": exit " .. res.code), lvl)
+end
+
+-- The name of the declaration around the cursor ("" between declarations), for a statusline:
+-- %{v:lua.require'marvin'.current_decl()}
+function M.current_decl()
+  return require("marvin.nav").current_decl()
+end
+
+-- Go to the definition of the name under the cursor: `marvin lsp` when it is attached, else
+-- (and where it has no answer) a search for the declaration; see marvin.nav.tagfunc
+function M.definition()
+  local word = vim.fn.expand("<cword>")
+  if word == "" then
+    return
+  end
+  -- (CTRL-], which asks 'tagfunc')
+  if not pcall(vim.cmd, "normal! \29") then
+    vim.notify("marvin: no definition found for " .. word, vim.log.levels.WARN)
+  end
 end
 
 -- Start or attach `marvin lsp` for the given buffer
