@@ -316,6 +316,16 @@ fn main() {
     score: i64
 }
 
+priv struct Opts {
+    mode: str
+}
+
+fn default_mode() -> str {
+    o := Opts{mode: "auto"}
+    o.mode = "x11"
+    return o.mode
+}
+
 // One more point.
 fn bonus(g: *Game) -> i64 {
     return g.score + 1
@@ -389,7 +399,12 @@ assert open_doc("src/alone.marv") == []
 
 # `bonus` -> types.marv, which sim.marv does not include
 d = definition(2, "src/parts/sim.marv", 2, 13)
-assert d is not None and d["uri"] == uri("src/types.marv") and d["range"]["start"]["line"] == 5, d
+assert d is not None and d["uri"] == uri("src/types.marv") and d["range"]["start"]["line"] == 15, d
+# a field of a `priv` struct, written and read: the struct
+open_doc("src/types.marv")
+for req_id, line, col in ((30, 10, 7), (31, 11, 14)):
+    d = definition(req_id, "src/types.marv", line, col)
+    assert d is not None and d["uri"] == uri("src/types.marv") and d["range"]["start"]["line"] == 4, d
 # `Game` in the signature
 d = definition(3, "src/parts/sim.marv", 0, 14)
 assert d is not None and d["uri"] == uri("src/types.marv") and d["range"]["start"]["line"] == 0, d

@@ -671,15 +671,9 @@ fn field_of(self: *Fx, base: Val, written: str, pos: Pos) -> Opt[Val] {
                 }
                 v.ro = bv.ro
                 if self.cx.opts.lsp {
-                    bn := si.name
-                    br := find(bn, "[")
-                    if br >= 0 {
-                        bn = bn[..br]
-                    }
-                    sp := match self.cx.find_struct(bn) {
-                        Some(sdi) => self.cx.struct_decls[sdi].pos
-                        None => Pos{file: -1}
-                    }
+                    // (by the declaration's index: the name of a `priv` struct is not the one
+                    // it is declared under, see priv.marv)
+                    sp := if si.decl >= 0 && si.decl < self.cx.struct_decls.len { self.cx.struct_decls[si.decl].pos } else { Pos{file: -1} }
                     fpos := Pos{file: pos.file, line: pos.line, col: pos.col + 1}
                     self.cx.lsp_hit(fpos, name, sp, "field", fmt(ast_plain(si.name), ".", name, ": ", self.tyname(fty)))
                 }

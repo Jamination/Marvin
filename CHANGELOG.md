@@ -174,6 +174,8 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   outside a Marvin checkout: it now opens the checkout's file or a copy in
   `~/.cache/marvin/lib-<stamp>/`. Hover and `marvin sigs --std` show the doc comments of
   `std` functions (they were always empty: the module's text was looked up under a cut-off name).
+  Go to definition on a field of a `priv` struct (`o.mode`) answered `null`: it goes to the
+  struct, as for other structs.
 - **Emacs (`editors/emacs/marvin-mode.el`).** `C-M-a` / `C-M-e` went to the start and end of
   the buffer: they now move by top-level declaration, and `C-M-h`, `narrow-to-defun`,
   `which-function-mode` and Imenu follow. An empty raw string, and some raw strings over
