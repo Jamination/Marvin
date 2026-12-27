@@ -188,8 +188,8 @@ def generate(decls):
             native = signature(d, False)
             win = signature(d, True)
             if any(t.get_canonical().kind == T.RECORD for t in [d.result_type, *d.type.argument_types()]):
-                # Marvin's SysV x86-64 backend has no aggregate C calling convention.
-                yield 'when TARGET_OS == Windows || TARGET_ARCH == Arm64 {\n    ' + native + '\n}'
+                # WebAssembly imports accept scalars only.
+                yield 'when TARGET_ARCH != Wasm32 {\n    ' + native + '\n}'
             elif d.spelling.startswith(('SDL_SetLinux', 'SDL_SetX11')):
                 yield 'when TARGET_OS == Linux {\n    ' + native + '\n}'
             elif native != win:

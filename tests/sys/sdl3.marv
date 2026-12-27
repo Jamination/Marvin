@@ -11,8 +11,38 @@ fn main() {
     assert (SDL_VERSIONNUM_MAJOR(SDL_GetVersion()) == 3)
     assert (SDL_SetHintWithPriority(ptr(SDL_HINT_VIDEO_DRIVER), ptr("dummy"), SDL_HINT_OVERRIDE))
     assert (SDL_SetHintWithPriority(ptr(SDL_HINT_AUDIO_DRIVER), ptr("dummy"), SDL_HINT_OVERRIDE))
-    assert (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS)), sdl_error()
+    assert (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD)), sdl_error()
     defer { SDL_Quit() }
+    // Both halves of the 16-byte aggregate must survive the call in each direction.
+    text := "030000005e0400008e02000014010000"
+    guid := SDL_StringToGUID(ptr(text))
+    bytes: [33]u8
+    SDL_GUIDToString(guid, ptr(bytes), 33)
+    assert (from_cstr(ptr(bytes)) == text)
+    vendor: u16
+    product: u16
+    version: u16
+    SDL_GetJoystickGUIDInfo(guid, &vendor, &product, &version, nil)
+    assert (vendor == 0x045e && product == 0x028e && version == 0x0114)
+    assert (SDL_AddGamepadMapping(cstr(fmt(text, ",Marvin Test,a:b0,b:b1,"))) >= 0), sdl_error()
+    mapping := SDL_GetGamepadMappingForGUID(guid)
+    assert mapping != nil, sdl_error()
+    assert (find(from_cstr(mapping), "a:b0") >= 0)
+    SDL_free(mapping)
+
+    device := SDL_VirtualJoystickDesc{version: u32(sizeof[SDL_VirtualJoystickDesc]()), type: u16(SDL_JOYSTICK_TYPE_GAMEPAD),
+        vendor_id: 0x1234, product_id: 0x5678, naxes: 6, nbuttons: 15, name: ptr("Marvin virtual controller")}
+    id := SDL_AttachVirtualJoystick(&device)
+    assert id != 0, sdl_error()
+    defer { SDL_DetachVirtualJoystick(id) }
+    joystick := SDL_OpenJoystick(id)
+    assert joystick != nil, sdl_error()
+    defer { SDL_CloseJoystick(joystick) }
+    actual := SDL_GetJoystickGUID(joystick)
+    assert (actual.data == SDL_GetJoystickGUIDForID(id).data)
+    assert (actual.data == SDL_GetGamepadGUIDForID(id).data)
+    SDL_GetJoystickGUIDInfo(actual, &vendor, &product, nil, nil)
+    assert (vendor == device.vendor_id && product == device.product_id)
     window := SDL_CreateWindow(ptr("Marvin"), 64, 48, SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE)
     assert window != nil, sdl_error()
     defer { SDL_DestroyWindow(window) }

@@ -2339,10 +2339,10 @@ struct SDL_GUID {
 }
 
 // SDL_guid.h
-when TARGET_OS == Windows || TARGET_ARCH == Arm64 {
+when TARGET_ARCH != Wasm32 {
     extern SDL3_LIB fn SDL_GUIDToString(guid: SDL_GUID, pszGUID: *u8, cbGUID: i32)
 }
-when TARGET_OS == Windows || TARGET_ARCH == Arm64 {
+when TARGET_ARCH != Wasm32 {
     extern SDL3_LIB fn SDL_StringToGUID(pchGUID: *u8) -> SDL_GUID
 }
 
@@ -2411,7 +2411,7 @@ extern SDL3_LIB fn SDL_GetJoysticks(count: *i32) -> *u32
 extern SDL3_LIB fn SDL_GetJoystickNameForID(instance_id: u32) -> *u8
 extern SDL3_LIB fn SDL_GetJoystickPathForID(instance_id: u32) -> *u8
 extern SDL3_LIB fn SDL_GetJoystickPlayerIndexForID(instance_id: u32) -> i32
-when TARGET_OS == Windows || TARGET_ARCH == Arm64 {
+when TARGET_ARCH != Wasm32 {
     extern SDL3_LIB fn SDL_GetJoystickGUIDForID(instance_id: u32) -> SDL_GUID
 }
 extern SDL3_LIB fn SDL_GetJoystickVendorForID(instance_id: u32) -> u16
@@ -2474,7 +2474,7 @@ extern SDL3_LIB fn SDL_GetJoystickName(joystick: *u8) -> *u8
 extern SDL3_LIB fn SDL_GetJoystickPath(joystick: *u8) -> *u8
 extern SDL3_LIB fn SDL_GetJoystickPlayerIndex(joystick: *u8) -> i32
 extern SDL3_LIB fn SDL_SetJoystickPlayerIndex(joystick: *u8, player_index: i32) -> bool
-when TARGET_OS == Windows || TARGET_ARCH == Arm64 {
+when TARGET_ARCH != Wasm32 {
     extern SDL3_LIB fn SDL_GetJoystickGUID(joystick: *u8) -> SDL_GUID
 }
 extern SDL3_LIB fn SDL_GetJoystickVendor(joystick: *u8) -> u16
@@ -2483,7 +2483,7 @@ extern SDL3_LIB fn SDL_GetJoystickProductVersion(joystick: *u8) -> u16
 extern SDL3_LIB fn SDL_GetJoystickFirmwareVersion(joystick: *u8) -> u16
 extern SDL3_LIB fn SDL_GetJoystickSerial(joystick: *u8) -> *u8
 extern SDL3_LIB fn SDL_GetJoystickType(joystick: *u8) -> i32
-when TARGET_OS == Windows || TARGET_ARCH == Arm64 {
+when TARGET_ARCH != Wasm32 {
     extern SDL3_LIB fn SDL_GetJoystickGUIDInfo(guid: SDL_GUID, vendor: *u16, product: *u16, version: *u16, crc16: *u16)
 }
 extern SDL3_LIB fn SDL_JoystickConnected(joystick: *u8) -> bool
@@ -2594,7 +2594,7 @@ extern SDL3_LIB fn SDL_AddGamepadMappingsFromIO(src: *u8, closeio: bool) -> i32
 extern SDL3_LIB fn SDL_AddGamepadMappingsFromFile(file: *u8) -> i32
 extern SDL3_LIB fn SDL_ReloadGamepadMappings() -> bool
 extern SDL3_LIB fn SDL_GetGamepadMappings(count: *i32) -> **u8
-when TARGET_OS == Windows || TARGET_ARCH == Arm64 {
+when TARGET_ARCH != Wasm32 {
     extern SDL3_LIB fn SDL_GetGamepadMappingForGUID(guid: SDL_GUID) -> *u8
 }
 extern SDL3_LIB fn SDL_GetGamepadMapping(gamepad: *u8) -> *u8
@@ -2605,7 +2605,7 @@ extern SDL3_LIB fn SDL_IsGamepad(instance_id: u32) -> bool
 extern SDL3_LIB fn SDL_GetGamepadNameForID(instance_id: u32) -> *u8
 extern SDL3_LIB fn SDL_GetGamepadPathForID(instance_id: u32) -> *u8
 extern SDL3_LIB fn SDL_GetGamepadPlayerIndexForID(instance_id: u32) -> i32
-when TARGET_OS == Windows || TARGET_ARCH == Arm64 {
+when TARGET_ARCH != Wasm32 {
     extern SDL3_LIB fn SDL_GetGamepadGUIDForID(instance_id: u32) -> SDL_GUID
 }
 extern SDL3_LIB fn SDL_GetGamepadVendorForID(instance_id: u32) -> u16
@@ -4354,7 +4354,7 @@ extern SDL3_LIB fn SDL_BeginGPURenderPass(command_buffer: *u8, color_target_info
 extern SDL3_LIB fn SDL_BindGPUGraphicsPipeline(render_pass: *u8, graphics_pipeline: *u8)
 extern SDL3_LIB fn SDL_SetGPUViewport(render_pass: *u8, viewport: *SDL_GPUViewport)
 extern SDL3_LIB fn SDL_SetGPUScissor(render_pass: *u8, scissor: *SDL_Rect)
-when TARGET_OS == Windows || TARGET_ARCH == Arm64 {
+when TARGET_ARCH != Wasm32 {
     extern SDL3_LIB fn SDL_SetGPUBlendConstants(render_pass: *u8, blend_constants: SDL_FColor)
 }
 extern SDL3_LIB fn SDL_SetGPUStencilReference(render_pass: *u8, reference: u8)

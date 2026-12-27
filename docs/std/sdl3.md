@@ -100,9 +100,20 @@ SDL_mixer are separate libraries. The generator reads SDL.h, SDL_main.h
 and SDL_vulkan.h on Linux. It omits C `va_list` entry points, the
 application-provided `SDL_main`, most inline-only C helpers and platform
 APIs absent from those headers. Regular variadic imports such as `SDL_Log`
-are available. The x86-64 Linux C backend cannot pass aggregates by value.
-Seven functions taking or returning `SDL_GUID` by value and
-`SDL_SetGPUBlendConstants` are exposed only on Windows and arm64.
+are available.
+
+Native targets including Linux x86-64 support all seven functions passing
+or returning `SDL_GUID` by value and `SDL_SetGPUBlendConstants` with an
+`SDL_FColor` argument. The [runtime test](../../tests/sys/sdl3.marv) exercises
+GUIDs with a virtual gamepad. The [GPU example](../../examples/sdl3_gpu.marv)
+sets the blend constants inside a render pass.
+
+```marvin
+guid := SDL_StringToGUID(ptr("030000005e0400008e02000014010000"))
+text: [33]u8
+SDL_GUIDToString(guid, ptr(text), 33)
+print(from_cstr(ptr(text)))
+```
 
 To find an exact signature or refresh the bindings, use
 
