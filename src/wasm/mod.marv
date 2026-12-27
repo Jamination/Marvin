@@ -14,7 +14,7 @@
 //
 // The exports: `memory`, `_start` (the entry point `__entry`), `__indirect_function_table`,
 // `__stack_pointer`, `__stack_limit`, `__tls_base`. The loader that instantiates the module
-// (src/wasm/loader.mjs, written next to it) provides the imports of the run-time library.
+// (std/web/loader.mjs, written next to it) provides the imports of the run-time library.
 
 // the main thread's stack
 const WASM_STACK = 8 << 20

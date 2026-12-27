@@ -1,7 +1,7 @@
 // Marvin run-time library, WebAssembly layer (--target wasm): the same functions as
 // src/prelude_linux.marv, on top of what a WebAssembly module has: its linear memory, and the
 // functions it imports from the JavaScript that instantiates it (module "marvin": the loader
-// src/wasm/loader.mjs, for Node.js and for browsers). Results are the Linux ones: a value, or
+// std/web/loader.mjs, for Node.js and for browsers). Results are the Linux ones: a value, or
 // -errno.
 //
 // What the instruction set offers is reached through `syscall` with a constant first argument
@@ -527,7 +527,7 @@ const TARGET_ARCH = Arch.Wasm32
 //   [1] the function to call (a table slot)  [2] its argument  [3] the stack pointer
 //   [4] the stack limit  [5] the thread block  [6] the address of the word the worker sets to
 //       0 (and wakes) once the function has returned: __ThreadCtl.tid
-// The loader (src/wasm/loader.mjs) is the other side. A module has shared memory only if
+// The loader (std/web/loader.mjs) is the other side. A module has shared memory only if
 // thread_spawn is part of the program; no other program reaches the waits below.
 priv const POOL_MAX = 256
 

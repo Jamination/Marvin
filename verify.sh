@@ -34,7 +34,7 @@ if ls Cargo.toml >/dev/null 2>&1; then echo "FAIL: Cargo.toml is still present";
 if readelf -l $MARVIN 2>&1 | grep -qE "INTERP|DYNAMIC"; then echo "FAIL: the compiler is not a static executable"; fail=1; fi
 # (the run-time library and its OS layers (prelude_macos binds libSystem), which are compiled
 # into programs, not into the compiler; src/host_windows.marv, which only the compiler for Windows includes)
-if grep -nE '^(priv )?extern ' src/*.marv src/*/*.marv | grep -vE '^src/(prelude(_linux|_windows|_macos)?|host_windows)\.marv'; then echo "FAIL: the compiler declares C functions"; fail=1; fi
+if grep -nE '^(priv )?extern ' src/*.marv src/*/*.marv | grep -vE '^src/prelude_wasm\.marv:[0-9]+:extern "marvin" fn __js_' | grep -vE '^src/(prelude(_linux|_windows|_macos)?|host_windows)\.marv'; then echo "FAIL: the compiler declares C functions"; fail=1; fi
 # the same compiler for Windows (build.sh builds it; a reachable `syscall` would fail it)
 [[ $(head -c 2 build/marvin.exe 2>/dev/null) == MZ ]] || { echo "FAIL: build/marvin.exe (the compiler for Windows) was not built"; fail=1; }
 # processes are only started through src/host_linux.marv (the compiler's host on Linux, used by
@@ -45,7 +45,14 @@ if grep -nE '^(priv )?extern ' src/*.marv src/*/*.marv | grep -vE '^src/(prelude
 # its numbers are arm64's (56 openat, 57 close, 59 pipe2), not these
 spawns=$(grep -nE 'syscall\((57|58|59|56|322),' src/*.marv src/*/*.marv | grep -v '^src/host_linux.marv' | grep -vE '^src/prelude(_linux|_windows|_linux_arm64)?\.marv')
 if [[ -n "$spawns" ]]; then echo "FAIL: compiler sources start processes:"; echo "$spawns"; fail=1; fi
-if [[ $(grep -c 'run_program(' src/main.marv) != 1 ]]; then echo "FAIL: expected exactly one run_program call in src/main.marv"; fail=1; fi
+# Native programs run directly or through Wine. WebAssembly programs run through Node with
+# the generated loader. Neither runner is used to compile a program.
+runners=$(grep -oE 'run_program(_env)?\([[:alnum:]_]*' src/main.marv)
+if [[ "$runners" != $'run_program(out_path\nrun_program_env(out_path\nrun_program_env(wine\nrun_program(node\nrun_program_env(node' ]]; then
+  echo "FAIL: unexpected program launcher in src/main.marv"
+  echo "$runners"
+  fail=1
+fi
 # (src/arm64/mir.marv prints condition codes as "cc" in its IR dumps)
 if grep -nEi '"(cc|gcc|clang|ld|as|llc|lld|nasm|rustc|cargo)"' src/*.marv src/*/*.marv | grep -vF 'fmt("cc", i.cc)'; then echo "FAIL: external tool referenced"; fail=1; fi
 

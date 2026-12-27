@@ -70,7 +70,7 @@ use "lsp.marv"
 
 // the compiler's version, "MAJOR.MINOR.PATCH": `marvin --version`. Changed only on a release,
 // to the version of the topmost released section of CHANGELOG.md (verify.sh checks it).
-priv const VERSION = "0.7.1"
+priv const VERSION = "0.8.0"
 
 priv const PRELUDE = embed("prelude.marv")
 // the OS layer of the run-time library, compiled right after the prelude (see the top of
@@ -81,11 +81,11 @@ priv const PRELUDE_LINUX_ARM64 = embed("prelude_linux_arm64.marv")
 priv const PRELUDE_MACOS = embed("prelude_macos.marv")
 priv const PRELUDE_WASM = embed("prelude_wasm.marv")
 // --target wasm: the JavaScript module that instantiates the program, written next to it
-priv const WASM_LOADER = embed("wasm/loader.mjs")
+priv const WASM_LOADER = embed("../std/web/loader.mjs")
 // the JavaScript sides of the bundled modules (std/web): a program whose `extern` functions
 // name one as their library gets the file written next to its module
 // the page written for a program with a window (prog.html, if there is none)
-priv const WASM_PAGE = embed("wasm/page.html")
+priv const WASM_PAGE = embed("../std/web/page.html")
 priv const WASM_GLUE = [_](str, str){
     ("marvin_window.mjs", embed("../std/web/marvin_window.mjs")),
     ("marvin_webgpu.mjs", embed("../std/web/marvin_webgpu.mjs")),

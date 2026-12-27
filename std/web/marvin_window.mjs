@@ -1,6 +1,6 @@
 // The JavaScript side of std.window and std.input for --target wasm (std/window_web.marv,
 // std/input_web.marv): one canvas of a page as the program's window. Written next to a program
-// that uses std.window; src/wasm/loader.mjs describes the `__marvin_*` exports.
+// that uses std.window; std/web/loader.mjs describes the `__marvin_*` exports.
 //
 // The page side listens to the canvas and the document and sends what happens; the program
 // side (the same thread for a program without threads, else the worker of its main thread,

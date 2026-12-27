@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to AL (the language, the compiler `alc`, the run-time library and the
+All notable changes to Marvin (the language, the compiler `marvin`, the run-time library and the
 standard library `std`) are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are `MAJOR.MINOR.PATCH`;
 while the major version is 0, a new minor version may break programs, and every change that
@@ -8,7 +8,16 @@ can break a program is listed under **Breaking**. A patch version never breaks o
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-27
+
 ### Added
+- Write vertex, fragment and compute shaders in Marvin and compile them to SPIR-V. Generate named bindings, reload pipelines while running, and profile GPU passes. See the [shader guide](docs/SHADERS.md).
+- Build Vulkan scenes with `std.gfx`, `std.gpu`, `std.material` and `std.rendergraph`. The Afterglow example combines live graphics and compute.
+- Use `std.jobs` for worker tasks and `std.lan` for local network discovery. See the [game development guide](docs/GAMES.md).
+- Bind SDL3 through [`std.sdl3`](docs/std/sdl3.md), including events, windows, rendering, audio and GPU calls.
+- Pass and return records and native float vectors by value on Linux x86-64, including in C callbacks. Declare `packed` and `simd` records and signed, unsigned or boolean bit-fields. See [C interop](docs/DETAILS.md#c-interop).
+- Run `marvin profile` to see per-function timings for native programs.
+- OpenCode integration provides Marvin language server and formatter configuration.
 - **Neovim (`editors/nvim`): what the Emacs mode has.** `[[` `]]` `[]` `][` move by
   top-level declaration, `af` / `if` are text objects of one, `:MarvinOutline` lists them and
   `require("marvin").current_decl()` names the one around the cursor (a statusline). `gd` and
@@ -232,6 +241,7 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   order, without the gaps.
 
 ### Changed
+- `marvin fmt` expands partially multiline blocks and preserves formatting opt-outs.
 - docs/AGENTS_TEMPLATE.md tells an agent to find definitions and references with the LSP tool
   (the `marvin-lsp` plugin) or `marvin query`, before it greps.
 - docs/AGENTS_TEMPLATE.md says how to tell that the `marvin-lsp` plugin is installed
@@ -948,7 +958,8 @@ The first release. An overview of what a project starting on 0.1.0 gets:
   C boundary; the compiler compiles sequentially there (no parallel back end).
 - No package manager: code outside `std` is included by path.
 
-[Unreleased]: https://github.com/Jamination/Marvin/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/Jamination/Marvin/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/Jamination/Marvin/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/Jamination/Marvin/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/Jamination/Marvin/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Jamination/Marvin/compare/v0.5.0...v0.6.0

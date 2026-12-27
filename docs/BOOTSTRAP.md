@@ -212,7 +212,7 @@ executables before and after); the conventions below describe the result.
 | `src/regalloc.marv` | the register allocator of both back ends (iterated register coalescing: liveness, interference graph, coalescing, simplify / select, spill choice and spill rounds), generic over the target's machine function and instruction types; the target supplies the rest ([register allocation](#register-allocation)) |
 | `src/x86/*.marv` | instruction selection, the x86-64 part of register allocation (register file, spill code with memory operands), encoder; `mod.marv` is the backend driver |
 | `src/arm64/*.marv`, `src/elf_arm64.marv` | the arm64 back end (`--target linux-arm64`) and its ELF writer: instruction selection, the arm64 part of register allocation (register file, spill loads and stores), encoder, driver ([arm64 target](#arm64-target)) |
-| `src/wasm/*.marv`, `src/wasm/loader.mjs`, `src/prelude_wasm.marv` | the WebAssembly back end (`--target wasm`): `emit.marv` (a function of the IR as a function body), `mod.marv` (driver and module writer), the JavaScript loader written next to every module, the run-time library layer; see [wasm target](#wasm-target) |
+| `src/wasm/*.marv`, `std/web/loader.mjs`, `src/prelude_wasm.marv` | the WebAssembly back end (`--target wasm`): `emit.marv` (a function of the IR as a function body), `mod.marv` (driver and module writer), the JavaScript loader written next to every module, the run-time library layer; see [wasm target](#wasm-target) |
 | `src/elf.marv` | ELF writer (Linux) |
 | `src/pe.marv` | PE32+ writer (Windows, `--target windows`): sections, DLL import table, base relocations |
 | `src/rsrc.marv` | the resources of a Windows executable (`.rsrc`): manifest, icon (`--icon`), version information (`--version-info`); included by `pe.marv` |
@@ -884,7 +884,7 @@ is Linux); the differences are:
 ## wasm target
 
 `--target wasm` makes a WebAssembly module (`prog.wasm`) and the JavaScript module that loads it
-(`prog.mjs`, the same file for every program: `src/wasm/loader.mjs`). `node prog.mjs` runs it;
+(`prog.mjs`, the same file for every program: `std/web/loader.mjs`). `node prog.mjs` runs it;
 a page imports `run` from it. Experimental: the language, the core library, threads, stack
 traces, files (under Node.js) and `marvin test` work; `-g` and the bundled modules that talk
 to a system (std.window, std.net, std.audio, std.input, std.vk, ...) do not yet.

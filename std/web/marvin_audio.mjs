@@ -1,6 +1,6 @@
 // The JavaScript side of std.audio for --target wasm (std/audio_web.marv): an AudioContext at
 // the program's sample rate and an AudioWorklet that plays the chunks the program sends.
-// Written next to a program that uses std.audio; src/wasm/loader.mjs describes the
+// Written next to a program that uses std.audio; std/web/loader.mjs describes the
 // `__marvin_*` exports.
 //
 // The audio is the page's (a worker has none): the program side sends samples to the page
