@@ -743,9 +743,31 @@ fn main() {
   `when TARGET_OS == Windows { priv const LIBC = "msvcrt.dll" } else { priv const LIBC =
   "libc.so.6" }` (std.libc and std.vk do this). Another kind of constant, or a name that is
   no constant, is a compile error.
-- Parameters and results must be integers, `bool`, `f32`/`f64`, pointers or function values;
-  C structs are passed by pointer (Marvin structs have C layout: natural alignment). C `int` is
-  `i32`, `long`/`size_t` are `i64`/`u64`, `char*` is `*u8`, opaque handles are `*u8`.
+- Named parameters and results can be integers, `bool`, `f32`/`f64`, pointers, function
+  values or naturally aligned C structs. Use the same field types and order as the C
+  declaration. C `int` is `i32`, `size_t` is `u64`, and `char*` and opaque handles are
+  `*u8`. C `long` is `i64` on Linux and `i32` on Windows.
+- **Linux x86-64** follows the [System V AMD64 calling convention](https://www.ucw.cz/~hubicka/papers/abi/node10.html)
+  for direct calls. For example, the C declaration
+  `struct Point translate(struct Point p, double dx)` with two double fields becomes
+
+  ```marvin
+  struct Point { x: f64, y: f64 }
+  extern "libpoints.so" fn translate(p: Point, dx: f64) -> Point
+  ```
+
+  Structs up to 16 bytes occupy one or two eight-byte chunks. Each chunk uses an
+  integer register if any field in it is an integer or pointer, otherwise an SSE
+  register. If either register bank has insufficient room, the entire argument goes
+  on the stack and later arguments can still use the remaining registers. Larger
+  arguments are copied onto the stack. Large results use caller-provided storage.
+
+  Nested records, tuples and fixed arrays use their natural layout. C array
+  parameters decay to pointers, so declare those as pointers. Empty records,
+  slices, tagged enums with payloads, SIMD and matrix members are unsupported.
+  Packed records and C bit-fields require a separate adapter. Call an aggregate
+  `extern` directly. Function values and C callbacks require scalar signatures
+  on this target.
 - A Marvin enum without data is exactly a C `int` (4 bytes, the variant number): it may stand for a C
   enum numbered 0, 1, 2, ...; other C enums are bound as integer constants (`VK_FORMAT_...: i32`).
 - `cstr(s: str) -> *u8` is a NUL-terminated copy of `s`; `from_cstr(p: *u8) -> str` is the text
@@ -767,7 +789,7 @@ fn main() {
     decimal literal above the `i64` range a `u64`): `%ld` wants `i64(42)`, as `long` wants
     `42L` in C; an untyped float literal is an `f64`; `nil` is a `*u8`.
 
-  Structs, tuples, arrays, slices (`str` too: pass `ptr(s)`, which is NUL-terminated for
+  In the `...` arguments, structs, tuples, arrays, slices (`str` too: pass `ptr(s)`, which is NUL-terminated for
   literals, or `cstr(s)`), vectors and matrices, enums with data and `()` are errors that name
   the argument and its type. A variadic `extern` function cannot be used as a function value,
   and `...` stands nowhere else: a Marvin function, nested or anonymous function or function type

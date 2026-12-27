@@ -92,7 +92,6 @@ enum_names.marv 29:10 E0308
 enum_names.marv 29:19 E0308
 enum_names.marv 32:12 E0402
 enum_names.marv 33:18 E0503
-extern.marv 3:1 E0901
 extern.marv 4:1 E0901
 extern.marv 6:13 E0702
 extern.marv 7:23 E0702
@@ -102,12 +101,10 @@ extern.marv 15:11 E0305
 extern.marv 17:12 E0402
 extern.marv 18:10 E0803
 extern.marv 19:16 E0503
-extern_arm64.marv 6:1 E0901
-extern_arm64.marv 7:1 E0901
-extern_arm64.marv 8:1 E0901
-extern_arm64.marv 9:1 E0901
-extern_arm64.marv 11:5 W0001
-extern_arm64.marv 12:5 W0001
+extern_aggregate.marv 7:1 E0901
+extern_aggregate.marv 8:1 E0901
+extern_aggregate.marv 11:10 E0901
+extern_aggregate.marv 12:10 E0901
 extern_libs.marv 3:1 E0901
 extern_libs.marv 4:1 E0901
 extern_var.marv 2:1 E0901

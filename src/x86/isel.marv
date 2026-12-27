@@ -3175,6 +3175,24 @@ priv fn call(self: *Sel, v: i64, i: *Inst) {
         }
         args = nil
     }
+    sysv := i.op == CallInd && i.aux == CCALL_AUX
+    if sysv {
+        // The lowering already assigned whole aggregates to registers or
+        // memory. Copy the stack block before filling argument registers.
+        ni = i.k & 15
+        nf = (i.k >> 4) & 15
+        nstack = (i.k >> 10) / 8
+        if nstack != 0 {
+            src := self.reg(args[ni + nf])
+            self.e(Lea, 8, R(RDI), M(Mem{base: NOREG, idx: NOREG, scale: 1, kind: MK_OUTARG}))
+            self.e(Mov, 8, R(RSI), R(src))
+            self.e(Mov, 8, R(RCX), I(nstack * 8))
+            self.e(RepMovsb, 0, Opnd.None, Opnd.None)
+        }
+        for j in 0..ni { reg_moves.push((INT_ARGS[j], self.mov_src(args[j]), false)) }
+        for j in 0..nf { reg_moves.push((XMM0 + j, R(self.reg(args[ni + j])), true)) }
+        args = nil
+    }
     for a in args {
         at := self.f.insts[a].ty
         if at.is_fp() {
@@ -3217,7 +3235,7 @@ priv fn call(self: *Sel, v: i64, i: *Inst) {
         self.e(MovqToR, 8, R(dm.0), R(dm.1))
         used.push(dm.0)
     }
-    if i.op == CallInd && i.aux == 1 {
+    if sysv || (i.op == CallInd && i.aux == 1) {
         // C calling convention: al = number of vector registers used (for variadic callees)
         self.e(Mov, 4, R(RAX), I(nf))
         used.push(RAX)
@@ -3268,6 +3286,11 @@ priv fn call(self: *Sel, v: i64, i: *Inst) {
             types := vec[T]()
             if i.op == Call {
                 types = clone(self.m.funcs[i.k].rets)
+            } else if sysv {
+                // A dead earlier projection still consumes its return register.
+                for j in 0..=maxi {
+                    types.push(if i.k & (1 << (8 + j)) != 0 { T.F64 } else { T.I64 })
+                }
             } else {
                 for k in 0..=maxi {
                     t := I64

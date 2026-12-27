@@ -1,5 +1,5 @@
 // The C calling convention in both directions against a C compiler's (c_abi.c: clang for
-// linux-arm64, run under the emulator tests/arm64/emu.marv; MinGW for Windows): integers of every
+// Linux x86-64 or linux-arm64, the latter run under the emulator tests/arm64/emu.marv; MinGW for Windows): integers of every
 // width (narrow ones with garbage above them in the registers), floats, more arguments than
 // registers, structs by value (homogeneous float aggregates, small composites in registers,
 // composites that no longer fit in the registers, large ones by reference), struct results

@@ -1,5 +1,5 @@
 /* For c_abi.marv: the C calling convention in both directions, as a C compiler implements it
-   (clang for linux-arm64, under the emulator; MinGW for Windows). Every function folds its
+   (clang for Linux x86-64 or emulated arm64; MinGW for Windows). Every function folds its
    arguments into a hash in the order of its parameters, so an argument in the wrong place or
    with the wrong bits changes the result; the program computes the same hash itself.
    Freestanding: no headers, no C library. */

@@ -920,5 +920,8 @@ extern "libc.so.6" environ: **u8           // a C variable: read, assign, `&envi
 home := from_cstr(getenv(ptr("HOME")))     // literals and str constants are NUL-terminated; cstr(s): a NUL-terminated copy
 ```
 
-Parameters and results are integers, `bool`, floats, pointers or function values (C `int` is `i32`, `long` is `i64`, `char*` is `*u8`; structs go by pointer). A program that reaches an
+Native `extern` calls accept integers, `bool`, floats, pointers, function values and
+naturally aligned C structs as named parameters and results. Match the C declaration
+exactly, using `Point` for a value and `*Point` for a pointer. C `int` is `i32`,
+`char*` is `*u8` and `long` is `i64` on Linux and `i32` on Windows. A program that reaches an
 `extern` function is dynamically linked; every other program is static. `extern LIB fn f()` takes the library from a `str` constant (one per system with `when`). More: [DETAILS.md](DETAILS.md#c-interop).

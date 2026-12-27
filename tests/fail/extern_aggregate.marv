@@ -1,4 +1,4 @@
-// arm64 (AAPCS64): structs cross the C boundary by value, vectors do not (also inside a
+// System V AMD64 and AAPCS64: structs cross the C boundary by value, vectors do not (also inside a
 // struct); a C function that takes or returns a struct cannot be a function value
 struct P { x: i64, y: i64 }
 struct V { a: vec3 }

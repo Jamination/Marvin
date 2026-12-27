@@ -171,7 +171,7 @@ enum Op {
     Load,   // args = [addr], aux = alias class
     Store,  // args = [addr, val], ty = type of val, aux = alias class
     Call,   // k = func id
-    CallInd, // args[0] = fn pointer; aux = 1: Linux C call (sets al), 2: Windows call of a variadic C function
+    CallInd, // args[0] = fn pointer; aux = 1: Linux C call (sets al), 2: Windows variadic C call, 3: preassigned C args (lower_ccall)
     Syscall,
     Proj, // args[0] = call, k = result index
     Phi,

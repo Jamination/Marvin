@@ -18,11 +18,10 @@ sys/audio_alsa_params std.alsa binds libasound.so.2 (Linux)
 check/wayland std.wayland is Linux only
 check/wayland_window std.wayland is Linux only
 sys/vk_triangle an X11 window and Vulkan surface (Linux); its prerequisite check is a Linux command
-fail/extern on Windows extern functions may take and return structs (Microsoft x64): other diagnostics
 sys/gpu_scene requires a Vulkan 1.3 device and a display driver, exercised separately from the Wine suite
 sys/vk_renderer needs a Vulkan driver, which Wine does not have; its prerequisite check is a Linux command (on Windows: marvin run examples/vk_renderer/offscreen.marv)
 sys/vk_present std.wayland is Linux only
-fail/extern_arm64 the diagnostics of the arm64 C convention (structs by value, function values): Windows passes structs by its own rules
+fail/extern_aggregate Windows uses the same convention for C and Marvin function values
 sys/shader_runtime requires a Vulkan 1.3 device and a display driver, exercised separately from the Wine suite
 sys/shader_batches requires a Vulkan 1.3 device, exercised separately from the Wine suite
 sys/shader_driven requires a Vulkan 1.3 device, exercised separately from the Wine suite

@@ -1350,24 +1350,22 @@ fn inst_fn(self: *Cx, di: i64, targs: Vec[i64]) -> i64 {
     self.fn_abi(&f, ptys.items(), rty)
     match d.ext {
         Some(lib) => {
-            // a C function: scalar arguments and result only (Windows: structs too, passed as
-            // the Microsoft x64 convention passes them)
-            // (arm64: structs by the rules of the Arm procedure call standard, lower_ccall.marv)
+            // Native C aggregate conventions are target-specific. WebAssembly
+            // imports and native vector arguments still require scalar adapters.
             bad := -1
             for i in 0..ptys.len + 1 {
                 t := if i < ptys.len { ptys[i] } else { rty }
-                if t != T_UNIT && t != T_NEVER && t != T_ERR && (!(self.types.is_scalar(t) || target_os == TargetWindows || target_arch == ArchArm64) || is_some(self.types.vec_lanes(t))) {
-                    bad = t
-                    break
-                }
-                if target_arch == ArchArm64 && t != T_UNIT && t != T_NEVER && t != T_ERR && !self.types.is_scalar(t) && !self.c_aggregate_ok(t) {
-                    bad = t
-                    break
-                }
+                if t == T_UNIT || t == T_NEVER || t == T_ERR { continue }
+                if is_some(self.types.vec_lanes(t)) { bad = t; break }
+                if self.types.is_scalar(t) || target_os == TargetWindows { continue }
+                if target_arch == ArchArm64 && self.c_aggregate_ok(t) { continue }
+                if target_arch == ArchX86_64 && self.types.sysv_record(t) { continue }
+                bad = t
+                break
             }
             if bad >= 0 {
                 tn := self.types.name(bad)
-                what := if target_os == TargetWindows || target_arch == ArchArm64 { "pass integers, floats, pointers and structs" } else { "pass integers, floats and pointers" }
+                what := if target_arch != ArchWasm32 { "pass integers, floats, pointers and structs" } else { "pass integers, floats and pointers" }
                 self.err(d.pos, fmt("extern function `", d.name, "`: ", tn, " cannot cross the C boundary (", what, ")"))
             }
             got := self.got_global(d.name)
