@@ -90,6 +90,7 @@ struct Cx {
     struct_insts: Map[(i64, []i64), i64]
     enum_insts: Map[(i64, []i64), i64]
     fn_insts: Map[(i64, []i64), i64]
+    sysv_wrappers: Map[i64, i64]
     fn_sigs: Vec[(Vec[i64], i64)]
     work: Vec[(i64, i64, Vec[i64])]
     strings: Map[str, i64]
@@ -1110,6 +1111,7 @@ priv fn inst_struct(self: *Cx, si: i64, targs: Vec[i64], pos: Pos) -> i64 {
     name := self.inst_name(ast_plain(d.name), targs.items())
     self.types.instantiating += 1
     self.types.structs.push(StructInfo{
+        packed: d.packed, simd: d.simd,
         name: name,
         decl: si,
         targs: clone(targs),

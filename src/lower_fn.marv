@@ -362,19 +362,7 @@ fn lower_fn_lower_body(cx: *Cx, fid: i64, params: *Vec[(str, TypeAst)], body: *B
         }
     }
     unbind(fx.scopes[0].start)
-    fx.flush_pend()
-    // finalize: allocas at the top of the entry block
-    b0 := fx.f.blocks[0].insts
-    na := fx.allocas.len
-    entry := alloc[i32](na + b0.len)
-    copy(entry, fx.allocas.items())
-    copy(entry[na..], b0.items())
-    fx.f.blocks[0].insts = Vec[i32]{buf: entry, len: len(entry)}
-    for bi in 0..fx.f.blocks.len {
-        if fx.f.blocks[bi].term == Term.None {
-            fx.f.blocks[bi].term = Trap
-        }
-    }
+    fx.finish_blocks()
     lf := fx.f
     buf_depth -= 1
     ni := lf.insts.len
@@ -389,6 +377,22 @@ fn lower_fn_lower_body(cx: *Cx, fid: i64, params: *Vec[(str, TypeAst)], body: *B
     lf.lowered = true
     cx.flush_layout_errors(pos)
     cx.module.funcs[fid] = lf
+}
+
+fn finish_blocks(fx: *Fx) {
+    fx.flush_pend()
+    // finalize: allocas at the top of the entry block
+    b0 := fx.f.blocks[0].insts
+    na := fx.allocas.len
+    entry := alloc[i32](na + b0.len)
+    copy(entry, fx.allocas.items())
+    copy(entry[na..], b0.items())
+    fx.f.blocks[0].insts = Vec[i32]{buf: entry, len: len(entry)}
+    for bi in 0..fx.f.blocks.len {
+        if fx.f.blocks[bi].term == Term.None {
+            fx.f.blocks[bi].term = Trap
+        }
+    }
 }
 
 // ---------- builder primitives ----------

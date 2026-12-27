@@ -306,7 +306,7 @@ priv fn emit_import_call(self: *Fx, x: i64, ptys: []i64, rty: i64, args: Vec[Val
     return self.sval(rty, c)
 }
 
-priv fn emit_call(self: *Fx, callee: Callee, ptys: []i64, rty: i64, args: Vec[Val]) -> Val {
+fn emit_call(self: *Fx, callee: Callee, ptys: []i64, rty: i64, args: Vec[Val]) -> Val {
     for a in args {
         if a.ty == T_ERR {
             return val_err()
@@ -919,6 +919,10 @@ fn fn_value(self: *Fx, n: str, explicit: Opt[Vec[i64]], expect: Opt[i64], pos: P
                     // (a call through a function value has the convention of Marvin functions,
                     // which is the C one for scalars only)
                     for t in ptys {
+                        if target_arch == ArchX86_64 && self.cx.types.sysv_needs_adapter(t) {
+                            self.err(pos, fmt("the C function `", ast_plain(d.name), "` takes an aggregate callback and cannot be used as a function value: call it directly"))
+                            return Some(val_err())
+                        }
                         if !self.cx.types.is_scalar(t) {
                             self.err(pos, fmt("the C function `", ast_plain(d.name), "` takes a struct by value and cannot be used as a function value: call it directly"))
                             return Some(val_err())
@@ -1494,6 +1498,9 @@ fn call_fn(self: *Fx, d: *FnDecl, di: i64, nest: i64, explicit: Opt[Vec[i64]], r
             }
             self.err(apos, fmt("argument `", d.params[i].0, "` of `", d.name, "`: expected ", a, ", found ", b, hint, self.cx.priv_note(d.name, pos)))
             failed = true
+        }
+        if !failed && target_arch == ArchX86_64 && target_os != TargetWindows && is_some(d.ext) && v.ty == pt {
+            v = self.sysv_callback(v, apos, d.name)
         }
         final_vals.push(v)
     }

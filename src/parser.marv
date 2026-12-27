@@ -897,6 +897,9 @@ priv fn kw_decl(p: *Parser, pos: Pos) -> (Decl, bool) {
 
 // the body of a struct: `{ name: Type, ... }` (fields separated by `,` or newlines)
 priv fn struct_rest(p: *Parser, name: str, tparams: Vec[str], pos: Pos) -> (Decl, bool) {
+    packed := p.is_word("packed")
+    simd := p.is_word("simd")
+    if packed || simd { p.ctx_kw() }
     if !p.expect_p('{') {
         return fail[Decl]()
     }
@@ -927,7 +930,7 @@ priv fn struct_rest(p: *Parser, name: str, tparams: Vec[str], pos: Pos) -> (Decl
         fields.push((fname, fty))
         p.eat_p(',')
     }
-    return (Struct(StructDecl{name: name, tparams: tparams, fields: fields, pos: pos}), true)
+    return (Struct(StructDecl{packed: packed, simd: simd, name: name, tparams: tparams, fields: fields, pos: pos}), true)
 }
 
 // the body of an enum: `{ Variant, Variant(Type, ...), ... }`

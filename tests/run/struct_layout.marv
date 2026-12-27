@@ -1,0 +1,19 @@
+// Layout modifiers are contextual. Plain vector fields retain 4-byte alignment.
+struct Header[T] packed { tag: u8, payload: T }
+struct Outer { tag: u8, body: Header[i64], tail: i16 }
+struct Vertex simd { tag: u8, uv: vec2, colors: [2]vec4, weight: f32 }
+struct Plain { tag: u8, value: vec4 }
+struct Nested packed { id: u8, vertex: Vertex }
+fn main() {
+    packed := Header[i64]{1, 123456789}
+    simd := Vertex{tag: 2, uv: vec2(3, 4)}
+    assert (sizeof[Header[i64]]() == 9 && offsetof[Header[i64]](payload) == 1)
+    assert (offsetof[Outer](body) == 1 && offsetof[Outer](tail) == 10)
+    assert (offsetof[Vertex](uv) == 8 && offsetof[Vertex](colors) == 16)
+    assert (sizeof[Vertex]() == 64 && sizeof[Plain]() == 20)
+    assert (sizeof[Nested]() == 65)
+    items: [2]Nested
+    items[1].vertex = simd
+    items[1].vertex.colors[1] = vec4(1, 2, 3, 4)
+    print(packed.payload, items[1].vertex.uv.y, items[1].vertex.colors[1].w)
+}

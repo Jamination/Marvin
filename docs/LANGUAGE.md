@@ -126,6 +126,8 @@ fn name(a: i64, b: f64) -> i64 { ... }     // function; no `->` means it returns
 fn pick[T](a: T, b: T) -> T { ... }        // generic function
 inline fn tiny(x: i64) -> i64 { x + 1 }    // inlining hint; `noinline fn` forbids inlining
 struct Pair[A, B] { first: A, second: B }  // struct (fields separated by `,` or newlines)
+struct Header packed { tag: u8, id: u32 }  // 5 bytes, id at offset 1
+struct Vertex simd { id: u32, v: vec4 }    // 32 bytes, v at offset 16
 enum Color { Red, Green, Blue }            // enum without data
 enum Tree[T] { Leaf(T), Node(*Tree[T], *Tree[T]) }   // enum with data ("tagged union")
 const LIMIT = 1000                         // compile-time constant (untyped unless annotated)
@@ -910,6 +912,17 @@ p := mat4(1.0) * vec4(a, 1.0)    // mat4(1.0) is the identity; mat4 * vec4, mat4
 All operators, constructors and conversions of these types, and the functions on them (`dot
 cross length normalize lerp`, matrices, quaternions): [std/math.md](std/math.md).
 
+### Struct layout modifiers
+
+By default fields appear in declaration order at their natural alignment, with
+four-byte alignment for vectors. An optional modifier follows the struct name
+and any type parameters. `packed` gives the record byte alignment and removes
+padding between fields and at the end. `simd` aligns `vec2` fields to 8 bytes
+and `vec4` and `quat` fields to 16 bytes, including arrays of those types.
+Nested records retain their own layout. Use `sizeof[T]()` and `offsetof[T](field)`
+to check sizes and offsets against a foreign declaration. A pointer to a packed
+field may be unaligned.
+
 ## C interop
 
 ```
@@ -921,7 +934,9 @@ home := from_cstr(getenv(ptr("HOME")))     // literals and str constants are NUL
 ```
 
 Native `extern` calls accept integers, `bool`, floats, pointers, function values and
-naturally aligned C structs as named parameters and results. Match the C declaration
+C structs as named parameters and results. Linux x86-64 also supports packed records,
+SIMD members and callbacks taking or returning records by value. Pass the callback
+function directly to the `extern` call. Match the C declaration
 exactly, using `Point` for a value and `*Point` for a pointer. C `int` is `i32`,
 `char*` is `*u8` and `long` is `i64` on Linux and `i32` on Windows. A program that reaches an
 `extern` function is dynamically linked; every other program is static. `extern LIB fn f()` takes the library from a `str` constant (one per system with `when`). More: [DETAILS.md](DETAILS.md#c-interop).

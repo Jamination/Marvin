@@ -748,7 +748,7 @@ fn main() {
   declaration. C `int` is `i32`, `size_t` is `u64`, and `char*` and opaque handles are
   `*u8`. C `long` is `i64` on Linux and `i32` on Windows.
 - **Linux x86-64** follows the [System V AMD64 calling convention](https://www.ucw.cz/~hubicka/papers/abi/node10.html)
-  for direct calls. For example, the C declaration
+  for direct calls and callbacks. For example, the C declaration
   `struct Point translate(struct Point p, double dx)` with two double fields becomes
 
   ```marvin
@@ -756,25 +756,48 @@ fn main() {
   extern "libpoints.so" fn translate(p: Point, dx: f64) -> Point
   ```
 
-  Structs up to 16 bytes occupy one or two eight-byte chunks. Each chunk uses an
+  Naturally aligned structs up to 16 bytes occupy one or two eight-byte chunks. Each chunk uses an
   integer register if any field in it is an integer or pointer, otherwise an SSE
   register. If either register bank has insufficient room, the entire argument goes
   on the stack and later arguments can still use the remaining registers. Larger
   arguments are copied onto the stack. Large results use caller-provided storage.
 
-  Nested records, tuples and fixed arrays use their natural layout. C array
-  parameters decay to pointers, so declare those as pointers. Empty records,
-  slices, tagged enums with payloads, SIMD and matrix members are unsupported.
-  Packed records and C bit-fields require a separate adapter. Call an aggregate
-  `extern` directly. Function values and C callbacks require scalar signatures
-  on this target.
+  ```marvin
+  struct Packet packed { tag: u8, value: i32 }
+  struct Direction simd { lanes: vec4 }
+  extern "libpoints.so" fn visit(callback: fn(Point) -> Point)
+  fn swap(p: Point) -> Point { return Point{p.y, p.x} }
+  fn register() { visit(swap) }
+  ```
+
+  Use `packed` for a C record with one-byte packing. An unaligned field,
+  including one inside a nested record, forces the argument onto the stack
+  and the result into caller-provided storage. A packed record whose fields
+  are all naturally aligned can still use registers.
+
+  For C float vector members declared with `vector_size(8)` or
+  `vector_size(16)`, use `vec2` or `vec4` in a `simd` record. A `quat` has
+  the same layout as `vec4`. A single 128-bit vector occupies one XMM register.
+  Use `packed` instead if the C record containing the vector is packed.
+  For a C array of four floats use `[4]f32`, which can use two XMM registers.
+  A C array parameter decays to a pointer.
+
+  Pass a named, nested or anonymous callback directly to the declared
+  `extern` function. Marvin generates one C adapter per function when the
+  callback takes or returns a record by value. Registering the same named
+  callback again gives C the same address. Passing `nil` gives C a null pointer.
+  An ordinary function variable cannot supply an aggregate callback. Call
+  aggregate-taking or aggregate-returning C functions directly as well.
+
+  Empty records, slices, tagged enums with payloads, bit-fields, `vec3`,
+  matrix members and standalone vector arguments require a different binding.
 - A Marvin enum without data is exactly a C `int` (4 bytes, the variant number): it may stand for a C
   enum numbered 0, 1, 2, ...; other C enums are bound as integer constants (`VK_FORMAT_...: i32`).
 - `cstr(s: str) -> *u8` is a NUL-terminated copy of `s`; `from_cstr(p: *u8) -> str` is the text
   of a C string (not copied; `""` for `nil`). String literals are NUL-terminated already:
   `ptr("literal")` can be passed directly.
 - A plain Marvin function (also a nested or anonymous one) can be passed where C expects a callback
-  (`fn(*u8, *u8) -> i32`), as long as its parameters are scalars. It may also be called on a
+  (`fn(*u8, *u8) -> i32`) with scalar parameters and result on all native targets. It may also be called on a
   thread that the C library created: see [Threads](#threads).
 - **Variadic C functions.** The parameter list of an `extern` function may end in `...` after
   at least one named parameter: `extern "libc.so.6" fn printf(format: *u8, ...) -> i32`. The
@@ -1207,7 +1230,7 @@ file      = { decl }
 decl      = ["priv"] ["inline" | "noinline"] "fn" IDENT [tparams] params ["->" type] block
           | ["priv"] "extern" STRING "fn" IDENT cparams ["->" type]
           | "extern" STRING IDENT ":" type
-          | ["priv"] "struct" IDENT [tparams] "{" { IDENT ":" type [","] } "}"
+          | ["priv"] "struct" IDENT [tparams] ["packed" | "simd"] "{" { IDENT ":" type [","] } "}"
           | ["priv"] "enum" IDENT [tparams] "{" { IDENT ["(" type {"," type} ")"] [","] } "}"
           | ["priv"] "const" IDENT [":" type] "=" expr
           | ["priv"] IDENT (":" type ["=" expr] | ":=" expr)

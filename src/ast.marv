@@ -174,6 +174,8 @@ struct FnDecl {
 }
 
 struct StructDecl {
+    packed: bool
+    simd: bool
     name: str
     tparams: Vec[str]
     fields: Vec[(str, TypeAst)]
@@ -390,7 +392,7 @@ priv fn tparams_str(t: *Vec[str]) -> str {
 
 // a struct as it is declared, on one line: `struct Name[T] { a: A, b: B }`
 fn ast_struct_str(s: *StructDecl) -> str {
-    return fmt("struct ", s.name, tparams_str(&s.tparams), " { ", fields_str(&s.fields), " }")
+    return fmt("struct ", s.name, tparams_str(&s.tparams), if s.packed { " packed" } else if s.simd { " simd" } else { "" }, " { ", fields_str(&s.fields), " }")
 }
 
 // an enum as it is declared, on one line: `enum Name[T] { A, B(T) }`

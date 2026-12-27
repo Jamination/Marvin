@@ -293,129 +293,262 @@ fn c_aggregate_ok(self: *Cx, t: i64) -> bool {
     return true
 }
 
-// System V AMD64, psABI 3.2.3. Limit the by-value boundary to ordinary
-// naturally aligned C records. Check the type tree, not a flattened leaf
-// list (large arrays truncate that list). Pointers stop the traversal.
+// System V AMD64, psABI 3.2.3. Validate records recursively.
+// Large arrays truncate the flattened leaf list, so walk the type tree here.
 fn sysv_record(self: *Types, t: i64) -> bool {
     checked := map[i64, bool]()
-    return self.sysv_fields(t, &checked)
+    return self.sysv_fields(t, false, &checked)
 }
 
-priv fn sysv_fields(self: *Types, t: i64, checked: *Map[i64, bool]) -> bool {
+priv fn sysv_fields(self: *Types, t: i64, vectors: bool, checked: *Map[i64, bool]) -> bool {
     if self.size_of(t) == 0 { return false }
     if checked.get(t).1 { return true }
     match self.k(t) {
         Struct(s) => {
+            // Marvin's default vector alignment is four. Require an explicit
+            // C layout even when the first field happens to be aligned.
+            native := self.structs[s].simd || self.structs[s].packed
             for field in self.structs[s].fields {
-                if !self.sysv_fields(field.1, checked) { return false }
+                if !self.sysv_fields(field.1, native, checked) { return false }
             }
         }
         Tuple(ts) => {
-            for element in ts { if !self.sysv_fields(element, checked) { return false } }
+            for element in ts { if !self.sysv_fields(element, false, checked) { return false } }
         }
-        Array(element, _) => return self.sysv_fields(element, checked)
+        Array(element, _) => return self.sysv_fields(element, vectors, checked)
         Enum(e) => return self.enums[e].simple
         Int(_, _), Bool, F32, F64, Ptr(_), Fn(_, _) => return true
+        Vec(2), Vec(4), Quat => return vectors
         _ => return false
     }
     checked.set(t, true)
     return true
 }
 
-// Each bit denotes an SSE eightbyte. INTEGER dominates SSE within a
-// word. The supported fields have alignment <= 8 and never straddle words.
-// Zero words means MEMORY. No vector, x87 or packed types reach here.
-priv fn sysv_classes(types: *Types, t: i64) -> (i64, i64) {
+// Zero pieces means MEMORY. Each bit marks an SSE eightbyte. A 128-bit
+// vector is SSE + SSEUP, one physical register carrying both halves.
+priv struct SysVArg {
+    count: i64
+    mask: i64
+    wide: bool
+    off: i64
+}
+
+priv fn piece_type(a: SysVArg, j: i64) -> T {
+    if a.wide { return V4 }
+    return if a.mask & (1 << j) != 0 { T.F64 } else { T.I64 }
+}
+
+priv fn sysv_classes(types: *Types, t: i64) -> SysVArg {
+    if types.is_scalar(t) {
+        return SysVArg{count: 1, mask: if types.scalar_ir(t).0.is_fp() { 1 } else { 0 }}
+    }
     size := types.size_of(t)
-    if size > 16 { return (0, 0) }
+    if size > 16 { return SysVArg{} }
     mask := 0
     integer := 0
     for leaf in types.leaf_list(t) {
+        if leaf.off % leaf.t.size() != 0 { return SysVArg{} }
+        if leaf.t == V4 { return SysVArg{count: 1, mask: 1, wide: true} }
         bit := 1 << (leaf.off / 8)
-        if leaf.t == F32 || leaf.t == F64 { mask |= bit }
+        if leaf.t.is_fp() { mask |= bit }
         else { integer |= bit }
     }
-    return ((size + 7) / 8, mask & ~integer)
+    return SysVArg{count: (size + 7) / 8, mask: mask & ~integer}
 }
 
-// CallInd CCALL_AUX on x86-64: target, integer registers, SSE registers,
-// then (if needed) an address of the outgoing stack argument block.
+// Use exactly the same placement for outgoing calls and incoming callbacks.
+// A failed reservation consumes neither bank, even for mixed aggregates.
+priv fn sysv_layout(types: *Types, ptys: []i64, rty: i64) -> (SysVArg, Vec[SysVArg], i64) {
+    res := SysVArg{}
+    gp := 0
+    fp := 0
+    bytes := 0
+    slots := vec[SysVArg]()
+    if rty != T_UNIT && rty != T_NEVER {
+        res = sysv_classes(types, rty)
+        if res.count == 0 { gp = 1 }
+    }
+    for t in ptys {
+        a := sysv_classes(types, t)
+        nf := (a.mask & 1) + (a.mask >> 1)
+        if a.count > 0 && gp + a.count - nf <= 6 && fp + nf <= 8 {
+            gp += a.count - nf
+            fp += nf
+            a.off = -1
+        } else {
+            bytes = align_up(bytes, max(8, types.align_of(t)))
+            a.off = bytes
+            bytes += align_up(types.size_of(t), 8)
+        }
+        slots.push(a)
+    }
+    return (res, slots, bytes)
+}
+
+priv fn sysv_parts(self: *Fx, a: SysVArg, v: Val) -> Vec[i64] {
+    if a.wide { return vec_one(self.load_raw(v.v, V4, AK_ANY)) }
+    words := self.c_words(v.ty, v)
+    for j in 0..words.len {
+        if a.piece_type(j) == F64 { words[j] = self.ins(BitsToF, F64, vec_one(words[j]), 0) }
+    }
+    return words
+}
+
+// CallInd CCALL_AUX: target, integer registers, SSE registers, stack block.
 // k = integer count | SSE count << 4 | result SSE mask << 8 | stack bytes << 10.
 fn sysv_call(self: *Fx, target: i64, ptys: []i64, rty: i64, args: Vec[Val]) -> Val {
     types := &self.cx.types
+    res, slots, bytes := sysv_layout(types, ptys, rty)
     gp := vec[i64]()
     fp := vec[i64]()
-    stack := vec[(i64, i64)]()
-    bytes := 0
+    block := NOV
+    if bytes != 0 { block = self.alloca(bytes, 16) }
     result := NOV
-    words := 0
-    mask := 0
     rt := T.Void
     if rty != T_UNIT && rty != T_NEVER {
         if types.is_scalar(rty) { rt = self.irt(rty) }
-        else {
-            words, mask = sysv_classes(types, rty)
-            if words == 0 {
-                result = self.temp(rty)
-                gp.push(result)
-            } else {
-                result = self.alloca(words * 8, 8)
-            }
+        else if res.count == 0 {
+            result = self.temp(rty)
+            gp.push(result)
+        } else {
+            result = self.alloca(16, 16)
         }
     }
     for i in 0..min(args.len, len(ptys)) {
         t := ptys[i]
         arg := args[i]
-        if types.is_scalar(t) {
+        a := slots[i]
+        if a.off >= 0 {
+            self.store(self.mval(t, self.add_off(block, a.off)), arg)
+        } else if types.is_scalar(t) {
             it := self.irt(t)
-            if it == F32 || it == F64 {
-                if fp.len < 8 { fp.push(self.scalar(arg)); continue }
-            } else if gp.len < 6 {
-                value := self.scalar(arg)
-                if it == I8 || it == I16 {
-                    value = self.ins(if types.is_signed(t) { SExt } else { ZExt }, I32, vec_one(value), 0)
-                }
-                gp.push(value)
-                continue
+            value := self.scalar(arg)
+            if it == I8 || it == I16 {
+                value = self.ins(if types.is_signed(t) { SExt } else { ZExt }, I32, vec_one(value), 0)
             }
+            if it.is_fp() { fp.push(value) } else { gp.push(value) }
         } else {
-            n, sse := sysv_classes(types, t)
-            nf := (sse & 1) + (sse >> 1)
-            // Reserve both banks together. A failed allocation leaves every
-            // register available to subsequent arguments.
-            if n > 0 && gp.len + n - nf <= 6 && fp.len + nf <= 8 {
-                for j, word in self.c_words(t, arg) {
-                    if sse & (1 << j) != 0 { fp.push(self.ins(BitsToF, F64, vec_one(word), 0)) }
-                    else { gp.push(word) }
-                }
-                continue
+            for j, word in self.sysv_parts(a, arg) {
+                if a.piece_type(j).is_fp() { fp.push(word) } else { gp.push(word) }
             }
         }
-        stack.push((i, bytes))
-        bytes += align_up(types.size_of(t), 8)
     }
     operands := vec_one(target)
     operands.extend(gp.items())
     operands.extend(fp.items())
-    if bytes != 0 {
-        // One address keeps IR size bounded even for large inline arrays.
-        block := self.alloca(bytes, 8)
-        for slot in stack {
-            i, off := slot
-            self.store(self.mval(ptys[i], self.add_off(block, off)), args[i])
-        }
-        operands.push(block)
-    }
-    k := gp.len | (fp.len << 4) | (mask << 8) | (bytes << 10)
+    if bytes != 0 { operands.push(block) }
+    k := gp.len | (fp.len << 4) | (res.mask << 8) | (bytes << 10)
     call := self.ins(CallInd, rt, operands, k)
     self.f.im(call).aux = CCALL_AUX
     if rty == T_NEVER { self.terminate(Trap); return val_never() }
     if rty == T_UNIT { return val_unit() }
     if rt != Void { return self.sval(rty, call) }
-    for j in 0..words {
-        ty := if mask & (1 << j) != 0 { T.F64 } else { T.I64 }
+    for j in 0..res.count {
+        ty := res.piece_type(j)
         part := self.ins(Proj, ty, vec_one(call), j)
         self.store_raw(self.add_off(result, 8 * j), part, ty, AK_ANY)
     }
     return self.mval(rty, result)
+}
+
+priv fn sysv_param(self: *Fx, t: T) -> i64 {
+    index := self.f.params.len
+    self.f.params.push(t)
+    return self.ins(Param, t, vec[i64](), index)
+}
+
+// Keep the Marvin function callable with its ordinary signature. Only its
+// C-facing address points at this adapter, shared by all registration sites.
+priv fn sysv_wrapper(cx: *Cx, fid: i64, ptys: Vec[i64], rty: i64, pos: Pos) -> i64 {
+    known, ok := cx.sysv_wrappers.get(fid)
+    if ok { return known }
+    id := cx.module.funcs.len
+    fx := Fx{cx: cx, fid: id, f: func_new(fmt("__sysv_", fid)), ret_ty: rty}
+    fx.f.inl = -1
+    fx.f.noreturn = rty == T_NEVER
+    fx.cur = fx.f.new_block()
+    fx.at(pos)
+    res, slots, bytes := sysv_layout(&cx.types, ptys.items(), rty)
+    out := NOV
+    if rty != T_UNIT && rty != T_NEVER && res.count == 0 { out = fx.sysv_param(I64) }
+    stack := NOV
+    if bytes > 0 {
+        // On entry the first argument on the stack follows the return address.
+        stack = fx.add_off(fx.ins(RaAddr, I64, vec[i64](), 0), 8)
+    }
+    args := vec[Val]()
+    for i, t in ptys {
+        a := slots[i]
+        if a.off >= 0 {
+            args.push(fx.mval(t, fx.add_off(stack, a.off)))
+        } else if cx.types.is_scalar(t) {
+            args.push(fx.sval(t, fx.sysv_param(fx.irt(t))))
+        } else {
+            tmp := fx.alloca(16, 16)
+            for j in 0..a.count {
+                ty := a.piece_type(j)
+                fx.store_raw(fx.add_off(tmp, 8 * j), fx.sysv_param(ty), ty, AK_ANY)
+            }
+            args.push(fx.mval(t, tmp))
+        }
+    }
+    value := fx.emit_call(Direct(fid), ptys.items(), rty, args)
+    if rty != T_NEVER {
+        results := vec[i64]()
+        if out != NOV {
+            fx.store(fx.mval(rty, out), value)
+            results.push(out)
+        } else if rty != T_UNIT {
+            if cx.types.is_scalar(rty) { results.push(fx.scalar(value)) }
+            else { results = fx.sysv_parts(res, value) }
+        }
+        for v in results { fx.f.rets.push(fx.f.insts[v].ty) }
+        fx.terminate(Ret(results))
+    }
+    fx.finish_blocks()
+    fx.f.lowered = true
+    cx.module.funcs.push(fx.f)
+    cx.fn_sigs.push((clone(ptys), rty))
+    cx.sysv_wrappers.set(fid, id)
+    return id
+}
+
+// A call through an ordinary function pointer cannot adapt a callback.
+fn sysv_needs_adapter(types: *Types, t: i64) -> bool {
+    match types.k(t) {
+        Fn(p, r) => {
+            for arg in p {
+                if !types.is_scalar(arg) || is_some(types.vec_lanes(arg)) { return true }
+            }
+            return r != T_UNIT && r != T_NEVER && (!types.is_scalar(r) || is_some(types.vec_lanes(r)))
+        }
+        _ => return false
+    }
+}
+
+fn sysv_callback(self: *Fx, v: Val, pos: Pos, name: str) -> Val {
+    types := &self.cx.types
+    if !types.sysv_needs_adapter(v.ty) { return v }
+    ptys, rty := match types.k(v.ty) {
+        Fn(p, r) => (p, r)
+        _ => return v
+    }
+    for i in 0..=ptys.len {
+        t := if i == ptys.len { rty } else { ptys[i] }
+        if t == T_UNIT || t == T_NEVER || t == T_ERR { continue }
+        if types.is_scalar(t) && !is_some(types.vec_lanes(t)) { continue }
+        if types.is_scalar(t) || !types.sysv_record(t) {
+            self.err(pos, fmt("the C function `", name, "` requires a callback with C-compatible parameters and result, found ", types.name(t)))
+            return val_err()
+        }
+    }
+    inst := &self.f.insts[v.v]
+    if !v.mem && inst.op == Const && inst.k == 0 { return v }
+    if v.mem || inst.op != FAddr {
+        self.err(pos, fmt("the C function `", name, "` requires an aggregate callback: pass a named or anonymous function directly"))
+        return val_err()
+    }
+    id := self.cx.sysv_wrapper(inst.k, ptys, rty, pos)
+    return self.sval(v.ty, self.ins(FAddr, I64, vec[i64](), id))
 }
