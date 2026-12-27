@@ -1,6 +1,7 @@
 // Per-function lowering: statements, places, control flow. Type checking is fused with IR generation.
 
 struct Val {
+    bits: BitField
     ty: i64
     v: i64
     mem: bool
@@ -629,12 +630,56 @@ fn irt(self: *Fx, ty: i64) -> T {
     return self.cx.types.scalar_ir(ty).0
 }
 
+// Split at byte boundaries, including a possible ninth byte of a packed
+// 64-bit field. IR shifts are always less than 64. Shared bytes alias all
+// the fields that overlap them.
+priv fn bit_op(self: *Fx, op: Op, x: i64, n: i64) -> i64 {
+    return self.ins(op, I64, vec_two(x, self.iconst(I64, n)), 0)
+}
+
+priv fn bit_access(self: *Fx, p: Val, value: i64) -> i64 {
+    ty := self.irt(p.ty)
+    writing := value != NOV
+    if writing && ty != I64 { value = self.ins(ZExt, I64, vec_one(value), 0) }
+    result := self.iconst(I64, 0)
+    width := p.bits.width
+    done := 0
+    for i in 0..(p.bits.shift + width + 7) / 8 {
+        addr := self.add_off(p.v, i)
+        shift := if i == 0 { p.bits.shift } else { 0 }
+        n := min(8 - shift, width - done)
+        mask := (1 << n) - 1
+        if writing {
+            part := self.bit_op(LShr, value, done)
+            part = self.bit_op(Shl, self.bit_op(And, part, mask), shift)
+            if n != 8 {
+                old := self.load_raw(addr, I8, AK_ANY)
+                keep := self.bit_op(And, self.ins(ZExt, I64, vec_one(old), 0), ~(mask << shift))
+                part = self.ins(Or, I64, vec_two(keep, part), 0)
+            }
+            self.store_raw(addr, self.ins(Trunc, I8, vec_one(part), 0), I8, AK_ANY)
+        } else {
+            byte := self.load_raw(addr, I8, AK_ANY)
+            part := self.ins(ZExt, I64, vec_one(byte), 0)
+            part = self.bit_op(And, self.bit_op(LShr, part, shift), mask)
+            result = self.ins(Or, I64, vec_two(result, self.bit_op(Shl, part, done)), 0)
+        }
+        done += n
+    }
+    if writing { return NOV }
+    if self.cx.types.is_signed(p.ty) && width < 64 {
+        result = self.bit_op(AShr, self.bit_op(Shl, result, 64 - width), 64 - width)
+    }
+    return if ty == I64 { result } else { self.ins(Trunc, ty, vec_one(result), 0) }
+}
+
 // scalar SSA value of a Val
 fn scalar(self: *Fx, v: Val) -> i64 {
     if v.ty == T_ERR || v.ty == T_NEVER || v.ty == T_UNIT {
         return self.iconst(I64, 0)
     }
     if v.mem {
+        if v.bits.width > 0 { return self.bit_access(v, NOV) }
         match v.lane {
             Some(kv) => {
                 // one f32 lane of a vector in memory
@@ -656,6 +701,7 @@ fn store(self: *Fx, dst: Val, src: Val) {
     }
     if self.cx.types.is_scalar(dst.ty) {
         v := self.scalar(src)
+        if dst.bits.width > 0 { self.bit_access(dst, v); return }
         match dst.lane {
             Some(kv) => {
                 old := self.load_raw(dst.v, kv.1, dst.alias)

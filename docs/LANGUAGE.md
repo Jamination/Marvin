@@ -919,9 +919,30 @@ four-byte alignment for vectors. An optional modifier follows the struct name
 and any type parameters. `packed` gives the record byte alignment and removes
 padding between fields and at the end. `simd` aligns `vec2` fields to 8 bytes
 and `vec4` and `quat` fields to 16 bytes, including arrays of those types.
+A direct `vec3` field in a `simd` record occupies a 16-byte slot. Ordinary
+`vec3` values and array elements still occupy 12 bytes. For a 16-byte array
+stride use an array of records such as `struct Lane simd { v: vec3 }`.
 Nested records retain their own layout. Use `sizeof[T]()` and `offsetof[T](field)`
 to check sizes and offsets against a foreign declaration. A pointer to a packed
 field may be unaligned.
+
+### Bit-fields
+
+A second colon after an integer field type specifies its width in bits.
+
+```marvin
+struct Flags { mode: u32: 3, delta: i32: 7, visible: bool: 1 }
+f := Flags{5, -3, true}
+f.mode += 1
+```
+
+Widths are integer literals from 1 through the width of the declared type.
+A `bool` takes one bit. A write keeps the low bits, and a read extends the
+value according to its declared signedness. An unnamed field such as
+`_: u32: 2` reserves space. `_: u32: 0` advances to a 32-bit boundary.
+Skip both in positional literals. A bit-field has no separate address,
+so `&f.mode` and `offsetof[Flags](mode)` are errors. Updates can read and
+write the same byte as neighbouring fields and are non-atomic.
 
 ## C interop
 
@@ -935,7 +956,7 @@ home := from_cstr(getenv(ptr("HOME")))     // literals and str constants are NUL
 
 Native `extern` calls accept integers, `bool`, floats, pointers, function values and
 C structs as named parameters and results. Linux x86-64 also supports packed records,
-SIMD members and callbacks taking or returning records by value. Pass the callback
+bit-fields, native SIMD parameters and results, and callbacks using these types. Pass the callback
 function directly to the `extern` call. Match the C declaration
 exactly, using `Point` for a value and `*Point` for a pointer. C `int` is `i32`,
 `char*` is `*u8` and `long` is `i64` on Linux and `i32` on Windows. A program that reaches an

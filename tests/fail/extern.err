@@ -1,4 +1,3 @@
-extern function `returns_vec`: vec3 cannot cross the C boundary (pass integers, floats, pointers and structs)
 `area` is already declared with these parameter types at tests/fail/extern.marv:8:1
 vec3(...) needs 3 components (or a single f32 for all of them), got 2
 vec3 has no component `q` (components: xyz; swizzles like `.xy` or `.zyx` are allowed)

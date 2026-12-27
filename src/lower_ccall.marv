@@ -309,6 +309,7 @@ priv fn sysv_fields(self: *Types, t: i64, vectors: bool, checked: *Map[i64, bool
             // C layout even when the first field happens to be aligned.
             native := self.structs[s].simd || self.structs[s].packed
             for field in self.structs[s].fields {
+                if field.1 == T_VEC3 && self.structs[s].simd { continue }
                 if !self.sysv_fields(field.1, native, checked) { return false }
             }
         }
@@ -348,8 +349,8 @@ priv fn sysv_classes(types: *Types, t: i64) -> SysVArg {
     mask := 0
     integer := 0
     for leaf in types.leaf_list(t) {
-        if leaf.off % leaf.t.size() != 0 { return SysVArg{} }
-        if leaf.t == V4 { return SysVArg{count: 1, mask: 1, wide: true} }
+        if leaf.off % (if leaf.t == V3 { 16 } else { leaf.t.size() }) != 0 { return SysVArg{} }
+        if leaf.t == V4 || leaf.t == V3 { return SysVArg{count: 1, mask: 1, wide: true} }
         bit := 1 << (leaf.off / 8)
         if leaf.t.is_fp() { mask |= bit }
         else { integer |= bit }
@@ -377,7 +378,7 @@ priv fn sysv_layout(types: *Types, ptys: []i64, rty: i64) -> (SysVArg, Vec[SysVA
             fp += nf
             a.off = -1
         } else {
-            bytes = align_up(bytes, max(8, types.align_of(t)))
+            bytes = align_up(bytes, max(8, types.simd_align(t)))
             a.off = bytes
             bytes += align_up(types.size_of(t), 8)
         }
@@ -537,8 +538,8 @@ fn sysv_callback(self: *Fx, v: Val, pos: Pos, name: str) -> Val {
     for i in 0..=ptys.len {
         t := if i == ptys.len { rty } else { ptys[i] }
         if t == T_UNIT || t == T_NEVER || t == T_ERR { continue }
-        if types.is_scalar(t) && !is_some(types.vec_lanes(t)) { continue }
-        if types.is_scalar(t) || !types.sysv_record(t) {
+        if types.is_scalar(t) { continue }
+        if !types.sysv_record(t) {
             self.err(pos, fmt("the C function `", name, "` requires a callback with C-compatible parameters and result, found ", types.name(t)))
             return val_err()
         }

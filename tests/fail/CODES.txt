@@ -1,6 +1,11 @@
 binding_followon.marv 4:10 E0303
 binding_followon.marv 21:5 E0406
 binding_followon.marv 22:5 E0408
+bitfield.marv 1:1 E0901
+bitfield.marv 1:1 E0901
+bitfield.marv 1:1 E0901
+bitfield.marv 6:10 E0803
+bitfield.marv 7:26 E0902
 block_expr.marv 6:13 E0203
 clone_pointer.marv 8:15 E0804
 clone_pointer.marv 9:15 E0804
@@ -92,7 +97,6 @@ enum_names.marv 29:10 E0308
 enum_names.marv 29:19 E0308
 enum_names.marv 32:12 E0402
 enum_names.marv 33:18 E0503
-extern.marv 4:1 E0901
 extern.marv 6:13 E0702
 extern.marv 7:23 E0702
 extern.marv 9:1 E0307

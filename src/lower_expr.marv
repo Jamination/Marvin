@@ -669,6 +669,7 @@ fn field_of(self: *Fx, base: Val, written: str, pos: Pos) -> Opt[Val] {
                 if self.cx.types.is_scalar(fty) {
                     v.alias = self.cx.types.field_alias(bv.ty, fi, fty)
                 }
+                if fi < si.bits.len { v.bits = si.bits[fi] }
                 v.ro = bv.ro
                 if self.cx.opts.lsp {
                     // (by the declaration's index: the name of a `priv` struct is not the one
@@ -977,6 +978,10 @@ priv fn unary(self: *Fx, op: UnOp, x: *Expr, expect: Opt[i64], pos: Pos) -> Val 
                 Some(p) => {
                     if p.ro {
                         self.const_place_err(x, "its address cannot be taken")
+                        return val_err()
+                    }
+                    if p.bits.width > 0 {
+                        self.err(pos, "cannot take the address of a bit-field (copy it to a variable first)")
                         return val_err()
                     }
                     if is_some(p.lane) {
@@ -1655,7 +1660,8 @@ priv fn init_lit(self: *Fx, dst: Val, items: [](Opt[str], Expr), pos: Pos) {
             self.cx.types.layout_struct(sid)
             fields := self.cx.types.structs[sid].fields
             offs := clone(self.cx.types.structs[sid].offsets)
-            if len(items) < fields.len {
+            bits := self.cx.types.structs[sid].bits
+            if bits.len > 0 || len(items) < fields.len {
                 self.zero(dst)
             }
             seen := vec_fill(fields.len, false)
@@ -1699,6 +1705,7 @@ priv fn init_lit(self: *Fx, dst: Val, items: [](Opt[str], Expr), pos: Pos) {
                 if self.cx.types.is_scalar(fty) {
                     fd.alias = self.cx.types.field_alias(dst.ty, fi, fty)
                 }
+                if fi < bits.len { fd.bits = bits[fi] }
                 self.store(fd, v)
             }
         }

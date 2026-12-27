@@ -41,7 +41,20 @@ const T_VEC4 = 17
 const T_QUAT = 18
 const T_MAT4 = 19
 
+struct BitField {
+    width: i64
+    shift: i64
+}
+
+struct BitPadding {
+    before: i64
+    unit: i64
+    width: i64
+}
+
 struct StructInfo {
+    padding: Vec[BitPadding]
+    bits: Vec[BitField]
     packed: bool
     simd: bool
     name: str
@@ -361,31 +374,55 @@ fn name(self: *Types, t: i64) -> str {
 }
 
 priv fn layout_fields(self: *Types, tys: []i64) -> (Vec[i64], i64, i64) {
-    return self.record_layout(tys, false, false)
+    return self.record_layout(tys, false, false, nil, nil)
 }
 
 // A layout modifier applies only to this record. Embedded records retain
 // their own size and alignment, including any trailing padding.
-priv fn record_layout(self: *Types, tys: []i64, packed: bool, simd: bool) -> (Vec[i64], i64, i64) {
-    off := 0
+priv fn record_layout(self: *Types, tys: []i64, packed: bool, simd: bool, bits: []BitField, padding: []BitPadding) -> (Vec[i64], i64, i64) {
+    cursor := 0
     align := 1
     offs := vec[i64]()
-    for t in tys {
+    pad := 0
+    for i in 0..=len(tys) {
+        // Unnamed fields advance the cursor without raising struct alignment.
+        while pad < len(padding) && padding[pad].before == i {
+            p := padding[pad]
+            if p.width == 0 || !packed && cursor % p.unit + p.width > p.unit {
+                cursor = align_up(cursor, p.unit)
+            }
+            cursor += p.width
+            pad += 1
+        }
+        if i == len(tys) { break }
+        t := tys[i]
         a := if packed { 1 } else if simd { self.simd_align(t) } else { self.align_of(t) }
-        s := self.size_of(t)
-        off = align_up(off, a)
-        offs.push(off)
-        off += s
+        s := if simd && t == T_VEC3 { 16 } else { self.size_of(t) }
         align = max(align, a)
+        // SysV allocates low bits first. A natural field must fit inside
+        // one aligned unit of its base type. Packed fields can straddle it.
+        if i < len(bits) && bits[i].width > 0 {
+            unit := s * 8
+            if !packed && cursor % unit + bits[i].width > unit {
+                cursor = align_up(cursor, unit)
+            }
+            offs.push(cursor / 8)
+            bits[i].shift = cursor % 8
+            cursor += bits[i].width
+        } else {
+            off := align_up((cursor + 7) / 8, a)
+            offs.push(off)
+            cursor = (off + s) * 8
+        }
     }
-    size := align_up(off, align)
+    size := align_up((cursor + 7) / 8, align)
     return (offs, size, align)
 }
 
-priv fn simd_align(self: *Types, t: i64) -> i64 {
+fn simd_align(self: *Types, t: i64) -> i64 {
     match self.k(t) {
         Vec(2) => 8
-        Vec(4), Quat => 16
+        Vec(3), Vec(4), Quat => 16
         Array(e, _) => self.simd_align(e)
         _ => self.align_of(t)
     }
@@ -410,7 +447,7 @@ fn layout_struct(self: *Types, sid: i64) {
     }
     self.structs[sid].state = 1
     tys := self.field_types(sid)
-    offs, size, align := self.record_layout(tys.items(), self.structs[sid].packed, self.structs[sid].simd)
+    offs, size, align := self.record_layout(tys.items(), self.structs[sid].packed, self.structs[sid].simd, self.structs[sid].bits.items(), self.structs[sid].padding.items())
     s := &self.structs[sid]
     if s.state == 2 {
         return
@@ -649,7 +686,20 @@ priv fn leaves_scalar(self: *Types, t: i64, base: i64, out: *Vec[Leaf]) {
 
 // the fields `tys` (at offsets `offs`) of the struct or tuple `t`
 priv fn leaves_fields(self: *Types, t: i64, tys: []i64, offs: []i64, base: i64, out: *Vec[Leaf]) {
+    bits := match self.k(t) {
+        Struct(s) => self.structs[s].bits
+        _ => vec[BitField]()
+    }
+    end := 0
     for i, ft in tys {
+        // Represent shared bytes exactly once for copies, zeroing and ABI
+        // classification. Never load a full base type past a packed record.
+        if i < bits.len && bits[i].width > 0 {
+            start := max(end, offs[i])
+            end = offs[i] + (bits[i].shift + bits[i].width + 7) / 8
+            for j in start..end { out.push(Leaf{off: base + j, t: I8, alias: AK_ANY}) }
+            continue
+        }
         if self.is_scalar(ft) {
             it, k := self.scalar_ir(ft)
             a := self.field_alias(t, i, ft)
@@ -782,7 +832,17 @@ priv fn count_leaves(self: *Types, t: i64) -> i64 {
         Array(e, n) => return sat_mul(self.leaf_count(e), n)
         Struct(s) => {
             total := 0
-            for f in self.structs[s].fields {
+            bits := self.structs[s].bits
+            if bits.len > 0 { self.layout_struct(s) }
+            end := 0
+            for i, f in self.structs[s].fields {
+                if i < bits.len && bits[i].width > 0 {
+                    off := self.structs[s].offsets[i]
+                    start := max(end, off)
+                    end = off + (bits[i].shift + bits[i].width + 7) / 8
+                    total = sat_add(total, end - start)
+                    continue
+                }
                 total = sat_add(total, self.leaf_count(f.1))
             }
             return total
@@ -848,6 +908,9 @@ fn gpu_layout(self: *Types, t: i64, std140: bool, at: str) -> (i64, i64, str) {
         Struct(s) => {
             self.layout_struct(s)
             name := self.structs[s].name
+            if self.structs[s].bits.len > 0 || self.structs[s].padding.len > 0 {
+                return (0, 0, fmt(name, " contains C bit-fields, which GLSL cannot represent"))
+            }
             off := 0
             align := 1
             for i, f in self.structs[s].fields {
@@ -917,6 +980,9 @@ fn hlsl_layout(self: *Types, t: i64, at: str) -> (i64, i64, bool, str) {
         Struct(s) => {
             self.layout_struct(s)
             name := self.structs[s].name
+            if self.structs[s].bits.len > 0 || self.structs[s].padding.len > 0 {
+                return (0, 0, false, fmt(name, " contains C bit-fields, which HLSL buffers cannot represent"))
+            }
             off := 0
             after_reg := false
             prev := ""

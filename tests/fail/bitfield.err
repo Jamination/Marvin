@@ -1,0 +1,5 @@
+bit-field `too_wide` needs an integer type at least 9 bits wide or a 1-bit bool
+bit-field `non_integer` needs an integer type at least 4 bits wide or a 1-bit bool
+bit-field `flag` needs an integer type at least 2 bits wide or a 1-bit bool
+cannot take the address of a bit-field
+a bit-field has no byte address

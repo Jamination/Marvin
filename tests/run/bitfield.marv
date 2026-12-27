@@ -1,0 +1,28 @@
+struct Pad { low: u8: 3, _: u32: 5, _: u32: 0, high: u8: 3 }
+struct Bits { a: u32: 3, b: i32: 12, enabled: bool: 1, tail: u8 }
+struct Wide packed { tag: u8: 3, value: u64: 64, end: u8: 5 }
+struct Generic[T] { first: T: 4, second: T: 4 }
+const DEFAULT = Bits{6, -124, true, 99}
+fn bump(b: Bits) -> Bits {
+    b.b += 1
+    return b
+}
+fn main() {
+    assert (sizeof[Pad]() == 5 && Pad{3, 4}.high == 4)
+    a := Bits{enabled: true, tail: 99, b: -124, a: 6}
+    assert (sizeof[Bits]() == 4 && offsetof[Bits](tail) == 2)
+    assert (a == DEFAULT && bump(a).b == -123 && a.b == -124)
+    a.b += 130
+    a.a = 15
+    a.enabled = false
+    assert (a == Bits{7, 6, false, 99})
+    p := Wide{5, 0xFFFFFFFFFFFFFFFD, 12}
+    assert (sizeof[Wide]() == 9 && p.value == 0xFFFFFFFFFFFFFFFD)
+    p.value = 123
+    assert (p.tag == 5 && p.end == 12)
+    items: [3]Generic[i16]
+    items[1] = Generic[i16]{-8, 7}
+    items[1].second += 1
+    assert (items[1].first == -8 && items[1].second == -8 && items[0].first == 0)
+    print(a, p)
+}

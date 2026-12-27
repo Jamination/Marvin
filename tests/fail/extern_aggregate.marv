@@ -1,5 +1,5 @@
-// System V AMD64 and AAPCS64: structs cross the C boundary by value, vectors do not (also inside a
-// struct); a C function that takes or returns a struct cannot be a function value
+// Plain vec3 fields lack native SIMD padding. Aggregate extern functions
+// must be called directly on System V AMD64 and AAPCS64.
 struct P { x: i64, y: i64 }
 struct V { a: vec3 }
 struct E {}

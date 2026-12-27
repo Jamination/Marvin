@@ -41,6 +41,8 @@ priv const DW_TAG_variant_part = 0x33
 
 priv const DW_AT_location = 0x02
 priv const DW_AT_name = 0x03
+priv const DW_AT_bit_size = 0x0d
+priv const DW_AT_data_bit_offset = 0x6b
 priv const DW_AT_byte_size = 0x0b
 priv const DW_AT_stmt_list = 0x10
 priv const DW_AT_low_pc = 0x11
@@ -103,6 +105,7 @@ priv const AB_PARAM_LIST = 25 // a parameter with a location list
 priv const AB_VAR_LIST = 26
 priv const AB_PARAM_OUT = 27 // a parameter without a location (optimised out)
 priv const AB_VAR_OUT = 28
+priv const AB_BITS = 29
 
 // the abbreviation table: (code, tag, children, [(attribute, form)])
 priv fn abbrevs() -> Vec[u8] {
@@ -139,6 +142,7 @@ priv fn abbrevs() -> Vec[u8] {
     one(&a, AB_PTR, DW_TAG_pointer_type, false, []i64{DW_AT_byte_size, DW_FORM_data1, DW_AT_type, DW_FORM_ref4})
     one(&a, AB_PTR_VOID, DW_TAG_pointer_type, false, []i64{DW_AT_byte_size, DW_FORM_data1})
     one(&a, AB_STRUCT, DW_TAG_structure_type, true, []i64{DW_AT_name, DW_FORM_strp, DW_AT_byte_size, DW_FORM_udata})
+    one(&a, AB_BITS, DW_TAG_member, false, []i64{DW_AT_name, DW_FORM_strp, DW_AT_type, DW_FORM_ref4, DW_AT_bit_size, DW_FORM_udata, DW_AT_data_bit_offset, DW_FORM_udata})
     one(&a, AB_MEMBER, DW_TAG_member, false, []i64{DW_AT_name, DW_FORM_strp, DW_AT_type, DW_FORM_ref4, DW_AT_data_member_location, DW_FORM_udata})
     one(&a, AB_ARRAY, DW_TAG_array_type, true, []i64{DW_AT_type, DW_FORM_ref4})
     one(&a, AB_SUBRANGE, DW_TAG_subrange_type, false, []i64{DW_AT_type, DW_FORM_ref4, DW_AT_count, DW_FORM_udata})
@@ -272,6 +276,10 @@ priv fn member(d: *Dw, name: str, t: i64, off: i64) {
 
 // a struct of the members (name, type, offset)
 priv fn struct_die(d: *Dw, name: str, size: i64, ms: [](str, i64, i64)) {
+    record_die(d, name, size, ms, nil)
+}
+
+priv fn record_die(d: *Dw, name: str, size: i64, ms: [](str, i64, i64), bits: []BitField) {
     any := false
     for x in ms {
         if has_die(x.1) {
@@ -282,7 +290,15 @@ priv fn struct_die(d: *Dw, name: str, size: i64, ms: [](str, i64, i64)) {
     strp(d, name)
     uleb(&d.info, size)
     if any {
-        for x in ms {
+        for i, x in ms {
+            if i < len(bits) && bits[i].width > 0 {
+                uleb(&d.info, AB_BITS)
+                strp(d, x.0)
+                tref(d, x.1)
+                uleb(&d.info, bits[i].width)
+                uleb(&d.info, x.2 * 8 + bits[i].shift)
+                continue
+            }
             member(d, x.0, x.1, x.2)
         }
         d.info.push(0)
@@ -369,7 +385,7 @@ priv fn type_die(d: *Dw, t: i64) {
                     ms.push((f.0, f.1, info.offsets[i]))
                 }
             }
-            struct_die(d, ast_plain_text(info.name), info.size, ms.items())
+            record_die(d, ast_plain_text(info.name), info.size, ms.items(), info.bits.items())
         }
         Enum(e) => enum_die(d, t, e)
         _ => base(d, ty.name(t), 7, max(ty.size_of(t), 1))

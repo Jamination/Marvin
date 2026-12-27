@@ -775,22 +775,47 @@ fn main() {
   and the result into caller-provided storage. A packed record whose fields
   are all naturally aligned can still use registers.
 
-  For C float vector members declared with `vector_size(8)` or
-  `vector_size(16)`, use `vec2` or `vec4` in a `simd` record. A `quat` has
-  the same layout as `vec4`. A single 128-bit vector occupies one XMM register.
-  Use `packed` instead if the C record containing the vector is packed.
-  For a C array of four floats use `[4]f32`, which can use two XMM registers.
-  A C array parameter decays to a pointer.
+  **Native float vectors** can appear as named parameters, results and
+  callback arguments. Match the C vector type to the declaration below.
+
+  | C type | Marvin type | Size in a `simd` record |
+  | --- | --- | --- |
+  | GCC or Clang `float __attribute__((vector_size(8)))` | `vec2` | 8 bytes |
+  | Clang `float __attribute__((ext_vector_type(3)))` | `vec3` | 16 bytes |
+  | GCC or Clang `float __attribute__((vector_size(16)))` | `vec4` or `quat` | 16 bytes |
+
+  ```marvin
+  struct Direction3 simd { v: vec3 }
+  extern "libpoints.so" fn rotate(v: vec3, q: quat) -> vec3
+  extern "libpoints.so" fn transform(f: fn(vec4) -> vec4)
+  ```
+
+  Each native vector uses one XMM register when available. Use `simd` for
+  vector members. For an array of native three-lane vectors use
+  `[N]Direction3` so each element has the required 16-byte stride.
+  A packed record can embed `Direction3` or contain `vec2`, `vec4` and
+  `quat` directly. A C array of four floats maps to `[4]f32` and can use
+  two XMM registers. A C array parameter decays to a pointer.
+
+  **Bit-fields** follow the little-endian System V layout used by GCC and
+  Clang on Linux x86-64. For example, C `unsigned mode:3; signed delta:7;`
+  maps to `struct Flags { mode: u32: 3, delta: i32: 7 }`. Fields start
+  at the low end of the available bits. If a field would cross an aligned
+  unit of its declared type, it moves to the next unit. With `packed`,
+  fields can span units. Unnamed fields reserve bits without raising the
+  record alignment. Check layout against the C compiler when using another
+  ABI or nondefault packing options. See [bit-fields](LANGUAGE.md#bit-fields).
 
   Pass a named, nested or anonymous callback directly to the declared
   `extern` function. Marvin generates one C adapter per function when the
-  callback takes or returns a record by value. Registering the same named
+  callback takes or returns a record or native vector by value. Registering the same named
   callback again gives C the same address. Passing `nil` gives C a null pointer.
-  An ordinary function variable cannot supply an aggregate callback. Call
-  aggregate-taking or aggregate-returning C functions directly as well.
+  Ordinary function variables lack the adapter. Call C functions with aggregate or vector
+  parameters directly.
 
-  Empty records, slices, tagged enums with payloads, bit-fields, `vec3`,
-  matrix members and standalone vector arguments require a different binding.
+  Empty records, slices, tagged enums with payloads and matrix members
+  require a different binding. Vectors are unsupported in the unnamed
+  arguments of a variadic call.
 - A Marvin enum without data is exactly a C `int` (4 bytes, the variant number): it may stand for a C
   enum numbered 0, 1, 2, ...; other C enums are bound as integer constants (`VK_FORMAT_...: i32`).
 - `cstr(s: str) -> *u8` is a NUL-terminated copy of `s`; `from_cstr(p: *u8) -> str` is the text
@@ -1230,7 +1255,7 @@ file      = { decl }
 decl      = ["priv"] ["inline" | "noinline"] "fn" IDENT [tparams] params ["->" type] block
           | ["priv"] "extern" STRING "fn" IDENT cparams ["->" type]
           | "extern" STRING IDENT ":" type
-          | ["priv"] "struct" IDENT [tparams] ["packed" | "simd"] "{" { IDENT ":" type [","] } "}"
+          | ["priv"] "struct" IDENT [tparams] ["packed" | "simd"] "{" { IDENT ":" type [":" INT] [","] } "}"
           | ["priv"] "enum" IDENT [tparams] "{" { IDENT ["(" type {"," type} ")"] [","] } "}"
           | ["priv"] "const" IDENT [":" type] "=" expr
           | ["priv"] IDENT (":" type ["=" expr] | ":=" expr)

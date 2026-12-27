@@ -1,0 +1,8 @@
+struct Bad { too_wide: u8: 9, non_integer: f32: 4, flag: bool: 2 }
+struct Flags { mode: u32: 4 }
+fn main() {
+    bad: Bad
+    f: Flags
+    p := &f.mode
+    print(offsetof[Flags](mode), bad)
+}

@@ -235,8 +235,8 @@ priv fn extern_slot(self: *Fx, x: i64) -> i64 {
 // call of a C function through its import slot, with the C calling convention
 priv fn emit_extern_call(self: *Fx, x: i64, ptys: []i64, rty: i64, args: Vec[Val]) -> Val {
     target := self.extern_slot(x)
-    aggregate := rty != T_UNIT && rty != T_NEVER && !self.cx.types.is_scalar(rty)
-    for t in ptys { if !self.cx.types.is_scalar(t) { aggregate = true } }
+    aggregate := rty != T_UNIT && rty != T_NEVER && (!self.cx.types.is_scalar(rty) || is_some(self.cx.types.vec_lanes(rty)))
+    for t in ptys { if !self.cx.types.is_scalar(t) || is_some(self.cx.types.vec_lanes(t)) { aggregate = true } }
     if aggregate { return self.sysv_call(target, ptys, rty, args) }
     ir_args := vec_one(target)
     for i in 0..min(args.len, len(ptys)) {
@@ -923,6 +923,10 @@ fn fn_value(self: *Fx, n: str, explicit: Opt[Vec[i64]], expect: Opt[i64], pos: P
                             self.err(pos, fmt("the C function `", ast_plain(d.name), "` takes an aggregate callback and cannot be used as a function value: call it directly"))
                             return Some(val_err())
                         }
+                        if is_some(self.cx.types.vec_lanes(t)) {
+                            self.err(pos, fmt("the C function `", ast_plain(d.name), "` takes a SIMD argument and cannot be used as a function value: call it directly"))
+                            return Some(val_err())
+                        }
                         if !self.cx.types.is_scalar(t) {
                             self.err(pos, fmt("the C function `", ast_plain(d.name), "` takes a struct by value and cannot be used as a function value: call it directly"))
                             return Some(val_err())
@@ -1460,6 +1464,11 @@ fn call_fn(self: *Fx, d: *FnDecl, di: i64, nest: i64, explicit: Opt[Vec[i64]], r
         if i == 0 && is_some(recv) && v.ty != pt {
             // method-call syntax: the receiver is referenced or dereferenced
             match (self.cx.types.k(pt), self.cx.types.k(v.ty)) {
+                (Ptr(inner), _) if inner == v.ty && v.mem && v.bits.width > 0 => {
+                    self.err(pos, "cannot pass a bit-field by pointer to a method (copy it to a variable first)")
+                    failed = true
+                    v = val_err()
+                }
                 (Ptr(inner), _) if inner == v.ty && v.mem && is_some(v.lane) => {
                     self.err(pos, fmt("cannot pass a vector component by pointer to `", d.name, "` (copy it to a variable first)"))
                     failed = true

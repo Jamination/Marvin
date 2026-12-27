@@ -904,6 +904,7 @@ priv fn struct_rest(p: *Parser, name: str, tparams: Vec[str], pos: Pos) -> (Decl
         return fail[Decl]()
     }
     fields := vec[(str, TypeAst)]()
+    widths := vec[i64]()
     loop {
         p.skip_nl()
         if p.eat_p('}') {
@@ -927,10 +928,20 @@ priv fn struct_rest(p: *Parser, name: str, tparams: Vec[str], pos: Pos) -> (Decl
         if !ok2 {
             return fail[Decl]()
         }
+        if p.eat_p(':') {
+            match p.peek() {
+                Int(n, _) if n <= 64 && (n > 0 || fname == "_") => {
+                    widths.resize(fields.len, 0)
+                    widths.push(if n == 0 { -1 } else { i64(n) })
+                    p.bump()
+                }
+                _ => return p.err[Decl]("a bit-field width must be an integer literal from 1 to 64")
+            }
+        }
         fields.push((fname, fty))
         p.eat_p(',')
     }
-    return (Struct(StructDecl{packed: packed, simd: simd, name: name, tparams: tparams, fields: fields, pos: pos}), true)
+    return (Struct(StructDecl{widths: widths, packed: packed, simd: simd, name: name, tparams: tparams, fields: fields, pos: pos}), true)
 }
 
 // the body of an enum: `{ Variant, Variant(Type, ...), ... }`
