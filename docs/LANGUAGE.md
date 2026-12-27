@@ -1,8 +1,8 @@
 # Marvin language reference
 
-Marvin is a small, statically typed, compiled language designed to be written by AI agents.
-`marvin` compiles a whole program (`marvin build main.marv`, no build system) directly to a static
-x86-64 Linux executable. The compiler reports all syntax errors at once, then (if there are none)
+Marvin is a small, statically typed language with explicit memory management and a native compiler.
+Run `marvin build main.marv` to compile a whole program into a standalone executable on Linux
+or Windows. No separate build system is required. The compiler reports all syntax errors at once, then (if there are none)
 all other errors, also in functions never called (generic ones: see [Generics](#generics)).
 
 - Integers wrap; division by zero and out-of-bounds indexing stop the program with a `file:line` message. There are no implicit conversions, no constructors or destructors, no exceptions.

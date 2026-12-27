@@ -4,8 +4,10 @@
 
 # Marvin
 
-Marvin is a small, statically typed language that compiles to native code in milliseconds.
-`marvin` is its compiler: one 6 MB executable with no LLVM, assembler, linker or libc behind it.
+Marvin is a small, statically typed language for systems programming and game development.
+Its self-hosted compiler turns small programs into native executables in milliseconds.
+It also compiles [vertex, fragment and compute shaders](docs/SHADERS.md) to SPIR-V.
+The whole toolchain fits in one executable, with no LLVM, assembler, linker or libc dependency.
 
 - **Fast to compile.** The compiler builds its own 69,000 lines in about 0.2 s unoptimised
   and 3 s optimised. Hello world builds in under 30 ms.
@@ -20,10 +22,9 @@ Marvin is a small, statically typed language that compiles to native code in mil
 - **Mistakes fail loudly.** `match` must be exhaustive, there are no implicit conversions or
   hidden captures, and run-time errors stop with a stack trace. What C leaves undefined is
   [defined](docs/SEMANTICS.md).
-- **Small enough to hold in your head.** The whole reference is about 900 lines, which also
-  makes Marvin easy for AI agents to write correctly: every diagnostic has a
-  [stable code](docs/DIAGNOSTICS.md) and says what to write instead, and the CLI has
-  machine-readable output throughout.
+- **Small enough to hold in your head.** The [language reference](docs/LANGUAGE.md) is
+  about 900 lines. Every diagnostic has a [stable code](docs/DIAGNOSTICS.md) you can
+  look up with `marvin explain` directly from your terminal.
 
 Each claim has a command that checks it:
 
@@ -123,8 +124,11 @@ verify.bat                          :: Windows: build.bat, the tests, VERIFY: PA
 | `marvin sigs file.marv` | list declarations with the first line of their comments (`--std`, `--pub`, `--filter <pat>`, `--json`) |
 | `marvin fmt file.marv dir/` | rewrite in the canonical layout (`--check`: list files that would change; `--stdout`, `-`, `--json`; `// marvin fmt: off` .. `on`) |
 | `marvin lsp` | Language Server Protocol (LSP) server over stdio (diagnostics, hover, definition, references, completion, signature help, symbols, formatting) |
-| `marvin query <kind> <file[:l:c]>` | one-shot JSON semantic queries (`hover`, `def`, `refs`, `complete`, `symbols`) for terminal agents |
+| `marvin query <kind> <file[:l:c]>` | one-shot JSON semantic queries (`hover`, `def`, `refs`, `complete`, `symbols`) for editors and scripts |
 | `marvin --version` / `--help` | the compiler's version and default target (`--json`) / command-line usage |
+
+Editors, scripts and AI agents can use the same JSON diagnostics and semantic queries.
+Marvin's compact syntax also helps agents read and navigate unfamiliar code.
 
 ## Versions
 
@@ -155,7 +159,7 @@ between the two versions, then rebuild and run the project's tests with the new 
 - [The memory model and its trade-offs](docs/MEMORY.md): what arenas buy and cost, what is checked
 - [Defined behaviour](docs/SEMANTICS.md): overflow, division, shifts, evaluation order, conversions
 - [Diagnostics](docs/DIAGNOSTICS.md): the JSON form and every code
-- [Marvin in one screen](docs/AGENT_CARD.md): the card a model loads before writing Marvin
+- [Marvin in one screen](docs/AGENT_CARD.md): a quick reference for syntax and common idioms
 - [Details](docs/DETAILS.md): fine print, read on demand (name resolution, grammar, C interop)
 - [Standard library](docs/STDLIB.md): strings, collections, files, sockets, math, images, fonts, windows,
   input, audio, and bindings for Vulkan, Wayland, D3D12 and Metal
@@ -166,7 +170,7 @@ between the two versions, then rebuild and run the project's tests with the new 
 - [Testing on Windows](docs/WINDOWS_TEST.md): checks to run on a real Windows machine
 - [Testing on arm64](docs/ARM64_TEST.md): checks to run on real arm64 Linux (or QEMU) for the experimental arm64 target
 - [Testing on macOS](docs/MACOS_TEST.md): checks to run on Apple silicon for the experimental macOS target
-- [AGENTS.md template](docs/AGENTS_TEMPLATE.md): for a new game repository written by agents
+- [AGENTS.md template](docs/AGENTS_TEMPLATE.md): project instructions for coding assistants
 - [How the compiler is built and organised](docs/BOOTSTRAP.md)
 
 ## Examples

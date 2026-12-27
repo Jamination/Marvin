@@ -1,8 +1,7 @@
 # Marvin in one screen
 
-For a model that writes Marvin: load this instead of the 900-line [reference](LANGUAGE.md), and
-read the reference only where this card is not enough. Everything here is checked by the
-compiler, so when in doubt run `marvin check --json -W file.marv` and read the `code` and `fix` of
+Use this card for common syntax and idioms, and see the [language reference](LANGUAGE.md)
+for details. To check a program, run `marvin check --json -W file.marv` and read the `code` and `fix` of
 each diagnostic ([DIAGNOSTICS.md](DIAGNOSTICS.md)).
 
 ```

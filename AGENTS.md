@@ -1,6 +1,6 @@
 # Marvin (Marvin) — Agent Guide
 
-Marvin (`marvin`) is a self-hosted, statically typed, natively compiled programming language designed for AI agents.
+Marvin (`marvin`) is a statically typed language for systems programming and game development with a self-hosted native compiler.
 
 ## Fast Agent Workflow
 
