@@ -160,6 +160,9 @@ between the two versions, then rebuild and run the project's tests with the new 
 - [Standard library](docs/STDLIB.md): strings, collections, files, sockets, math, images, fonts, windows,
   input, audio, and bindings for Vulkan, Wayland, D3D12 and Metal
 - [Structuring a game](docs/GAMES.md)
+- [Profiling native programs](docs/PROFILING.md)
+- [Writing vertex, fragment and compute shaders in Marvin](docs/SHADERS.md)
+- [GPU-driven rendering, visibility and render graphs](docs/std/rendergraph.md)
 - [Testing on Windows](docs/WINDOWS_TEST.md): checks to run on a real Windows machine
 - [Testing on arm64](docs/ARM64_TEST.md): checks to run on real arm64 Linux (or QEMU) for the experimental arm64 target
 - [Testing on macOS](docs/MACOS_TEST.md): checks to run on Apple silicon for the experimental macOS target

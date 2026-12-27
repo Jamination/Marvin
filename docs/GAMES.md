@@ -126,15 +126,16 @@ things.
 Do not allocate per entity or per frame outside these patterns; `mem_used()` at the end of
 each frame should be constant once a level is running.
 
-**Jobs on threads.** For work that splits into independent pieces (path finding for many
-agents, culling, procedural generation), start `cpu_count() - 1` workers with `thread_spawn`
-(std.os) once, at start-up. They share a job queue: a `Mutex`, a `Cond` the workers `wait` on,
-and an `atomic_add` counter of unfinished jobs the frame spins or waits on. Each job writes only
-its own slot of a result array (no lock needed); a worker brackets each job with
-`m := mark()` ... `release(m)` (or a region it resets), so its arena stays bounded, and results
-that must outlive the job go into memory the main thread owns. Keep the simulation's order
-deterministic: merge results in job order, not in finishing order. A panic in a job ends the
-game like one in the main loop.
+**Jobs on threads.** Create a [std.jobs](std/jobs.md) pool once and use
+`parallel_for` to share independent ranges between persistent workers. A
+`parallel_lanes` pass can initialize or process per-lane data once on each
+thread. Preallocate results on the owner, give workers disjoint writes and
+merge in a deterministic order. Scratch allocations are reclaimed after each
+pass. Close the pool before releasing its arena.
+
+**Local multiplayer.** [std.lan](std/lan.md) provides request and reply
+helpers for finding a game on the LAN, peer slots with expiry and packet
+encoding. Keep manual IP entry for networks that block broadcast.
 
 ## Systems are functions
 
@@ -166,13 +167,13 @@ Overloading keeps names short and uniform across types (`update(p: *Player)`,
 
 ## Rendering
 
-The standard library has no renderer: drawing is the game's own code. It has the bindings,
-`std.vk` (Vulkan) and `std.dx12` (Direct3D 12, Windows), on top of the platform layer
-(`std.window` with the native handles a GPU surface needs, `std.input`, `std.audio`,
-`std.time`); with them, device set-up, swap chain, pipelines, buffers and drawing are the
-game's own code, shaped by what the game needs. Text is [std.font](std/font.md): glyph atlases
-and layout, drawn by the game's renderer.
+For a low-resolution CPU renderer, [std.gfx](std/gfx.md) uploads the native
+framebuffer and scales it on the GPU. See the [resizable demo](../examples/gfx/framebuffer.marv).
+Use `std.window` for window events, `std.input` for controls and `std.font` for text.
+For offscreen mesh drawing and depth-tested targets, see [std.gpu](std/gpu.md).
+A custom windowed renderer can own the swapchain and pipelines directly.
 
+- **Native shaders** compile [Marvin functions](SHADERS.md) to SPIR-V for vertex, fragment and compute stages. [std.gpu](std/gpu.md) supports offscreen drawing and compute dispatch.
 - **Vulkan**: [std/vk.md](std/vk.md) has the workflow: shaders compiled to SPIR-V with `glslc`
   ahead of time and built into the executable with `embed("shader.vert.spv")` (or at run time
   with `std.shaderc`, for hot reload), a surface from the window's native handles, validation
