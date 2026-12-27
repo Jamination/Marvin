@@ -175,16 +175,45 @@ priv fn graph_record_one(b: *GpuBatch, p: *GpuPass) -> bool {
 // Begin an idle batch. Pass recorders insert barriers and transitions.
 // On failure discard the partial recording. The caller submits on success.
 fn gpu_graph_record(graph: *GpuGraph, b: *GpuBatch) -> str {
+    return gpu_graph_record(graph, b, false)
+}
+
+fn gpu_graph_record(graph: *GpuGraph, b: *GpuBatch, profile: bool) -> str {
     if graph.order.len == 0 {
         err := gpu_graph_compile(graph)
         if err != "" { return err }
     }
     if !gpu_batch_begin(b) { return "render graph needs an idle batch" }
+    if profile {
+        count := u32(graph.order.len + 1)
+        if b.query_capacity < count {
+            info := vk_query_pool_create_info()
+            info.queryType = VK_QUERY_TYPE_TIMESTAMP
+            info.queryCount = count
+            pool: u64
+            if vkCreateQueryPool(b.gpu.device, &info, nil, &pool) != VK_SUCCESS {
+                gpu_batch_cancel(b)
+                return "timestamp allocation failed"
+            }
+            if b.query_pool != 0 { vkDestroyQueryPool(b.gpu.device, b.query_pool, nil) }
+            b.query_pool = pool
+            b.query_capacity = count
+            b.query_names = alloc[str](graph.order.len)
+        }
+        vkCmdResetQueryPool(b.cmd, b.query_pool, 0, count)
+        vkCmdWriteTimestamp2(b.cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, b.query_pool, 0)
+        b.query_count = 1
+    }
     for i in graph.order {
         p := &graph.passes[i]
         if !graph_record_one(b, p) {
             gpu_batch_cancel(b)
             return fmt("failed recording ", p.name)
+        }
+        if profile {
+            vkCmdWriteTimestamp2(b.cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, b.query_pool, b.query_count)
+            b.query_names[b.query_count - 1] = p.name
+            b.query_count += 1
         }
     }
     return ""
@@ -219,4 +248,21 @@ fn gpu_graph_cull(graph: *GpuGraph, name: str, reduce: *GpuCompute, cull: *GpuCo
         groups: [3]u32{(count - 1) / 64 + 1, 1, 1}, writes: []i64{4},
         resources: []GpuResource{boxes, gpu_uniform(camera), gpu_uniform(extent), gpu_storage_image(tiles), draws}})
     return ""
+}
+
+// Read after the batch fence signals and before reusing the recording slot.
+// Consecutive completion timestamps include barriers and account for overlap.
+struct GpuTiming { name: str, ms: f64 }
+fn gpu_graph_timings(b: *GpuBatch) -> []GpuTiming {
+    if b == nil || b.pending || b.recording || b.query_count < 2 { return []GpuTiming{} }
+    ticks := alloc[u64](i64(b.query_count))
+    if vkGetQueryPoolResults(b.gpu.device, b.query_pool, 0, b.query_count, u64(b.query_count) * 8,
+        cast[*u8](ptr(ticks)), 8, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS { return []GpuTiming{} }
+    mask := GPU_FOREVER >> (64 - b.gpu.timestamp_bits)
+    result := alloc[GpuTiming](len(ticks) - 1)
+    for j in 0..len(result) {
+        delta := (ticks[j + 1] - ticks[j]) & mask
+        result[j] = GpuTiming{b.query_names[j], f64(delta) * f64(b.gpu.props.limits.timestampPeriod) / 1e6}
+    }
+    return result
 }

@@ -139,6 +139,7 @@ priv const STD_MODULES = [_](str, str){
     ("lan", embed("../std/lan.marv")),
     ("shader", embed("../std/shader.marv")),
     ("gpu", embed("../std/gpu.marv")),
+    ("material", embed("../std/material.marv")),
     ("rendergraph", embed("../std/rendergraph.marv")),
     ("gfx", embed("../std/gfx.marv")),
     ("window", embed("../std/window.marv")),
@@ -416,6 +417,7 @@ priv struct Args {
     binding_base: str
     workgroup: str
     reflect: bool
+    bindings: str
     cmd: str
     input: str
     output: Opt[str]
@@ -471,7 +473,7 @@ priv fn only_has(names: *Vec[str], file: i64) -> bool {
 
 priv fn usage_text() -> str {
     return concat("usage: marvin <command> <file.marv> [options]   (options may also stand before the command or the file)\n       marvin --version [--json]\n       marvin --help\n",
-        concat("commands:\n  build   compile to a static x86-64 executable (Linux ELF, or Windows PE with --target windows)\n  run     build and run (arguments after `--` are passed on)\n  shader  compile SPIR-V (--vertex NAME, --fragment NAME or --compute NAME, -o FILE, -g, --watch NAME, --reflect, --workgroup X,Y,Z, --binding-base N)\n          --vertex V --fragment F checks a pair, optional -o PREFIX writes PREFIX.vert.spv and PREFIX.frag.spv\n  profile build and run with per-function timings on stderr\n  test    build and run all `test` blocks (`--filter <pat>`, `--only <file>`, `--json`)\n  check   type-check only (`main` need not exist: one file of a program can be checked alone)\n  sigs    list the declarations of a file (`--std`, `--pub`, `--filter <pat>`, `--json`)\n  fmt     rewrite files in the canonical layout (`marvin fmt --check` lists those that would change)\n  lsp     run the Language Server Protocol (LSP) server over stdio\n  query   one-shot JSON semantic queries (`hover`, `def`, `refs`, `complete`, `symbols`)\n  capabilities  describe the language and compiler as one JSON object (keywords, types,\n          modules, limits, defined behaviour, diagnostic codes)\n  explain print what a diagnostic code means: `marvin explain E0401`\n  version print the compiler's version and default target (also --version)\n  help    print this help message (also --help, -h)\n",
+        concat("commands:\n  build   compile to a static x86-64 executable (Linux ELF, or Windows PE with --target windows)\n  run     build and run (arguments after `--` are passed on)\n  shader  compile SPIR-V (--vertex NAME, --fragment NAME or --compute NAME, -o FILE, -g, --watch NAME, --reflect, --bindings NAME, --workgroup X,Y,Z, --binding-base N)\n          --vertex V --fragment F checks a pair, optional -o PREFIX writes PREFIX.vert.spv and PREFIX.frag.spv\n  profile build and run with per-function timings on stderr\n  test    build and run all `test` blocks (`--filter <pat>`, `--only <file>`, `--json`)\n  check   type-check only (`main` need not exist: one file of a program can be checked alone)\n  sigs    list the declarations of a file (`--std`, `--pub`, `--filter <pat>`, `--json`)\n  fmt     rewrite files in the canonical layout (`marvin fmt --check` lists those that would change)\n  lsp     run the Language Server Protocol (LSP) server over stdio\n  query   one-shot JSON semantic queries (`hover`, `def`, `refs`, `complete`, `symbols`)\n  capabilities  describe the language and compiler as one JSON object (keywords, types,\n          modules, limits, defined behaviour, diagnostic codes)\n  explain print what a diagnostic code means: `marvin explain E0401`\n  version print the compiler's version and default target (also --version)\n  help    print this help message (also --help, -h)\n",
             "options:\n  -o <path>       output path (default: input without .marv; with .exe for windows)\n  --target <os>   linux or windows (default: the system marvin runs on); linux-arm64 (experimental:\n                  AArch64, see docs/ARM64_TEST.md); macos (experimental:\n                  arm64, never run: see docs/MACOS_TEST.md); wasm (experimental: a\n                  WebAssembly module and its loader, run by Node.js or a browser)\n  --all-targets   check: type-check once for every target\n  -D NAME=VALUE   set the program's constant NAME (-D NAME: a bool constant set to true)\n  -W, --warn      enable compiler warnings (unused locals, shadowing, unreachable code, self-assignment)\n  --deny-warnings treat warnings as errors (implies -W)\n  --std           sigs: include the standard library (same as `-- std`)\n  --pub           sigs: omit `priv` declarations\n  --filter <pat>  sigs / test / profile: only declarations or tests whose name contains <pat>\n  --only <file>   check: the warnings of <file> only; test: the tests of <file> only\n                  (may be given several times)\n  --gui           windows: a GUI program (no console window of its own)\n  --icon <ico>    windows: the icon of the executable (an .ico file)\n  --version-info NAME=VALUE\n                  windows: version information (FileDescription, ProductName, CompanyName,\n                  FileVersion, LegalCopyright, ...), once per name\n  --unchecked     disable bounds/division checks\n  -O0, -O1, -O2   optimization level (default: -O2; -O0 disables optimizations)\n  -g              debug information for debuggers and profilers (DWARF; Windows: also a .pdb)\n  --json          print diagnostics, sigs, test results or version as JSON on stdout\n  --emit-ir       print optimized IR to stdout\n  --emit-asm      print the selected machine code to stdout\n  --version       print the compiler's version and default target\n  -h, --help      print this help message\n"))
 }
 
@@ -638,7 +640,7 @@ priv fn parse_args() -> Args {
         if s == "--" {
             break
         }
-        if s == "--vertex" || s == "--fragment" || s == "--compute" || s == "--watch" || s == "--binding-base" || s == "--workgroup" || s == "-o" || s == "--target" || s == "--icon" || s == "--version-info" || s == "-D" || s == "--filter" || s == "--only" {
+        if s == "--vertex" || s == "--fragment" || s == "--compute" || s == "--watch" || s == "--bindings" || s == "--binding-base" || s == "--workgroup" || s == "-o" || s == "--target" || s == "--icon" || s == "--version-info" || s == "-D" || s == "--filter" || s == "--only" {
             k += 2
             continue
         }
@@ -684,7 +686,7 @@ priv fn parse_args() -> Args {
     if av.len >= 1 && starts_with(av[0], "-") {
         c := 0
         while c < av.len && starts_with(av[c], "-") && av[c] != "--" {
-            if av[c] == "--vertex" || av[c] == "--fragment" || av[c] == "--compute" || av[c] == "--watch" || av[c] == "--binding-base" || av[c] == "--workgroup" || av[c] == "-o" || av[c] == "--target" || av[c] == "--icon" || av[c] == "--version-info" || av[c] == "-D" || av[c] == "--filter" || av[c] == "--only" {
+            if av[c] == "--vertex" || av[c] == "--fragment" || av[c] == "--compute" || av[c] == "--watch" || av[c] == "--bindings" || av[c] == "--binding-base" || av[c] == "--workgroup" || av[c] == "-o" || av[c] == "--target" || av[c] == "--icon" || av[c] == "--version-info" || av[c] == "-D" || av[c] == "--filter" || av[c] == "--only" {
                 c += 1
             }
             c += 1
@@ -707,6 +709,14 @@ priv fn parse_args() -> Args {
             "-h", "--help" => {
                 put(usage_text())
                 exit(0)
+            }
+            "--bindings" => {
+                i += 1
+                if a.cmd != "shader" || i >= av.len || a.bindings != "" || av[i] == "" { usage("--bindings needs a name") }
+                for j, c in av[i] {
+                    if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (j > 0 && (c == '_' || (c >= '0' && c <= '9')))) { usage("invalid bindings name") }
+                }
+                a.bindings = av[i]
             }
             "--reflect" => {
                 if a.cmd != "shader" { usage("--reflect requires marvin shader") }
@@ -1805,6 +1815,7 @@ priv fn real_main() -> i64 {
     paired := ar.paired_fragment != ""
     if ar.cmd == "shader" && (ar.shader_name == "" || (!paired && !is_some(ar.output))) { usage("marvin shader FILE --vertex NAME, --fragment NAME or --compute NAME -o OUTPUT.spv") }
     if ar.shader_watch != "" && !paired && ar.shader_stage != "--fragment" { usage("--watch requires a fragment entry") }
+    if ar.bindings != "" && (ar.reflect || json) { usage("--bindings writes Marvin source, choose one output mode") }
     if ar.reflect && json { usage("use --reflect for interface JSON or --json for diagnostics") }
     if profiling && target_arch == ArchWasm32 {
         usage("profile requires a native target")
@@ -1892,7 +1903,7 @@ priv fn real_main() -> i64 {
             if !valid || v < 0 || v > 65535 { usage("--binding-base must be in 0..65535") }
             base = u32(v)
         }
-        shader_bytes, fragment_bytes, reflection = shader_modules(ar.shader_stage[2..], ar.shader_name, ar.paired_fragment, ar.shader_watch, &decls, n_prelude, src.names[n_prelude], size, base, &shader_errors)
+        shader_bytes, fragment_bytes, reflection = shader_modules(ar.shader_stage[2..], ar.shader_name, ar.paired_fragment, ar.shader_watch, &decls, n_prelude, src.names[n_prelude], size, base, &shader_errors, ar.bindings)
         cx.errs.extend(shader_errors.items())
     }
     if report(&src.names, &cx.errs) {
@@ -1922,7 +1933,7 @@ priv fn real_main() -> i64 {
             }
         }
         if json && cx.errs.is_empty() { print("[]") }
-        if ar.reflect { print(reflection) }
+        if ar.reflect || ar.bindings != "" { print(reflection) }
         return 0
     }
     if ar.cmd == "check" {

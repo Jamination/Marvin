@@ -82,6 +82,7 @@ struct Gpu {
     physical: *u8
     device: *u8
     queue: *u8
+    timestamp_bits: u32
     family: u32             // graphics + compute (+ present) queue family
     props: VkPhysicalDeviceProperties
     memory: VkPhysicalDeviceMemoryProperties
@@ -247,6 +248,7 @@ fn gpu_pick_device(g: *Gpu, surface: u64) -> str {
             best_score = score
             g.physical = d
             g.family = u32(family)
+            g.timestamp_bits = families[family].timestampValidBits
             g.props = props
         }
     }
@@ -565,13 +567,20 @@ priv fn texture_upload(g: *Gpu, pool: u64, file: []u8, mips: bool) -> (GpuImage,
 
 // A shader module from SPIR-V bytes (copied into words: an embedded file need not be aligned).
 fn shader_module(g: *Gpu, spirv: []u8) -> u64 {
+    module := try_module(g, spirv)
+    assert module != 0, "vkCreateShaderModule failed"
+    return module
+}
+
+priv fn try_module(g: *Gpu, spirv: []u8) -> u64 {
+    if len(spirv) < 20 || len(spirv) % 4 != 0 { return 0 }
     words := alloc[u32](spirv.len / 4)
     memcopy(ptr(words), ptr(spirv), words.len * 4)
     info := vk_shader_module_create_info()
     info.codeSize = u64(words.len * 4)
     info.pCode = ptr(words)
     module: u64
-    gpu_check(vkCreateShaderModule(g.device, &info, nil, &module), "vkCreateShaderModule")
+    if words[0] != 0x07230203 || vkCreateShaderModule(g.device, &info, nil, &module) != VK_SUCCESS { return 0 }
     module
 }
 
@@ -584,13 +593,21 @@ fn gpu_pipeline(g: *Gpu, layout: u64, format: i32, stride: u32, attributes: []Vk
 }
 
 priv fn pipeline_formats(g: *Gpu, layout: u64, formats: []i32, stride: u32, attributes: []VkVertexInputAttributeDescription, vertex: []u8, fragment: []u8) -> u64 {
-    vert := shader_module(g, vertex)
+    result := try_pipeline(g, layout, formats, stride, attributes, vertex, fragment)
+    assert result != 0, "graphics pipeline creation failed"
+    return result
+}
+
+priv fn try_pipeline(g: *Gpu, layout: u64, formats: []i32, stride: u32, attributes: []VkVertexInputAttributeDescription, vertex: []u8, fragment: []u8) -> u64 {
+    vert := try_module(g, vertex)
+    if vert == 0 { return 0 }
     depth_only := len(formats) == 0
-    frag := if depth_only { u64(0) } else { shader_module(g, fragment) }
+    frag := if depth_only { u64(0) } else { try_module(g, fragment) }
     defer {
         vkDestroyShaderModule(g.device, vert, nil)
         if frag != 0 { vkDestroyShaderModule(g.device, frag, nil) }
     }
+    if !depth_only && frag == 0 { return 0 }
     pipeline: u64
     stages: [2]VkPipelineShaderStageCreateInfo
     stages[0] = vk_pipeline_shader_stage_create_info()
@@ -655,7 +672,7 @@ priv fn pipeline_formats(g: *Gpu, layout: u64, formats: []i32, stride: u32, attr
     info.pColorBlendState = &blend
     info.pDynamicState = &dynamic
     info.layout = layout
-    gpu_check(vkCreateGraphicsPipelines(g.device, 0, 1, &info, nil, &pipeline), "vkCreateGraphicsPipelines")
+    if vkCreateGraphicsPipelines(g.device, 0, 1, &info, nil, &pipeline) != VK_SUCCESS { return 0 }
 
     return pipeline
 }
@@ -1111,15 +1128,33 @@ fn gpu_compute_create(g: *Gpu, spirv: []u8, kinds: []i32) -> GpuCompute {
     info := vk_pipeline_layout_create_info()
     if c.bindings.layout != 0 { info.setLayoutCount = 1; info.pSetLayouts = &c.bindings.layout }
     gpu_check(vkCreatePipelineLayout(g.device, &info, nil, &c.layout), "vkCreatePipelineLayout")
+    c.pipeline = try_compute(g, c.layout, spirv)
+    assert c.pipeline != 0, "compute pipeline creation failed"
+    return c
+}
+
+fn gpu_compute_replace(g: *Gpu, c: *GpuCompute, spirv: []u8) -> bool {
+    if c.device != g.device || c.pipeline == 0 { return false }
+    candidate := try_compute(g, c.layout, spirv)
+    if candidate == 0 { return false }
+    gpu_check(vkDeviceWaitIdle(g.device), "vkDeviceWaitIdle")
+    vkDestroyPipeline(g.device, c.pipeline, nil)
+    c.pipeline = candidate
+    return true
+}
+
+priv fn try_compute(g: *Gpu, layout: u64, spirv: []u8) -> u64 {
+    pipeline: u64
     compute := vk_compute_pipeline_create_info()
     compute.stage = vk_pipeline_shader_stage_create_info()
     compute.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT
-    compute.stage.module = shader_module(g, spirv)
+    compute.stage.module = try_module(g, spirv)
+    if compute.stage.module == 0 { return 0 }
     compute.stage.pName = ptr("main")
-    compute.layout = c.layout
-    gpu_check(vkCreateComputePipelines(g.device, 0, 1, &compute, nil, &c.pipeline), "vkCreateComputePipelines")
+    compute.layout = layout
+    status := vkCreateComputePipelines(g.device, 0, 1, &compute, nil, &pipeline)
     vkDestroyShaderModule(g.device, compute.stage.module, nil)
-    return c
+    return if status == VK_SUCCESS { pipeline } else { 0 }
 }
 
 // Synchronous. Counts are workgroups, not individual invocations.
@@ -1164,6 +1199,10 @@ struct GpuBatch {
     fence: u64
     recording: bool
     pending: bool
+    query_pool: u64
+    query_capacity: u32
+    query_count: u32
+    query_names: []str
     slots: Vec[GpuBindings]
     used: i64
 }
@@ -1190,6 +1229,7 @@ fn gpu_batch_begin(b: *GpuBatch) -> bool {
     info := vk_command_buffer_begin_info()
     info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
     gpu_check(vkBeginCommandBuffer(b.cmd, &info), "vkBeginCommandBuffer")
+    b.query_count = 0
     b.used = 0
     b.recording = true
     return true
@@ -1198,6 +1238,7 @@ fn gpu_batch_begin(b: *GpuBatch) -> bool {
 fn gpu_batch_cancel(b: *GpuBatch) -> bool {
     if b == nil || !b.recording { return false }
     gpu_check(vkResetCommandPool(b.gpu.device, b.pool, 0), "vkResetCommandPool")
+    b.query_count = 0
     b.recording = false
     return true
 }
@@ -1329,7 +1370,22 @@ fn gpu_batch_destroy(b: *GpuBatch) {
     if b == nil || b.pool == 0 { return }
     if b.pending { gpu_batch_wait(b, GPU_FOREVER) }
     vkDestroyCommandPool(b.gpu.device, b.pool, nil)
+    if b.query_pool != 0 { vkDestroyQueryPool(b.gpu.device, b.query_pool, nil) }
     vkDestroyFence(b.gpu.device, b.fence, nil)
     for i in 0..b.slots.len { gpu_bindings_destroy(b.gpu, &b.slots[i]) }
     *b = GpuBatch{}
+}
+
+// Call between recordings. Already submitted work may still use the old pipeline.
+fn gpu_scene_replace(r: *GpuScene, vertex: []u8, fragment: []u8) -> bool {
+    formats := alloc[i32](len(r.targets))
+    for i, t in r.targets { formats[i] = t.format }
+    attrs := mesh_attributes()
+    g := &r.gpu
+    candidate := try_pipeline(g, r.pipeline_layout, formats, u32(sizeof[GpuVertex]()), attrs[..], vertex, fragment)
+    if candidate == 0 { return false }
+    gpu_check(vkDeviceWaitIdle(g.device), "vkDeviceWaitIdle")
+    vkDestroyPipeline(g.device, r.pipeline, nil)
+    r.pipeline = candidate
+    return true
 }

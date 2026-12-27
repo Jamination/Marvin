@@ -1,0 +1,123 @@
+// Generated layouts, reusable triangle meshes and live pipeline replacement.
+use std.rendergraph
+use std.os
+
+struct GpuLayout { kinds: []i32, reflection: str, base: u32 }
+struct GpuMaterial { scene: *GpuScene, layout: GpuLayout, resources: []GpuResource }
+struct GpuMesh { scene: *GpuScene, buffer: GpuBuffer, vertices: u32, low: vec3, high: vec3 }
+
+// Materials borrow their scene and resources. Rebinding affects future passes.
+fn gpu_material(scene: *GpuScene, layout: GpuLayout, resources: []GpuResource) -> (GpuMaterial, str) {
+    if scene == nil || scene.pipeline == 0 || len(layout.kinds) != len(scene.bindings.kinds) || len(resources) != len(layout.kinds) {
+        return (GpuMaterial{}, "material layout does not match scene")
+    }
+    copy := alloc[GpuResource](len(resources))
+    for i, r in resources {
+        if r.handle == 0 || r.kind != layout.kinds[i] || r.kind != scene.bindings.kinds[i] {
+            return (GpuMaterial{}, fmt("invalid material binding ", i))
+        }
+        copy[i] = r
+    }
+    return (GpuMaterial{scene, layout, copy}, "")
+}
+
+// Expand optional indices once at upload so direct and indirect draws share
+// the same triangle-list ABI. Bounds are in object space.
+fn gpu_mesh_create(scene: *GpuScene, vertices: []GpuVertex, indices: []u32) -> (GpuMesh, str) {
+    count := if len(indices) > 0 { len(indices) } else { len(vertices) }
+    if scene == nil || scene.pipeline == 0 || count == 0 || count % 3 != 0 || count > 0xffffffff {
+        return (GpuMesh{}, "expected a nonempty triangle list and live scene")
+    }
+    m := mark()
+    defer { release(m) }
+    data := vertices
+    if len(indices) > 0 {
+        data = alloc[GpuVertex](count)
+        for i, index in indices {
+            if i64(index) >= len(vertices) { return (GpuMesh{}, fmt("invalid mesh index at ", i)) }
+            data[i] = vertices[index]
+        }
+    }
+    low := data[0].position.xyz
+    high := low
+    for v in data {
+        low = min(low, v.position.xyz)
+        high = max(high, v.position.xyz)
+    }
+    return (GpuMesh{scene, gpu_mesh(scene, data), u32(count), low, high}, "")
+}
+
+fn gpu_mesh_destroy(mesh: *GpuMesh) {
+    if mesh.scene != nil { buffer_destroy(&mesh.scene.gpu, &mesh.buffer) }
+    *mesh = GpuMesh{}
+}
+
+fn gpu_material_pass(name: str, material: *GpuMaterial, mesh: *GpuMesh, transform: mat4) -> GpuPass {
+    if material.scene == nil || material.scene != mesh.scene { return GpuPass{name: name, kind: DrawPass} }
+    return GpuPass{name: name, kind: DrawPass, scene: material.scene, mesh: &mesh.buffer,
+        ranges: []GpuRange{GpuRange{0, mesh.vertices}}, transform: transform, resources: material.resources}
+}
+
+struct GpuWatch {
+    compiler: str
+    path: str
+    vertex: str
+    fragment: str
+    compute: str
+    workgroup: str
+    checked: bool
+    modified: i64
+}
+
+// Poll between recordings. Record the attempted timestamp even on failure
+// to avoid reissuing the same diagnostics every frame.
+fn gpu_reload(w: *GpuWatch, material: *GpuMaterial) -> (bool, str) {
+    if material.scene == nil || w.compute != "" { return (false, "expected a graphics material") }
+    return reload_pipeline(w, &material.scene.gpu, material.scene, nil, material.layout)
+}
+
+fn gpu_reload_compute(w: *GpuWatch, g: *Gpu, kernel: *GpuCompute, layout: GpuLayout) -> (bool, str) {
+    if kernel.device != g.device || kernel.pipeline == 0 || w.compute == "" || len(layout.kinds) != len(kernel.bindings.kinds) {
+        return (false, "expected a matching compute pipeline")
+    }
+    for i, k in layout.kinds { if kernel.bindings.kinds[i] != k { return (false, "compute layout mismatch") } }
+    return reload_pipeline(w, g, nil, kernel, layout)
+}
+
+priv fn reload_pipeline(w: *GpuWatch, g: *Gpu, scene: *GpuScene, kernel: *GpuCompute, layout: GpuLayout) -> (bool, str) {
+    stamp := modified_time(w.path)
+    if w.checked && stamp == w.modified { return (false, "") }
+    w.checked = true
+    w.modified = stamp
+    if stamp == 0 { return (false, fmt("missing shader ", w.path)) }
+    dir := path_join(temp_dir(), fmt("marvin_shader_", process_id(), "_", time_ns()))
+    if is_dir(dir) || !make_dir(dir, 448) { return (false, "cannot create shader scratch directory") }
+    prefix := path_join(dir, "candidate")
+    vert := fmt(prefix, ".vert.spv")
+    frag := fmt(prefix, ".frag.spv")
+    defer {
+        remove_file(vert)
+        remove_file(frag)
+        remove_file(prefix)
+        remove_dir(dir)
+    }
+    argv := vec[str]()
+    argv.extend([]str{w.compiler, "shader", w.path, "--reflect", "--binding-base", fmt(layout.base), "-o", prefix})
+    if kernel == nil { argv.extend([]str{"--vertex", w.vertex, "--fragment", w.fragment}) }
+    else {
+        argv.extend([]str{"--compute", w.compute})
+        if w.workgroup != "" { argv.extend([]str{"--workgroup", w.workgroup}) }
+    }
+    reflection, errors, status := run_capture_split(argv.items())
+    if status != 0 { return (false, fmt("shader compiler exited ", status, " ", errors)) }
+    if trim(reflection) != layout.reflection { return (false, "shader interface changed; regenerate bindings and rebuild") }
+    if kernel != nil {
+        code, ok := read_file(prefix)
+        if !ok || !gpu_compute_replace(g, kernel, code) { return (false, "compute replacement failed") }
+    } else {
+        v, vok := read_file(vert)
+        f, fok := read_file(frag)
+        if !vok || !fok || !gpu_scene_replace(scene, v, f) { return (false, "graphics replacement failed") }
+    }
+    return (true, "")
+}
