@@ -1,0 +1,19 @@
+use std.shader
+
+const STEP_SIZE: f32 = 0.25
+fn bounce(x: f32) -> f32 {
+    return if x > 1.0 { 2.0 - x } else { x }
+}
+
+fn advance(id: ShaderInvocation, particles: []vec4, output: []vec4) {
+    i := id.x
+    if i >= u32(len(particles)) || i >= u32(len(output)) { return }
+    p := particles[i]
+    x := p.x
+    for _step in 0..4 {
+        x += p.z * STEP_SIZE
+    }
+    p.x = bounce(x)
+    p.y += p.w
+    output[i] = p
+}

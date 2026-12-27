@@ -1,0 +1,34 @@
+// A deliberately tiny RGBA8 image. Resize the window or use F11 to see
+// nearest-neighbour scaling, aspect preservation and black borders.
+use std.gfx
+use std.time
+
+fn main() {
+    w, opened := window_open(WindowDesc{title: "Marvin framebuffer", width: 960, height: 540, resizable: true})
+    if !opened { return }
+    defer { w.close() }
+    gpu := gfx_open(w, 160, 90)
+    defer { gfx_close(gpu) }
+    if gpu != nil { print(gpu.device_name) }
+    pixels := alloc[u8](160 * 90 * 4)
+    for y in 0..90 {
+        for x in 0..160 {
+            i := (y * 160 + x) * 4
+            pixels[i] = u8(255 * x / 159)
+            pixels[i + 1] = u8(255 * y / 89)
+            pixels[i + 2] = if (x / 10 + y / 10) % 2 == 0 { 64 } else { 128 }
+            pixels[i + 3] = 255
+        }
+    }
+    while !w.closing {
+        w.poll()
+        if w.closing || key_pressed(&w.input, KEY_ESCAPE) { break }
+        if key_pressed(&w.input, KEY_F11) { w.set_fullscreen(!w.fullscreen) }
+        if gpu != nil && !gfx_present(gpu, pixels) {
+            gfx_close(gpu)
+            gpu = nil
+        }
+        if gpu == nil { w.present(pixels, 160, 90) }
+        sleep_ns(16666667)
+    }
+}

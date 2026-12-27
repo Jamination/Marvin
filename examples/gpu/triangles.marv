@@ -1,0 +1,30 @@
+// Two overlapping triangles drawn with a Marvin vertex and fragment shader.
+use std.gpu
+
+fn main() -> i64 {
+    scene, problem := gpu_scene_open(256, 256, embed("vertex.spv"), embed("fragment.spv"), true)
+    if problem != "" { print(problem); return 77 }
+    defer { gpu_scene_close(scene) }
+    verts: [6]GpuVertex
+    for i in 0..2 {
+        z := if i == 0 { 0.25 } else { 0.75 }
+        c := if i == 0 { vec4(1, 0, 0, 1) } else { vec4(0, 0, 1, 1) }
+        x := if i == 0 { -0.2 } else { 0.2 }
+        verts[i * 3] = GpuVertex{vec4(x - 0.6, 0.7, z, 1.0), c}
+        verts[i * 3 + 1] = GpuVertex{vec4(x, -0.7, z, 1.0), c}
+        verts[i * 3 + 2] = GpuVertex{vec4(x + 0.6, 0.7, z, 1.0), c}
+    }
+    mesh := gpu_mesh(scene, verts[..])
+    defer { buffer_destroy(&scene.gpu, &mesh) }
+    image := image_new(256, 256, 4)
+    spans := []GpuRange{GpuRange{0, 3}, GpuRange{3, 3}}
+    assert (!gpu_draw(scene, &mesh, []GpuRange{GpuRange{3, 6}}, mat4_identity(), image.pix))
+    assert (gpu_draw(scene, &mesh, spans, mat4_identity(), image.pix))
+    assert (image.pix[4 * (128 * 256 + 128)] == 255)
+    assert (image.pix[4 * (128 * 256 + 180) + 2] == 255)
+    assert (gpu_draw(scene, &mesh, spans, translate(vec3(0.6, 0, 0)), image.pix))
+    assert (image.pix[4 * (128 * 256 + 128)] == 0)
+    assert (debug_stats.errors == 0 && debug_stats.warnings == 0)
+    print("mesh, depth, transform and readback ok")
+    return 0
+}

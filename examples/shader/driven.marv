@@ -1,0 +1,123 @@
+// Depth prepass -> tile depths -> visibility -> indirect MRT -> tone mapping.
+use std.rendergraph
+
+const HOST = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+
+fn main() -> i64 {
+    formats := []i32{VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R8G8B8A8_UNORM}
+    scene, err := gpu_scene_open_targets(32, 16, embed("geometry.vert.spv"), embed("geometry.frag.spv"), true, []i32{}, formats)
+    if err != "" { print(err); return 77 }
+    defer { gpu_scene_close(scene) }
+    g := &scene.gpu
+    depth, problem := gpu_shadow_create(scene, 32, 16, embed("occluder.vert.spv"))
+    assert problem == "", problem
+    defer { gpu_shadow_destroy(&depth) }
+    tiles, issue := gpu_float_image_create(g, scene.pool, 4, 2)
+    assert issue == "", issue
+    defer { image_destroy(g, &tiles) }
+    final_image, failure := gpu_storage_image_create(g, scene.pool, 32, 16)
+    assert failure == "", failure
+    defer { image_destroy(g, &final_image) }
+    uniform := VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+    storage := VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+    rgba := VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
+    reduce := gpu_compute_create(g, embed("reduce.comp.spv"), []i32{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, uniform, GPU_FLOAT_IMAGE})
+    defer { gpu_compute_destroy(g, &reduce) }
+    cull := gpu_compute_create(g, embed("cull.comp.spv"), []i32{storage, uniform, uniform, GPU_FLOAT_IMAGE, storage})
+    defer { gpu_compute_destroy(g, &cull) }
+    resolve := gpu_compute_create(g, embed("resolve.comp.spv"), []i32{GPU_FLOAT_IMAGE, rgba, rgba})
+    defer { gpu_compute_destroy(g, &resolve) }
+    // A wall covers the left half, then three candidate triangles.
+    verts := vec[GpuVertex]()
+    for p in []vec2{vec2(-1, -1), vec2(0, -1), vec2(0, 1), vec2(-1, -1), vec2(0, 1), vec2(-1, 1)} {
+        verts.push(GpuVertex{vec4(p, 0.2, 1), vec4(0)})
+    }
+    bounds := buffer_create(g, 3 * 32, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, HOST)
+    defer { buffer_destroy(g, &bounds) }
+    boxes := mkslice[vec4](cast[*vec4](bounds.mapped), 6)
+    commands := buffer_create(g, 3 * 16, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, HOST)
+    defer { buffer_destroy(g, &commands) }
+    draws := mkslice[VkDrawIndirectCommand](cast[*VkDrawIndirectCommand](commands.mapped), 3)
+    for i in 0..3 {
+        x := f32(i) - 0.75
+        boxes[2 * i] = vec4(x - 0.2, -0.8, 0.6, 1)
+        boxes[2 * i + 1] = vec4(x + 0.2, 0.8, 0.6, 1)
+        draws[i] = VkDrawIndirectCommand{3, 1, u32(len(verts)), 0}
+        for point in []vec2{vec2(x - 0.2, -0.8), vec2(x + 0.2, -0.8), vec2(x, 0.8)} {
+            verts.push(GpuVertex{vec4(point, 0.6, 1), vec4(1, 0.25, 0, 1)})
+        }
+    }
+    mesh := gpu_mesh(scene, verts.items())
+    defer { buffer_destroy(g, &mesh) }
+    camera := buffer_create(g, 64, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, HOST)
+    defer { buffer_destroy(g, &camera) }
+    extent := buffer_create(g, 16, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, HOST)
+    defer { buffer_destroy(g, &extent) }
+    matrix := mat4_identity()
+    dims := vec4(32, 16, 0, 0)
+    memcopy(camera.mapped, cast[*u8](&matrix), 64)
+    memcopy(extent.mapped, cast[*u8](&dims), 16)
+    pixels := buffer_create(g, gpu_image_bytes(&final_image), VK_BUFFER_USAGE_TRANSFER_DST_BIT, HOST)
+    defer { buffer_destroy(g, &pixels) }
+    batch := gpu_batch_create(g)
+    defer { gpu_batch_destroy(batch) }
+
+    // Register consumers first. Dependencies come from resource identities.
+    graph := GpuGraph{}
+    gpu_graph_add(&graph, GpuPass{name: "read", kind: ReadbackPass, image: &final_image, destination: &pixels})
+    gpu_graph_add(&graph, GpuPass{name: "tone", kind: ComputePass, kernel: &resolve, groups: [3]u32{4, 2, 1}, writes: []i64{2},
+        resources: []GpuResource{gpu_storage_image(&scene.targets[0]), gpu_storage_image(&scene.targets[1]), gpu_storage_image(&final_image)}})
+    gpu_graph_add(&graph, GpuPass{name: "draw", kind: DrawPass, scene: scene, mesh: &mesh, indirect: &commands, count: 3, transform: matrix, destination: &scene.readback})
+    assert (gpu_graph_cull(&graph, "cull", &reduce, &cull, &depth, &tiles, &extent, &camera, &bounds, &commands, 4) != "")
+    assert (gpu_graph_cull(&graph, "cull", &reduce, &cull, &depth, &tiles, &extent, &camera, &bounds, &commands, 3) == "")
+    gpu_graph_add(&graph, GpuPass{name: "depth", kind: DepthPass, shadow: &depth, mesh: &mesh, ranges: []GpuRange{GpuRange{0, 6}}, transform: matrix})
+    for pass in 0..2 {
+        // On replay move the first box across the near plane. Keep it visible
+        // conservatively even though this test mesh is still behind the wall.
+        if pass == 1 { boxes[0].z = -0.1 }
+        msg := gpu_graph_record(&graph, batch)
+        assert msg == "", msg
+        expected_order := []str{"depth", "cull.depth_tiles", "cull", "draw", "tone", "read"}
+        for i in 0..6 { assert (graph.passes[graph.order[i]].name == expected_order[i]) }
+        assert (gpu_batch_submit(batch))
+        assert (gpu_batch_wait(batch, GPU_FOREVER))
+        assert (draws[0].instanceCount == u32(pass) && draws[1].instanceCount == 1 && draws[2].instanceCount == 0)
+        hdr := mkslice[vec4](cast[*vec4](scene.readback.mapped), 512)
+        assert (hdr[8 * 32 + 20].r == 4.0 && hdr[8 * 32 + 20].g == 1.0)
+        assert (hdr[8 * 32 + 4].r == f32(pass) * 4.0)
+        bytes := mkslice[u8](pixels.mapped, 2048)
+        assert (bytes[4 * (8 * 32 + 20)] == 204 && abs(i64(bytes[4 * (8 * 32 + 20) + 1]) - 128) <= 1)
+    }
+    // Compare two explicit instances to the two visible indirect commands.
+    expected := alloc[u8](8192)
+    memcopy(ptr(expected), scene.readback.mapped, 8192)
+    assert (gpu_batch_begin(batch))
+    assert (!gpu_record_indirect(batch, scene, &mesh, &commands, 2, 1, matrix, []GpuResource{}, nil))
+    assert (!gpu_record_indirect(batch, scene, &mesh, &commands, 16, 3, matrix, []GpuResource{}, nil))
+    assert (!gpu_record_draw(batch, scene, &mesh, []GpuRange{}, matrix, []GpuResource{}, &pixels))
+    assert (gpu_record_instances(batch, scene, &mesh, []GpuRange{GpuRange{6, 3}}, 2, matrix, []GpuResource{}, &scene.readback))
+    assert (gpu_batch_submit(batch))
+    assert (gpu_batch_wait(batch, GPU_FOREVER))
+    assert (cast[str](expected) == cast[str](mkslice[u8](scene.readback.mapped, 8192)))
+    // A cycle, overlapping writers and a rejected pass must all leave the
+    // batch reusable without submitting partial work.
+    bad := GpuGraph{}
+    a := gpu_storage_image(&final_image)
+    b := gpu_storage_image(&scene.targets[1])
+    gpu_graph_add(&bad, GpuPass{name: "a", kind: ComputePass, kernel: &resolve, groups: [3]u32{1, 1, 1}, resources: []GpuResource{a, b}, writes: []i64{1}})
+    gpu_graph_add(&bad, GpuPass{name: "b", kind: ComputePass, kernel: &resolve, groups: [3]u32{1, 1, 1}, resources: []GpuResource{b, a}, writes: []i64{1}})
+    assert (find(gpu_graph_record(&bad, batch), "cycle") >= 0)
+    bad.passes[1].writes[0] = 0
+    assert (find(gpu_graph_compile(&bad), "multiple writers") >= 0)
+    bad = GpuGraph{}
+    gpu_graph_add(&bad, GpuPass{name: "feedback", kind: DrawPass, scene: scene, mesh: &mesh, resources: []GpuResource{gpu_sampled(&scene.targets[1])}})
+    assert (find(gpu_graph_compile(&bad), "both input and output") >= 0)
+    bad = GpuGraph{}
+    gpu_graph_add(&bad, GpuPass{name: "bad", kind: ComputePass, kernel: &resolve, groups: [3]u32{1, 1, 1}})
+    assert (gpu_graph_record(&bad, batch) != "")
+    assert (gpu_batch_begin(batch))
+    assert (gpu_batch_cancel(batch))
+    assert (debug_stats.errors == 0 && debug_stats.warnings == 0)
+    print("depth culling, indirect instances, HDR attachments and render graph verified")
+    return 0
+}

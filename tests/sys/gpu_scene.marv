@@ -1,0 +1,2 @@
+// Exercise the same mesh program as the standalone example.
+use "../../examples/gpu/triangles.marv"

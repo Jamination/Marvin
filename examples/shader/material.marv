@@ -1,0 +1,22 @@
+use std.shader
+
+fn vertex(position: vec4, coords: vec4, camera: ShaderUniform[mat4]) -> (vec4, vec2) {
+    return (camera.value * position, coords.xy)
+}
+
+fn shade(rgb: vec3, factor: f32) -> vec3 {
+    c := rgb
+    if factor < 0.5 {
+        c *= 0.5
+    } else {
+        c = lerp(c, vec3(1.0), 0.25)
+    }
+    return clamp(c, vec3(0.0), vec3(1.0))
+}
+
+fn fragment(uv: vec2, albedo: ShaderTexture, tint: ShaderUniform[vec4]) -> vec4 {
+    texel := sample_2d(albedo, uv)
+    if texel.a < 0.1 { return vec4(0.0) }
+    light := saturate(dot(normalize(vec3(uv, 1.0)), vec3(0.0, 0.0, 1.0)))
+    return vec4(shade(texel.rgb, light) * tint.value.rgb, texel.a)
+}

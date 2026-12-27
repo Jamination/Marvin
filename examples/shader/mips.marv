@@ -1,0 +1,9 @@
+use std.shader
+fn vertex(p: vec4, coords: vec4) -> (vec4, vec2) { return (p, coords.xy) }
+fn fragment(uv: vec2, tex: ShaderMipTexture) -> vec4 {
+    base := sample_lod(tex, uv, 0.0)
+    last := sample_lod(tex, uv, 20.0)
+    blended := sample_lod(tex, uv, 0.5)
+    selected := sample_auto(tex, uv * 16.0)
+    return vec4(base.x, last.x, blended.x, selected.x)
+}

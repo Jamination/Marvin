@@ -1,0 +1,42 @@
+use std.shader
+
+fn vertex(position: vec4, coords: vec4, transform: mat4) -> (vec4, vec2) {
+    return (transform * position, coords.xy)
+}
+
+fn light_vertex(position: vec4, _coords: vec4, light: mat4) -> vec4 { return light * position }
+
+fn footprint(uv: vec2) -> vec2 { return fwidth(uv) }
+
+// Display the comparison and derivatives in separate channels for readback.
+fn inspect(uv: vec2, shadow: ShaderShadow) -> vec4 {
+    visible := sample_shadow(shadow, uv, 0.5)
+    dx := ddx(uv.x)
+    dy := ddy(uv).y
+    size := footprint(uv)
+    return vec4(visible, dx * 8.0, dy * 4.0, (size.x + size.y) * 4.0)
+}
+
+// Material example for a directional light. The two matrices transform the
+// same world position into Vulkan clip space. Set params.xy to inverse map
+// dimensions, params.z to constant bias and params.w to slope bias.
+fn project(position: vec4, colour: vec4, light: ShaderUniform[mat4], camera: mat4) -> (vec4, vec4, vec4) {
+    return (camera * position, light.value * position, colour)
+}
+
+fn shade_shadow(clip: vec4, colour: vec4, shadow: ShaderShadow, params: ShaderUniform[vec4]) -> vec4 {
+    config := params.value
+    ndc := clip.xyz / max(clip.w, 0.00001)
+    bias := config.z + config.w * fwidth(ndc.z)
+    uv := ndc.xy * 0.5 + 0.5
+    if clip.w <= 0.0 || ndc.z < 0.0 || ndc.z > 1.0 { return colour }
+    if uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 { return colour }
+
+    // Four comparison taps soften the edge. Keep 20% ambient light.
+    z := ndc.z - bias
+    d := config.xy * 0.5
+    other := vec2(d.x, -d.y)
+    light := sample_shadow(shadow, uv - d, z) + sample_shadow(shadow, uv + d, z)
+    light += sample_shadow(shadow, uv - other, z) + sample_shadow(shadow, uv + other, z)
+    return vec4(colour.rgb * (0.2 + 0.2 * light), colour.a)
+}

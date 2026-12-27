@@ -1,0 +1,129 @@
+// Record image processing and mipmapped drawing without waiting between passes.
+use std.gpu
+
+const BATCH_HOST = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+
+fn check_images(r: *GpuScene) {
+    g := &r.gpu
+    a, problem := gpu_storage_image_create(g, r.pool, 17, 9)
+    assert problem == "", problem
+    defer { image_destroy(g, &a) }
+    b, err := gpu_storage_image_create(g, r.pool, 17, 9)
+    assert err == "", err
+    defer { image_destroy(g, &b) }
+    counts := buffer_create(g, 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, BATCH_HOST)
+    defer { buffer_destroy(g, &counts) }
+    values := mkslice[u32](cast[*u32](counts.mapped), 4)
+    pixels := buffer_create(g, 17 * 9 * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, BATCH_HOST)
+    defer { buffer_destroy(g, &pixels) }
+    reverse := buffer_create(g, 17 * 9 * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, BATCH_HOST)
+    defer { buffer_destroy(g, &reverse) }
+    image := VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
+    paint := gpu_compute_create(g, embed("paint.comp.spv"), []i32{image, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER})
+    defer { gpu_compute_destroy(g, &paint) }
+    invert := gpu_compute_create(g, embed("invert.comp.spv"), []i32{image, image})
+    defer { gpu_compute_destroy(g, &invert) }
+    batch := gpu_batch_create(g)
+    defer { gpu_batch_destroy(batch) }
+    assert (!gpu_batch_submit(batch))
+    assert (gpu_batch_begin(batch))
+    assert (!gpu_batch_begin(batch))
+    assert (!gpu_batch_poll(batch))
+    assert (gpu_batch_cancel(batch))
+    for _repeat in 0..3 {
+        for i in 0..4 { values[i] = 0 }
+        assert (gpu_batch_begin(batch))
+        assert (!gpu_record_dispatch(batch, &paint, []GpuResource{}, 3, 2, 1))
+        assert (!gpu_record_readback(batch, &a, &counts))
+        assert (gpu_record_dispatch(batch, &paint, []GpuResource{gpu_storage_image(&a), gpu_storage(&counts)}, 3, 2, 1))
+        assert (gpu_record_dispatch(batch, &invert, []GpuResource{gpu_storage_image(&a), gpu_storage_image(&b)}, 3, 2, 1))
+        assert (gpu_record_dispatch(batch, &invert, []GpuResource{gpu_storage_image(&b), gpu_storage_image(&a)}, 3, 2, 1))
+        assert (gpu_record_readback(batch, &a, &pixels))
+        assert (gpu_record_readback(batch, &b, &reverse))
+        assert (gpu_batch_submit(batch))
+        assert (!gpu_batch_begin(batch))
+        assert (!gpu_batch_cancel(batch))
+        assert (!gpu_batch_submit(batch))
+        if !gpu_batch_poll(batch) { assert (gpu_batch_wait(batch, GPU_FOREVER)) }
+        assert (gpu_batch_poll(batch))
+        assert (values[0] == 153 && values[1] == 1 && values[2] == 1 && values[3] == 5)
+        src := mkslice[u8](pixels.mapped, 17 * 9 * 4)
+        dst := mkslice[u8](reverse.mapped, 17 * 9 * 4)
+        for i in 0..153 {
+            assert (abs(i64(src[i * 4]) - (i % 17) * 255 / 16) <= 1)
+            assert (abs(i64(src[i * 4 + 1]) - (i / 17) * 255 / 8) <= 1)
+            assert (src[i * 4 + 2] == 64 && src[i * 4 + 3] == 255 && dst[i * 4 + 3] == 255)
+            for j in 0..3 { assert (i64(src[i * 4 + j]) + i64(dst[i * 4 + j]) == 255) }
+        }
+    }
+}
+
+fn main() -> i64 {
+    r, err := gpu_scene_open(8, 4, embed("mips.vert.spv"), embed("mips.frag.spv"), true, []i32{GPU_MIP_SAMPLER})
+    if err != "" { print(err); return 77 }
+    defer { gpu_scene_close(r) }
+    check_images(r)
+    check_atomics(r)
+    g := &r.gpu
+    for w in []i64{1, 7} {
+        tiny, issue := texture_load_mips(g, r.pool, png_encode(image_new(w, 1, 4)))
+        assert issue == "", issue
+        assert (tiny.levels == if w == 1 { 1 } else { 3 })
+        image_destroy(g, &tiny)
+    }
+    img := image_new(8, 4, 4)
+    for i in 0..32 {
+        img.pix[i * 4] = u8((i % 2) * 255)
+        img.pix[i * 4 + 3] = 255
+    }
+    tex, problem := texture_load_mips(g, r.pool, png_encode(img))
+    assert problem == "" && tex.levels == 4, problem
+    defer { image_destroy(g, &tex) }
+    mesh := gpu_mesh(r, []GpuVertex{
+        GpuVertex{vec4(-1, -1, 0.5, 1), vec4(0, 0, 0, 0)},
+        GpuVertex{vec4(3, -1, 0.5, 1), vec4(2, 0, 0, 0)},
+        GpuVertex{vec4(-1, 3, 0.5, 1), vec4(0, 2, 0, 0)},
+    })
+    defer { buffer_destroy(g, &mesh) }
+    spans := []GpuRange{GpuRange{0, 3}}
+    batches: [2]*GpuBatch
+    buffers: [2]GpuBuffer
+    for i in 0..2 {
+        batches[i] = gpu_batch_create(g)
+        buffers[i] = buffer_create(g, 128, VK_BUFFER_USAGE_TRANSFER_DST_BIT, BATCH_HOST)
+        assert (gpu_batch_begin(batches[i]))
+        assert (!gpu_record_draw(batches[i], r, &mesh, spans, mat4_identity(), []GpuResource{gpu_sampled(&tex)}, nil))
+        assert (gpu_record_draw(batches[i], r, &mesh, spans, mat4_identity(), []GpuResource{gpu_mipmapped(&tex)}, &buffers[i]))
+        assert (gpu_batch_submit(batches[i]))
+    }
+    for j in 0..2 {
+        assert (gpu_batch_wait(batches[j], GPU_FOREVER))
+        pix := mkslice[u8](buffers[j].mapped, 128)
+        for i in 0..32 {
+            assert (i64(pix[i * 4]) == (i % 2) * 255)
+            assert (abs(i64(pix[i * 4 + 1]) - 128) <= 1)
+            assert (abs(i64(pix[i * 4 + 2]) - (64 + (i % 2) * 128)) <= 1)
+            assert (abs(i64(pix[i * 4 + 3]) - 128) <= 1)
+        }
+        gpu_batch_destroy(batches[j])
+        buffer_destroy(g, &buffers[j])
+    }
+    assert (debug_stats.errors == 0 && debug_stats.warnings == 0)
+    print("atomic counts, storage images, mip levels and asynchronous batches verified")
+    return 0
+}
+
+fn check_atomics(r: *GpuScene) {
+    g := &r.gpu
+    data := buffer_create(g, 36, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, BATCH_HOST)
+    defer { buffer_destroy(g, &data) }
+    kernel := gpu_compute_create(g, embed("atomic.comp.spv"), []i32{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER})
+    defer { gpu_compute_destroy(g, &kernel) }
+    values := mkslice[u32](cast[*u32](data.mapped), 9)
+    values[8] = 42
+    limited := gpu_storage(&data)
+    limited.size = 32
+    assert (gpu_dispatch(g, r.pool, &kernel, []GpuResource{limited}, 1, 1, 1))
+    expected := []u32{6, 7, 12, 8, 11, 10, 0, 0, 42}
+    for i in 0..9 { assert (values[i] == expected[i]) }
+}

@@ -1,0 +1,16 @@
+use std.shader
+
+// Launch 128 lanes against three inputs and five outputs. Out-of-range
+// GPU reads return zero and out-of-range GPU writes have no effect.
+fn probe(id: ShaderInvocation, input: []u32, output: []u32) {
+    i := id.x
+    n: u32
+    total := input[i]
+    while n < 8 && i < 128 {
+        n += 1
+        if n == 2 { continue }
+        if n == 5 { break }
+        total += n
+    }
+    output[i] = total + (i / input[i])
+}

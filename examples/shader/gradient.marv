@@ -1,0 +1,10 @@
+// Ordinary Marvin functions, also compiled for Vulkan by marvin shader.
+// Parameters correspond to vertex attributes or interpolated fragment inputs.
+fn vertex(position: vec2, uv: vec2) -> (vec4, vec2) {
+    return (vec4(position * 2.0, 0.5, 1.0), uv)
+}
+
+fn fragment(uv: vec2) -> vec4 {
+    color := vec3(uv.x, 1.0 - uv.y, uv.y)
+    return vec4(color * 0.8 + 0.1, 1.0)
+}

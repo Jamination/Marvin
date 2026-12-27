@@ -1,0 +1,55 @@
+// Read the actual X11 drawable on a private display. Four colours catch
+// flips and swapped channels. Resize to test both directions of letterboxing.
+use std.gfx
+
+extern "libX11.so.6" fn XGetImage(d: *u8, id: u64, x: i32, y: i32, width: u32, height: u32, mask: u64, format: i32) -> *u8
+extern "libX11.so.6" fn XGetPixel(image: *u8, x: i32, y: i32) -> u64
+extern "libX11.so.6" fn XDestroyImage(image: *u8) -> i32
+
+fn sample(w: *Window, x: i32, y: i32) -> u64 {
+    image := XGetImage(w.x11_display(), w.x11_window(), x, y, 1, 1, 0xffffffff, 2)
+    assert (image != nil)
+    pixel := XGetPixel(image, 0, 0) & 0xffffff
+    XDestroyImage(image)
+    return pixel
+}
+
+fn check_frame(w: *Window, g: *GfxPresenter, width: i64, height: i64) {
+    pixels := [4]u32{0xff0000ff, 0xff00ff00, 0xffff0000, 0xffffffff}
+    XResizeWindow(w.x11_display(), w.x11_window(), u32(width), u32(height))
+    XFlush(w.x11_display())
+    for i in 0..200 {
+        w.poll()
+        assert (gfx_present(g, cast[[]u8](pixels[..])))
+        sleep_ns(10000000)
+        if w.width != width || w.height != height || i < 5 { continue }
+        x, y, rw, rh := fit_rect(width, height, 2, 2)
+        if sample(w, i32(x + 2), i32(y + 2)) != 0xff0000 { continue }
+        assert (sample(w, i32(x + rw - 3), i32(y + 2)) == 0x00ff00)
+        assert (sample(w, i32(x + 2), i32(y + rh - 3)) == 0x0000ff)
+        assert (sample(w, i32(x + rw - 3), i32(y + rh - 3)) == 0xffffff)
+        assert (sample(w, 1, 1) == 0)
+        assert (sample(w, i32(width - 2), i32(height - 2)) == 0)
+        return
+    }
+    panic("no correctly scaled frame after resize")
+}
+
+fn main() -> i64 {
+    display := from_cstr(getenv(ptr("MARVIN_TEST_DISPLAY")))
+    if display == "" { return 77 }
+    w, ok := window_open(WindowDesc{title: "Marvin GPU test", width: 320, height: 240, resizable: true, display: display})
+    if !ok { return 77 }
+    defer { w.close() }
+    assert (gfx_open(w, 0, 2) == nil)
+    g := gfx_open(w, 2, 2)
+    if g == nil { return 77 }
+    assert (!gfx_present(g, []u8{0}))
+    check_frame(w, g, 320, 240)
+    check_frame(w, g, 240, 321)
+    gfx_close(g)
+    gfx_close(g)
+    assert (!gfx_present(g, []u8{}))
+    print("RGBA, resize and black bars ok")
+    return 0
+}

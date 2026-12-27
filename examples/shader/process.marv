@@ -1,0 +1,40 @@
+use std.shader
+
+// One workgroup per block. Count all invocations that fall inside the image.
+fn paint(id: ShaderInvocation, target: ShaderStorageImage, counts: []u32) {
+    totals := shared_u32()
+    lane := local_index()
+    if lane == 0 { atomic_store(&totals[0], 0) }
+    workgroup_barrier()
+    x := id.x
+    y := id.y
+    if x < image_width(target) && y < image_height(target) {
+        atomic_add(&totals[0], 1)
+    }
+    image_write(target, x, y, vec4(f32(x) / 16.0, f32(y) / 8.0, 0.25, 1.0))
+    workgroup_barrier()
+    if lane == 0 {
+        atomic_add(&counts[0], atomic_load(&totals[0]))
+        previous, first := atomic_cas(&counts[1], 0, 1)
+        if first { atomic_add(&counts[2], 1) }
+        atomic_add(&counts[3], previous)
+    }
+}
+
+fn invert(id: ShaderInvocation, source: ShaderStorageImage, dest: ShaderStorageImage) {
+    c := image_read(source, id.x, id.y)
+    image_write(dest, id.x, id.y, vec4(1.0 - c.rgb, c.a))
+}
+
+// One lane is enough to check precise old values and the bounds guards.
+fn atomic_probe(data: []u32) {
+    atomic_store(&data[0], 7)
+    data[1] = atomic_swap(&data[0], 12)
+    data[2] = atomic_and(&data[0], 10)
+    data[3] = atomic_or(&data[0], 3)
+    data[4] = atomic_xor(&data[0], 1)
+    data[5] = atomic_sub(&data[0], 4)
+    old, ok := atomic_cas(&data[50], 0, 99)
+    data[6] = if ok { 100 } else { old }
+    data[7] = atomic_add(&data[8], 1)
+}

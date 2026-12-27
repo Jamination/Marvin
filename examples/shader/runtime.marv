@@ -1,0 +1,219 @@
+// Compare the same Marvin functions on the CPU and a Vulkan device.
+use std.gpu
+use "material.marv"
+use "particles.marv"
+
+const HOST_FLAGS = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+
+fn check_compute(r: *GpuScene) {
+    g := &r.gpu
+    kernel := gpu_compute_create(g, embed("particles.comp.spv"), []i32{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER})
+    defer { gpu_compute_destroy(g, &kernel) }
+    input := buffer_create(g, 67 * 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, HOST_FLAGS)
+    defer { buffer_destroy(g, &input) }
+    output := buffer_create(g, 67 * 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, HOST_FLAGS)
+    defer { buffer_destroy(g, &output) }
+    src := mkslice[vec4](cast[*vec4](input.mapped), 67)
+    dst := mkslice[vec4](cast[*vec4](output.mapped), 67)
+    expected := alloc[vec4](67)
+    for i in 0..67 {
+        src[i] = vec4(f32(i) / 64.0, 0.5, 0.125, -0.25)
+        advance(ShaderInvocation{u32(i), 0, 0}, src, expected)
+    }
+    assert (!gpu_dispatch(g, r.pool, &kernel, []GpuResource{}, 2, 1, 1))
+    assert (gpu_dispatch(g, r.pool, &kernel, []GpuResource{gpu_storage(&input), gpu_storage(&output)}, 2, 1, 1))
+    for i in 0..67 { assert (length(dst[i] - expected[i]) < 0.00001) }
+}
+
+fn main() -> i64 {
+    filtered := check_filtered()
+    if filtered != 0 { return filtered }
+    result := check_shadows()
+    if result != 0 { return result }
+    for watch in []bool{false, true} {
+        status := check_material(watch)
+        if status != 0 { return status }
+    }
+    assert (debug_stats.errors == 0 && debug_stats.warnings == 0)
+    print("512 material and watch pixels, 384 shadow and derivative pixels, 67 particles and 192 compute lanes verified")
+    return 0
+}
+
+fn check_material(watch: bool) -> i64 {
+    shader := if watch { embed("light.frag.spv") } else { embed("material.frag.spv") }
+    kinds := []i32{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER}
+    r, problem := gpu_scene_open(16, 16, embed("material.vert.spv"), shader, true, kinds)
+    if problem != "" { print(problem); return 77 }
+    defer { gpu_scene_close(r) }
+    g := &r.gpu
+    if !watch { check_compute(r); check_bounds(r) }
+    camera := buffer_create(g, 64, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, HOST_FLAGS)
+    defer { buffer_destroy(g, &camera) }
+    tint := buffer_create(g, 16, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, HOST_FLAGS)
+    defer { buffer_destroy(g, &tint) }
+    colour := vec4(0.5, 1.0, 0.75, 1.0)
+    matrix := mat4_identity()
+    memcopy(camera.mapped, cast[*u8](&matrix), 64)
+    memcopy(tint.mapped, cast[*u8](&colour), 16)
+    img := image_new(2, 2, 4)
+    img.pix = []u8{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 0}
+    texture, err := texture_load(g, r.pool, png_encode(img))
+    assert err == ""
+    defer { image_destroy(g, &texture) }
+    cpu := ShaderTexture{[]vec4{vec4(1, 0, 0, 1), vec4(0, 1, 0, 1), vec4(0, 0, 1, 1), vec4(1, 1, 1, 0)}, 2, 2}
+    verts := []GpuVertex{
+        GpuVertex{vec4(-1, -1, 0.5, 1), vec4(0, 0, 0, 0)},
+        GpuVertex{vec4(3, -1, 0.5, 1), vec4(2, 0, 0, 0)},
+        GpuVertex{vec4(-1, 3, 0.5, 1), vec4(0, 2, 0, 0)},
+    }
+    mesh := gpu_mesh(r, verts)
+    defer { buffer_destroy(g, &mesh) }
+    spans := []GpuRange{GpuRange{0, 3}}
+    pixels := alloc[u8](16 * 16 * 4)
+    assert (!gpu_draw(r, &mesh, spans, matrix, pixels))
+    assert (!gpu_scene_bind(r, []GpuResource{gpu_sampled(&texture), gpu_uniform(&camera), gpu_uniform(&tint)}))
+    assert (gpu_scene_bind(r, []GpuResource{gpu_uniform(&camera), gpu_sampled(&texture), gpu_uniform(&tint)}))
+    assert (gpu_draw(r, &mesh, spans, matrix, pixels))
+    for i in 0..256 {
+        uv := (vec2(f32(i % 16), f32(i / 16)) + 0.5) / 16.0
+        want := fragment(uv, cpu, ShaderUniform[vec4]{colour})
+        if watch {
+            // The transparent quadrant exits before light is declared.
+            light := 1.0 / sqrt(1.0 + dot(uv, uv))
+            want = if uv.x >= 0.5 && uv.y >= 0.5 { vec4(1, 0, 1, 1) } else { vec4(light, light, light, 1.0) }
+        }
+        for j in 0..4 {
+            assert (abs(f32(pixels[i * 4 + j]) - want[j] * 255.0) <= 1.0)
+        }
+    }
+    assert (debug_stats.errors == 0 && debug_stats.warnings == 0)
+    return 0
+}
+
+fn check_bounds(r: *GpuScene) {
+    g := &r.gpu
+    kernel := gpu_compute_create(g, embed("bounds.comp.spv"), []i32{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER})
+    defer { gpu_compute_destroy(g, &kernel) }
+    input := buffer_create(g, 12, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, HOST_FLAGS)
+    defer { buffer_destroy(g, &input) }
+    output := buffer_create(g, 24, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, HOST_FLAGS)
+    defer { buffer_destroy(g, &output) }
+    src := mkslice[u32](cast[*u32](input.mapped), 3)
+    dst := mkslice[u32](cast[*u32](output.mapped), 6)
+    src[0] = 9
+    src[1] = 0
+    src[2] = 1
+    dst[5] = 1234
+    limited := gpu_storage(&output)
+    limited.size = 20
+    assert (gpu_dispatch(g, r.pool, &kernel, []GpuResource{gpu_storage(&input), limited}, 4, 1, 1))
+    assert (dst[0] == 17 && dst[1] == 8 && dst[2] == 11 && dst[3] == 8 && dst[4] == 8 && dst[5] == 1234)
+}
+
+// Exercise both shared and storage visibility across three workgroups.
+fn check_exchange(r: *GpuScene) {
+    g := &r.gpu
+    storage := VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+    kernel := gpu_compute_create(g, embed("exchange.comp.spv"), []i32{storage, storage, storage})
+    defer { gpu_compute_destroy(g, &kernel) }
+    a := buffer_create(g, 192 * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, HOST_FLAGS)
+    defer { buffer_destroy(g, &a) }
+    b := buffer_create(g, 192 * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, HOST_FLAGS)
+    defer { buffer_destroy(g, &b) }
+    c := buffer_create(g, 192 * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, HOST_FLAGS)
+    defer { buffer_destroy(g, &c) }
+    src := mkslice[u32](cast[*u32](a.mapped), 192)
+    dst := mkslice[u32](cast[*u32](c.mapped), 192)
+    for i in 0..192 { src[i] = u32(i * 7 + 3) }
+    assert (gpu_dispatch(g, r.pool, &kernel, []GpuResource{gpu_storage(&a), gpu_storage(&b), gpu_storage(&c)}, 3, 1, 1))
+    for i in 0..192 {
+        base := (i / 64) * 64
+        assert (dst[i] == src[base + (64 - i % 64) % 64])
+    }
+}
+
+fn check_shadows() -> i64 {
+    r, problem := gpu_scene_open(16, 8, embed("shadows.vert.spv"), embed("shadows.frag.spv"), true, []i32{GPU_SHADOW_SAMPLER})
+    if problem != "" { print(problem); return 77 }
+    defer { gpu_scene_close(r) }
+    check_exchange(r)
+    shadow, err := gpu_shadow_create(r, 32, 16, embed("depth.vert.spv"))
+    assert err == "", err
+    defer { gpu_shadow_destroy(&shadow) }
+    assert (!gpu_scene_bind(r, []GpuResource{gpu_shadow(&shadow)}))
+    verts := []GpuVertex{
+        GpuVertex{vec4(-1, -1, 0.25, 1), vec4(0, 0, 0, 0)},
+        GpuVertex{vec4(3, -1, 0.25, 1), vec4(2, 0, 0, 0)},
+        GpuVertex{vec4(-1, 3, 0.25, 1), vec4(0, 2, 0, 0)},
+    }
+    mesh := gpu_mesh(r, verts)
+    defer { buffer_destroy(&r.gpu, &mesh) }
+    spans := []GpuRange{GpuRange{0, 3}}
+    pixels := alloc[u8](16 * 8 * 4)
+    for pass in 0..2 {
+        // First cover the entire map, then move the occluder to the right.
+        light := translate(vec3(f32(pass), 0, 0))
+        assert (gpu_shadow_draw(&shadow, &mesh, spans, light))
+        if pass == 0 { assert (gpu_scene_bind(r, []GpuResource{gpu_shadow(&shadow)})) }
+        assert (gpu_draw(r, &mesh, spans, mat4_identity(), pixels))
+        for i in 0..128 {
+            lit := pass == 1 && i % 16 < 8
+            assert (pixels[i * 4] == if lit { 255 } else { 0 })
+            assert (abs(i64(pixels[i * 4 + 1]) - 128) <= 1)
+            assert (abs(i64(pixels[i * 4 + 2]) - 128) <= 1)
+            assert (abs(i64(pixels[i * 4 + 3]) - 191) <= 1)
+        }
+    }
+    return 0
+}
+
+// A receiver behind the occluder, sampled at twice the shadow resolution.
+// The two columns straddling the edge should receive two lit taps out of four.
+fn check_filtered() -> i64 {
+    uniform := VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+    r, problem := gpu_scene_open(16, 8, embed("filtered.vert.spv"), embed("filtered.frag.spv"), true, []i32{uniform, GPU_SHADOW_SAMPLER, uniform})
+    if problem != "" { print(problem); return 77 }
+    defer { gpu_scene_close(r) }
+    shadow, err := gpu_shadow_create(r, 8, 4, embed("depth.vert.spv"))
+    assert err == "", err
+    defer { gpu_shadow_destroy(&shadow) }
+    verts := []GpuVertex{
+        GpuVertex{vec4(-1, -1, 0.5, 1), vec4(1)},
+        GpuVertex{vec4(3, -1, 0.5, 1), vec4(1)},
+        GpuVertex{vec4(-1, 3, 0.5, 1), vec4(1)},
+        GpuVertex{vec4(0, -1, 0.25, 1), vec4(1)},
+        GpuVertex{vec4(4, -1, 0.25, 1), vec4(1)},
+        GpuVertex{vec4(0, 3, 0.25, 1), vec4(1)},
+    }
+    mesh := gpu_mesh(r, verts)
+    defer { buffer_destroy(&r.gpu, &mesh) }
+    matrix := mat4_identity()
+    config := vec4(1.0 / 8.0, 1.0 / 4.0, 0.001, 0.5)
+    light := buffer_create(&r.gpu, 64, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, HOST_FLAGS)
+    defer { buffer_destroy(&r.gpu, &light) }
+    params := buffer_create(&r.gpu, 16, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, HOST_FLAGS)
+    defer { buffer_destroy(&r.gpu, &params) }
+    memcopy(light.mapped, cast[*u8](&matrix), 64)
+    memcopy(params.mapped, cast[*u8](&config), 16)
+    assert (gpu_shadow_draw(&shadow, &mesh, []GpuRange{GpuRange{3, 3}}, matrix))
+    assert (gpu_scene_bind(r, []GpuResource{gpu_uniform(&light), gpu_shadow(&shadow), gpu_uniform(&params)}))
+    pixels := alloc[u8](16 * 8 * 4)
+    assert (gpu_draw(r, &mesh, []GpuRange{GpuRange{0, 3}}, matrix, pixels))
+    for i in 0..128 {
+        x := i % 16
+        expected := if x < 7 { 255 } else if x < 9 { 153 } else { 51 }
+        for j in 0..3 { assert (abs(i64(pixels[i * 4 + j]) - expected) <= 1) }
+        assert (pixels[i * 4 + 3] == 255)
+    }
+    // Record the same caster and receiver in one submission.
+    batch := gpu_batch_create(&r.gpu)
+    defer { gpu_batch_destroy(batch) }
+    assert (gpu_batch_begin(batch))
+    map := gpu_record_shadow(batch, &shadow, &mesh, []GpuRange{GpuRange{3, 3}}, matrix)
+    resources := []GpuResource{gpu_uniform(&light), map, gpu_uniform(&params)}
+    assert (gpu_record_draw(batch, r, &mesh, []GpuRange{GpuRange{0, 3}}, matrix, resources, &r.readback))
+    assert (gpu_batch_submit(batch))
+    assert (gpu_batch_wait(batch, GPU_FOREVER))
+    assert (cast[str](pixels) == cast[str](mkslice[u8](r.readback.mapped, len(pixels))))
+    return 0
+}

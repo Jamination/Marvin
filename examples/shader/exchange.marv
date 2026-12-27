@@ -1,0 +1,14 @@
+use std.shader
+
+// Exchange values with a neighbour in the same workgroup, then read the
+// reversed lane's result from a storage buffer. All lanes reach both barriers.
+fn exchange(id: ShaderInvocation, input: []u32, scratch: []u32, output: []u32) {
+    tile := shared_u32()
+    lane := local_index()
+    base := id.x - lane
+    tile[lane] = input[id.x]
+    workgroup_barrier()
+    scratch[id.x] = tile[(lane + 1) % u32(len(tile))]
+    workgroup_barrier()
+    output[id.x] = scratch[base + workgroup_size() - 1 - lane]
+}

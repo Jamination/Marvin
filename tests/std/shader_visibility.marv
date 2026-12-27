@@ -1,0 +1,28 @@
+// Run the exact compute functions on CPU, including partial edge tiles.
+use "../../examples/shader/visibility.marv"
+
+fn decide(tiles: ShaderFloatImage, a: vec3, b: vec3) -> u32 {
+    args := []u32{12, 99, 21, 7}
+    cull(ShaderInvocation{}, []vec4{vec4(a, 1), vec4(b, 1)}, ShaderUniform[mat4]{mat4_identity()},
+        ShaderUniform[vec4]{vec4(13, 7, 0, 0)}, tiles, args)
+    assert (args[0] == 12 && args[2] == 21 && args[3] == 7)
+    return args[1]
+}
+
+fn main() {
+    depth := ShaderTexture{alloc[vec4](13 * 7), 13, 7}
+    for i in 0..91 { depth.pixels[i] = vec4(0.25) }
+    depth.pixels[90] = vec4(1.0)
+    tiles := ShaderFloatImage{alloc[vec4](2), 2, 1}
+    for i in 0..3 { reduce_depth(ShaderInvocation{u32(i), 0, 0}, depth, ShaderUniform[vec4]{vec4(13, 7, 0, 0)}, tiles) }
+    assert (tiles.pixels[0].x == 0.25 && tiles.pixels[1].x == 1.0)
+    // Fully hidden, touching the occluder, partially exposed and crossing near.
+    assert (decide(tiles, vec3(-0.8, -0.5, 0.5), vec3(-0.2, 0.5, 0.7)) == 0)
+    assert (decide(tiles, vec3(-0.8, -0.5, 0.25), vec3(-0.2, 0.5, 0.7)) == 1)
+    assert (decide(tiles, vec3(-0.8, -0.5, 0.5), vec3(0.8, 0.5, 0.7)) == 1)
+    assert (decide(tiles, vec3(-0.8, -0.5, -0.1), vec3(-0.2, 0.5, 0.7)) == 1)
+    for center in []vec3{vec3(-2, 0, 0.5), vec3(2, 0, 0.5), vec3(0, -2, 0.5), vec3(0, 2, 0.5), vec3(0, 0, -1), vec3(0, 0, 2)} {
+        assert (decide(tiles, center - 0.1, center + 0.1) == 0)
+    }
+    print("visibility reference ok")
+}

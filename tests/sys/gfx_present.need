@@ -1,0 +1,1 @@
+test -n "$MARVIN_TEST_DISPLAY" && { test -e /usr/lib/libvulkan.so.1 || test -e /usr/lib/x86_64-linux-gnu/libvulkan.so.1; }

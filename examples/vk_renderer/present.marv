@@ -43,7 +43,7 @@ fn choose_format(g: *Gpu, surface: u64) -> VkSurfaceFormatKHR {
     vkGetPhysicalDeviceSurfaceFormatsKHR(g.physical, surface, &n, ptr(formats))
     for f in formats {
         if (f.format == VK_FORMAT_B8G8R8A8_UNORM || f.format == VK_FORMAT_R8G8B8A8_UNORM) &&
-                f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR {
+            f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR {
             return f
         }
     }
@@ -63,7 +63,7 @@ fn supports_mode(g: *Gpu, surface: u64, mode: i32) -> bool {
 // Returns false while the surface has no area (minimised).
 fn swapchain_build(g: *Gpu, sc: *Swapchain, surface: u64, want: VkExtent2D, mode: i32, verbose: bool) -> bool {
     caps: VkSurfaceCapabilitiesKHR
-    check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g.physical, surface, &caps), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")
+    gpu_check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g.physical, surface, &caps), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")
     extent := caps.currentExtent
     if extent.width == 0xFFFFFFFF {
         extent.width = max(caps.minImageExtent.width, min(caps.maxImageExtent.width, want.width))
@@ -95,7 +95,7 @@ fn swapchain_build(g: *Gpu, sc: *Swapchain, surface: u64, want: VkExtent2D, mode
     info.clipped = VK_TRUE
     info.oldSwapchain = sc.handle
     handle: u64
-    check(vkCreateSwapchainKHR(g.device, &info, nil, &handle), "vkCreateSwapchainKHR")
+    gpu_check(vkCreateSwapchainKHR(g.device, &info, nil, &handle), "vkCreateSwapchainKHR")
     if sc.handle != 0 {
         vkDestroySwapchainKHR(g.device, sc.handle, nil)
         sc.recreated += 1
@@ -113,7 +113,7 @@ fn swapchain_build(g: *Gpu, sc: *Swapchain, surface: u64, want: VkExtent2D, mode
     sem_info := vk_semaphore_create_info()
     for i in 0..i64(n) {
         sc.views[i] = view_create(g, sc.images[i], sc.format.format, VK_IMAGE_ASPECT_COLOR_BIT)
-        check(vkCreateSemaphore(g.device, &sem_info, nil, &sc.rendered[i]), "vkCreateSemaphore")
+        gpu_check(vkCreateSemaphore(g.device, &sem_info, nil, &sc.rendered[i]), "vkCreateSemaphore")
     }
     true
 }
@@ -269,12 +269,12 @@ fn run_windowed(run: Run) -> (Summary, str) {
         info := vk_wayland_surface_create_info_khr()
         info.display = cast[*u8](wl.display)
         info.surface = cast[*u8](wl.surface)
-        check(vkCreateWaylandSurfaceKHR(g.instance, &info, nil, &surface), "vkCreateWaylandSurfaceKHR")
+        gpu_check(vkCreateWaylandSurfaceKHR(g.instance, &info, nil, &surface), "vkCreateWaylandSurfaceKHR")
     } else if problem == "" {
         info := vk_xlib_surface_create_info_khr()
         info.dpy = x11_display(win)
         info.window = x11_window(win)
-        check(vkCreateXlibSurfaceKHR(g.instance, &info, nil, &surface), "vkCreateXlibSurfaceKHR")
+        gpu_check(vkCreateXlibSurfaceKHR(g.instance, &info, nil, &surface), "vkCreateXlibSurfaceKHR")
     }
     if problem == "" { problem = gpu_pick_device(&g, surface) }
     if problem == "" { problem = gpu_create_device(&g, true) }
@@ -293,7 +293,7 @@ fn run_windowed(run: Run) -> (Summary, str) {
     sc: Swapchain
     sc.format = choose_format(&g, surface)
     sem_info := vk_semaphore_create_info()
-    for i in 0..FRAMES_IN_FLIGHT { check(vkCreateSemaphore(g.device, &sem_info, nil, &sc.acquired[i]), "vkCreateSemaphore") }
+    for i in 0..FRAMES_IN_FLIGHT { gpu_check(vkCreateSemaphore(g.device, &sem_info, nil, &sc.acquired[i]), "vkCreateSemaphore") }
     fn window_extent(win: *Window) -> VkExtent2D {
         if win == nil { return VkExtent2D{wl.width, wl.height} }
         ww, wh := size(win)
@@ -392,12 +392,12 @@ fn run_windowed(run: Run) -> (Summary, str) {
         }
         slot := r.frame_begin(&g)
         index: u32
-        res := vkAcquireNextImageKHR(g.device, sc.handle, FOREVER, sc.acquired[slot], 0, &index)
+        res := vkAcquireNextImageKHR(g.device, sc.handle, GPU_FOREVER, sc.acquired[slot], 0, &index)
         if res == VK_ERROR_OUT_OF_DATE_KHR {
             dirty = true
             continue
         }
-        if res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR { check(res, "vkAcquireNextImageKHR") }
+        if res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR { gpu_check(res, "vkAcquireNextImageKHR") }
         r.frame_render(&g, slot, Target{sc.images[index], sc.views[index], sc.extent, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
             sc.acquired[slot], sc.rendered[index]})
         present := vk_present_info_khr()
@@ -410,7 +410,7 @@ fn run_windowed(run: Run) -> (Summary, str) {
         if res == VK_ERROR_OUT_OF_DATE_KHR || res == VK_SUBOPTIMAL_KHR {
             dirty = true
         } else {
-            check(res, "vkQueuePresentKHR")
+            gpu_check(res, "vkQueuePresentKHR")
         }
 
         second_frames += 1
