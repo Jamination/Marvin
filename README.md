@@ -163,7 +163,7 @@ between the two versions, then rebuild and run the project's tests with the new 
 - [Marvin in one screen](docs/AGENT_CARD.md): a quick reference for syntax and common idioms
 - [Details](docs/DETAILS.md): fine print, read on demand (name resolution, grammar, C interop)
 - [Standard library](docs/STDLIB.md): strings, collections, files, sockets, math, images, fonts, windows,
-  input, audio, and bindings for Vulkan, Wayland, D3D12 and Metal
+  input, audio, and bindings for [SDL3](docs/std/sdl3.md), Vulkan, Wayland, D3D12 and Metal
 - [Structuring a game](docs/GAMES.md)
 - [Profiling native programs](docs/PROFILING.md)
 - [Writing vertex, fragment and compute shaders in Marvin](docs/SHADERS.md)
@@ -179,6 +179,7 @@ between the two versions, then rebuild and run the project's tests with the new 
 
 - [Afterglow](examples/afterglow/main.marv) renders a mountain lake during an eclipse. [Run it live](docs/std/material.md) to edit the shaders and see GPU timings.
 - `examples/hello.marv`, `wordfreq.marv`, `math_demo.marv`, `image_demo.marv`: small programs
+- [SDL3 renderer](examples/sdl3.marv) and [SDL_GPU buffer round trip](examples/sdl3_gpu.marv) use the native SDL3 bindings.
 - `examples/starter/`: a small space shooter rendered in software (procedural parallax nebula, pre-lit tumbling asteroids, explosions and particles, HUD text from a system font), the game structure of docs/GAMES.md (Linux and Windows)
 - `examples/dx12_starter/`: the same game on Direct3D 12 used directly: procedural art, distance-field text from a system font, particle explosions, an HDR renderer with additive glow, bloom and a tone curve, WASAPI sound and music, keyboard and gamepad (Windows)
 - `examples/dx12_breakout/`: neon breakout on its own Direct3D 12 renderer (procedural glass-brick sprite sheet, distance-field text, shader background, bloom, shatter effects), with title screen, pause menu, volumes and fullscreen (Windows)

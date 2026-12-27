@@ -1,0 +1,79 @@
+// Real SDL3, including the C callback ABI. No desktop, controllers or speakers needed.
+use std.sdl3
+
+fn observe(data: *u8, event: *SDL_Event) -> bool {
+    if event.type >= SDL_EVENT_USER { *cast[*i32](data) = SDL_Event_user(event).code }
+    return true
+}
+
+fn main() {
+    SDL_SetMainReady()
+    assert (SDL_VERSIONNUM_MAJOR(SDL_GetVersion()) == 3)
+    assert (SDL_SetHintWithPriority(ptr(SDL_HINT_VIDEO_DRIVER), ptr("dummy"), SDL_HINT_OVERRIDE))
+    assert (SDL_SetHintWithPriority(ptr(SDL_HINT_AUDIO_DRIVER), ptr("dummy"), SDL_HINT_OVERRIDE))
+    assert (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS)), sdl_error()
+    defer { SDL_Quit() }
+    window := SDL_CreateWindow(ptr("Marvin"), 64, 48, SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE)
+    assert window != nil, sdl_error()
+    defer { SDL_DestroyWindow(window) }
+    w: i32
+    h: i32
+    assert (SDL_GetWindowSize(window, &w, &h) && w == 64 && h == 48)
+    assert (from_cstr(SDL_GetWindowTitle(window)) == "Marvin")
+    assert (SDL_GetWindowFlags(window) & SDL_WINDOW_HIDDEN != 0)
+    assert (SDL_GetWindowFromID(SDL_GetWindowID(window)) == window)
+
+    observed: i32
+    code := SDL_RegisterEvents(1)
+    assert (code >= SDL_EVENT_USER)
+    assert (SDL_AddEventWatch(observe, cast[*u8](&observed)))
+    sent := SDL_Event{type: code}
+    SDL_Event_user(&sent).code = -317
+    assert (SDL_PushEvent(&sent))
+    SDL_RemoveEventWatch(observe, cast[*u8](&observed))
+    assert (observed == -317)
+    received: SDL_Event
+    found := false
+    while SDL_PollEvent(&received) {
+        if received.type == code { found = SDL_Event_user(&received).code == -317 }
+    }
+    assert found
+
+    surface := SDL_CreateSurface(8, 8, SDL_PIXELFORMAT_RGBA32)
+    assert surface != nil, sdl_error()
+    defer { SDL_DestroySurface(surface) }
+    renderer := SDL_CreateSoftwareRenderer(surface)
+    assert renderer != nil, sdl_error()
+    defer { SDL_DestroyRenderer(renderer) }
+    assert (SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255) && SDL_RenderClear(renderer))
+    box := SDL_FRect{2, 2, 4, 4}
+    assert (SDL_SetRenderDrawColor(renderer, 37, 154, 201, 255) && SDL_RenderFillRect(renderer, &box))
+    assert (SDL_RenderPresent(renderer))
+    pixel: SDL_Color
+    assert (SDL_ReadSurfacePixel(surface, 3, 3, &pixel.r, &pixel.g, &pixel.b, &pixel.a))
+    assert (pixel.r == 37 && pixel.g == 154 && pixel.b == 201 && pixel.a == 255)
+    assert (SDL_ReadSurfacePixel(surface, 0, 0, &pixel.r, &pixel.g, &pixel.b, &pixel.a) && pixel.r == 0)
+
+    spec := SDL_AudioSpec{SDL_AUDIO_S16, 1, 48000}
+    stream := SDL_CreateAudioStream(&spec, &spec)
+    assert stream != nil, sdl_error()
+    defer { SDL_DestroyAudioStream(stream) }
+    data := [4]i16{0, -12, 32767, -32768}
+    result: [4]i16
+    assert (SDL_PutAudioStreamData(stream, cast[*u8](ptr(data)), 8) && SDL_FlushAudioStream(stream))
+    assert (SDL_GetAudioStreamData(stream, cast[*u8](ptr(result)), 8) == 8)
+    for i in 0..4 { assert (result[i] == data[i]) }
+
+    io := SDL_IOFromConstMem(ptr("abcd"), 4)
+    assert io != nil
+    value: u32
+    assert (SDL_ReadU32LE(io, &value) && value == 0x64636261)
+    assert (SDL_CloseIO(io))
+    props := SDL_CreateProperties()
+    assert (props != 0)
+    defer { SDL_DestroyProperties(props) }
+    assert (SDL_SetNumberProperty(props, ptr("score"), 4294967312))
+    assert (SDL_GetNumberProperty(props, ptr("score"), -1) == 4294967312)
+    assert (!SDL_SetError(ptr("error %d"), i32(17)) && sdl_error() == "error 17")
+    print("SDL3 window, events, renderer, audio, IO and properties verified")
+}

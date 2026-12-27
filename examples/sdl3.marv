@@ -1,0 +1,59 @@
+// SDL3 renderer, event union and high-DPI letterboxing. Space or click to pause.
+// --once draws a single frame for headless testing with SDL_VIDEO_DRIVER=dummy.
+use std.sdl3
+
+fn main() -> i64 {
+    SDL_SetMainReady()
+    if !SDL_Init(SDL_INIT_VIDEO) { print(sdl_error()); return 1 }
+    defer { SDL_Quit() }
+    window: *u8
+    renderer: *u8
+    flags := SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
+    if !SDL_CreateWindowAndRenderer(ptr("Marvin / SDL3"), 960, 540, flags, &window, &renderer) {
+        print(sdl_error())
+        return 1
+    }
+    defer {
+        SDL_DestroyRenderer(renderer)
+        SDL_DestroyWindow(window)
+    }
+    assert (SDL_SetRenderLogicalPresentation(renderer, 960, 540, SDL_LOGICAL_PRESENTATION_LETTERBOX)), sdl_error()
+    vsync := SDL_SetRenderVSync(renderer, 1)
+    once := len(args()) > 1 && args()[1] == "--once"
+    event: SDL_Event
+    paused := false
+    last := SDL_GetTicksNS()
+    phase := f32(0)
+    points: [361]SDL_FPoint
+    loop {
+        while SDL_PollEvent(&event) {
+            if event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED { return 0 }
+            if event.type == SDL_EVENT_KEY_DOWN {
+                key := SDL_Event_key(&event)
+                if key.key == SDLK_ESCAPE { return 0 }
+                if key.key == SDLK_SPACE && !key.repeat { paused = !paused }
+            }
+            if event.type == SDL_EVENT_MOUSE_BUTTON_DOWN { paused = !paused }
+        }
+        now := SDL_GetTicksNS()
+        if !paused { phase += f32(now - last) * 1e-9 }
+        last = now
+        assert (SDL_SetRenderDrawColor(renderer, 7, 12, 26, 255) && SDL_RenderClear(renderer)), sdl_error()
+        for layer in 0..24 {
+            t := f32(layer) / 23.0
+            for i in 0..361 {
+                a := f32(i) * 0.01745329252
+                r := 104.0 + t * 92.0 + 24.0 * sin(5.0 * a + phase + t * 4.0)
+                points[i] = SDL_FPoint{480.0 + r * cos(a), 270.0 + r * sin(a)}
+            }
+            SDL_SetRenderDrawColor(renderer, u8(64 + layer * 8), u8(225 - layer * 5), 213, 255)
+            assert (SDL_RenderLines(renderer, ptr(points), 361)), sdl_error()
+        }
+        SDL_SetRenderDrawColor(renderer, 218, 232, 251, 255)
+        SDL_RenderDebugText(renderer, 24, 24, ptr("MARVIN  /  SDL3"))
+        SDL_RenderDebugText(renderer, 24, 508, ptr("SPACE OR CLICK   PAUSE     ESC   EXIT"))
+        assert (SDL_RenderPresent(renderer)), sdl_error()
+        if once { return 0 }
+        if !vsync { SDL_Delay(8) }
+    }
+}

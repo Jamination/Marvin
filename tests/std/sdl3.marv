@@ -1,0 +1,26 @@
+// No runtime dependency. Exercise the header helpers and union layout.
+use std.sdl3
+
+fn main() {
+    assert (sizeof[SDL_Event]() == 128 && sizeof[SDL_Vertex]() == 32)
+    assert (offsetof[SDL_KeyboardEvent](timestamp) == 8)
+    assert (offsetof[SDL_KeyboardEvent](key) == 28)
+    assert (sizeof[SDL_AudioSpec]() == 12)
+    assert (sizeof[SDL_GamepadBinding]() == 32)
+    event := SDL_Event{type: SDL_EVENT_KEY_DOWN}
+    key := SDL_Event_key(&event)
+    key.key = SDLK_ESCAPE
+    key.timestamp = 0x1_0000_0000
+    key.mod = SDL_KMOD_LCTRL
+    assert (key.type == event.type && SDL_Event_common(&event).timestamp == key.timestamp)
+    assert (SDL_Event_key(&event).key == 27 && key.mod & SDL_KMOD_CTRL != 0)
+    SDL_Event_motion(&event).type = SDL_EVENT_MOUSE_MOTION
+    assert (event.type == SDL_EVENT_MOUSE_MOTION)
+    assert (SDL_BUTTON_MASK(SDL_BUTTON_X2) == SDL_BUTTON_X2MASK && SDL_BUTTON_MASK(0) == 0)
+    assert (SDL_VERSIONNUM(SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION) == SDL_VERSION)
+    assert (SDL_VERSIONNUM_MAJOR(SDL_VERSION) == 3 && SDL_VERSIONNUM_MINOR(SDL_VERSION) == SDL_MINOR_VERSION)
+    assert (SDL_VERSIONNUM_MICRO(SDL_VERSION) == SDL_MICRO_VERSION)
+    spec := SDL_AudioSpec{SDL_AUDIO_F32, 2, 48000}
+    assert (SDL_AUDIO_FRAMESIZE(&spec) == 8)
+    print("SDL3 layouts and helpers verified")
+}

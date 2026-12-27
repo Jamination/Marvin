@@ -1,0 +1,53 @@
+// SDL_GPU buffer round trip. No window or shader compiler required.
+use std.sdl3
+
+fn main() -> i64 {
+    SDL_SetMainReady()
+    if !SDL_Init(SDL_INIT_VIDEO) { print(sdl_error()); return 77 }
+    defer { SDL_Quit() }
+    formats := SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL | SDL_GPU_SHADERFORMAT_MSL
+    device := SDL_CreateGPUDevice(formats, false, nil)
+    if device == nil { print(sdl_error()); return 77 }
+    defer { SDL_DestroyGPUDevice(device) }
+
+    desc := SDL_GPUBufferCreateInfo{usage: SDL_GPU_BUFFERUSAGE_VERTEX, size: 1024}
+    buffer := SDL_CreateGPUBuffer(device, &desc)
+    assert buffer != nil, sdl_error()
+    defer { SDL_ReleaseGPUBuffer(device, buffer) }
+    info := SDL_GPUTransferBufferCreateInfo{usage: SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, size: desc.size}
+    upload := SDL_CreateGPUTransferBuffer(device, &info)
+    assert upload != nil, sdl_error()
+    defer { SDL_ReleaseGPUTransferBuffer(device, upload) }
+    info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD
+    download := SDL_CreateGPUTransferBuffer(device, &info)
+    assert download != nil, sdl_error()
+    defer { SDL_ReleaseGPUTransferBuffer(device, download) }
+
+    src := SDL_MapGPUTransferBuffer(device, upload, false)
+    assert src != nil, sdl_error()
+    words := mkslice[u32](cast[*u32](src), 256)
+    for i in 0..256 { words[i] = u32(i * i + 7) }
+    SDL_UnmapGPUTransferBuffer(device, upload)
+    cmd := SDL_AcquireGPUCommandBuffer(device)
+    assert cmd != nil, sdl_error()
+    region := SDL_GPUBufferRegion{buffer, 0, desc.size}
+    from := SDL_GPUTransferBufferLocation{upload, 0}
+    to := SDL_GPUTransferBufferLocation{download, 0}
+    pass := SDL_BeginGPUCopyPass(cmd)
+    SDL_UploadToGPUBuffer(pass, &from, &region, false)
+    SDL_EndGPUCopyPass(pass)
+    pass = SDL_BeginGPUCopyPass(cmd)
+    SDL_DownloadFromGPUBuffer(pass, &region, &to)
+    SDL_EndGPUCopyPass(pass)
+    fence := SDL_SubmitGPUCommandBufferAndAcquireFence(cmd)
+    assert fence != nil, sdl_error()
+    defer { SDL_ReleaseGPUFence(device, fence) }
+    assert (SDL_WaitForGPUFences(device, true, &fence, 1)), sdl_error()
+    dst := SDL_MapGPUTransferBuffer(device, download, false)
+    assert dst != nil, sdl_error()
+    result := mkslice[u32](cast[*u32](dst), 256)
+    for i in 0..256 { assert (result[i] == u32(i * i + 7)) }
+    SDL_UnmapGPUTransferBuffer(device, download)
+    print(from_cstr(SDL_GetGPUDeviceDriver(device)), "verified 256 words")
+    return 0
+}

@@ -39,6 +39,7 @@ names). Ranges and edge cases are in the pages below.
 | `std.rendergraph` | Resource dependency scheduling and compute visibility | Vulkan 1.3 | [std/rendergraph.md](std/rendergraph.md) |
 | `std.gpu` | Vulkan 1.3 batches, indirect drawing, instancing, HDR, multiple targets and compute pipelines | libvulkan.so.1 or vulkan-1.dll | [std/gpu.md](std/gpu.md) |
 | `std.gfx` | Vulkan presentation and aspect-preserving scaling of RGBA8 framebuffers | window dependencies and `libvulkan.so.1` or `vulkan-1.dll` | [std/gfx.md](std/gfx.md) |
+| `std.sdl3` | SDL3 windowing, input, audio, 2D rendering, SDL_GPU and Vulkan interop | `libSDL3.so.0`, `SDL3.dll` | [std/sdl3.md](std/sdl3.md) |
 | `std.vk` | Vulkan 1.0-1.3 bindings generated from `vk.xml`, with the surface (X11, xcb, Wayland, Win32), swapchain, debug-utils, layer-settings and memory budget / priority extensions; only C-header glue added (sType constructors, union constructors, version macros, `vk_result_name`) | `libvulkan.so.1`, `vulkan-1.dll` | [std/vk.md](std/vk.md) |
 | `std.webgpu` | WebGPU bindings for `--target wasm` (the browser's graphics API), generated from `tools/webgpu.spec` with the names of webgpu.h; descriptors with zero-value defaults, strings as `str`, arrays as slices | the page's WebGPU (`marvin_webgpu.mjs`, written next to the program) | [std/webgpu.md](std/webgpu.md) |
 | `std.shaderc` | bindings for shaderc's C API: GLSL / HLSL to SPIR-V at run time, for hot reload | `libshaderc_shared.so.1`, `shaderc_shared.dll` (Vulkan SDK) | [std/shaderc.md](std/shaderc.md) |

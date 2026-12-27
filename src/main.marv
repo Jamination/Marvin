@@ -156,6 +156,7 @@ priv const STD_MODULES = [_](str, str){
     ("audio_windows", embed("../std/audio_windows.marv")),
     ("audio_web", embed("../std/audio_web.marv")),
     ("audio_vorbis", embed("../std/audio_vorbis.marv")),
+    ("sdl3", embed("../std/sdl3.marv")),
     ("vk", embed("../std/vk.marv")),
     ("webgpu", embed("../std/webgpu.marv")),
     ("shaderc", embed("../std/shaderc.marv")),
