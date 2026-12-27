@@ -35,6 +35,7 @@ std/asset_user_dirs starts programs (std.os spawn / run): a WebAssembly module s
 std/file_lock starts programs (std.os spawn / run): a WebAssembly module starts none
 std/input std.input has no WebAssembly layer yet
 std/input_gamepad_watch std.input has no WebAssembly layer yet
+std/lan uses UDP discovery on the loopback interface, unavailable on WebAssembly
 std/net_dns sockets (UDP, listening, blocking calls, a peer on this machine): std.net on wasm is WebSocket connections that never wait (tests/web/net_check.marv)
 std/net_http sockets (UDP, listening, blocking calls, a peer on this machine): std.net on wasm is WebSocket connections that never wait (tests/web/net_check.marv)
 std/net_http_safety sockets (UDP, listening, blocking calls, a peer on this machine): std.net on wasm is WebSocket connections that never wait (tests/web/net_check.marv)

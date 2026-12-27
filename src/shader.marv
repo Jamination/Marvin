@@ -1,0 +1,1524 @@
+// Direct SPIR-V 1.0 backend. Marvin has already type-checked the program.
+// IDs 1..4 are f32 and its vector types. 5..8 are void, void(), main and
+// its first block. Other fixed IDs identify types, never component counts.
+priv const S_BOOL: u32 = 9
+priv const S_UINT: u32 = 10
+priv const S_GRID: u32 = 11
+priv const S_MATRIX: u32 = 12
+priv const S_SAMPLER: u32 = 13
+priv const S_IMAGE: u32 = 14
+priv struct Value { id: u32, ty: u32 }
+priv enum ShaderKind { Local, Binding, Data, Uniform, Invocation, Texture, Shadow, Shared, StorageImage, MipTexture }
+priv struct Symbol { name: str, value: Value, kind: ShaderKind }
+priv struct ShaderFn {
+    conditional: i64
+    returned: bool
+    derivatives: bool
+    code: Vec[u32]
+    vars: Vec[u32]
+    symbols: Vec[Symbol]
+    label: u32
+    exit_label: u32
+    continue_label: u32
+    result: u32
+    terminated: bool
+}
+priv struct ShaderResource { name: str, ty: str, kind: str, binding: u32 }
+priv struct Shader {
+    index_inputs: [2]u32
+    float_image: u32
+    storage_image: u32
+    coord_type: u32
+    depth_sampler: u32
+    lane_id: u32
+    shared_bytes: u32
+    shared_arrays: Map[u32, u32]
+    derivative_helpers: Map[str, bool]
+    watch: str
+    watched: bool
+    entry_pos: Pos
+    debug_file: u32
+    debug: Vec[u32]
+    trace: Vec[str]
+    base: u32
+    next: u32
+    stage: str
+    group: [3]u32
+    entry: Vec[u32]
+    decorations: Vec[u32]
+    types: Vec[u32]
+    globals: Vec[u32]
+    functions: Vec[u32]
+    pointers: Map[(u32, u32), u32]
+    constants: Map[(u32, u32), u32]
+    blocks: Map[(bool, u32), u32]
+    outputs: Vec[Value]
+    inputs: Vec[str]
+    resources: Vec[ShaderResource]
+    push: bool
+    glsl: u32
+    cur: *ShaderFn
+    decls: *Vec[Decl]
+    file: i64
+    helpers: Map[str, u32]
+    signatures: Map[str, u32]
+    depth: i64
+    errs: *Vec[Diag]
+}
+
+priv fn fresh(s: *Shader) -> u32 {
+    id := s.next
+    s.next += 1
+    return id
+}
+
+priv fn op(words: *Vec[u32], opcode: u32, args: []u32) {
+    words.push((u32(len(args) + 1) << 16) | opcode)
+    words.extend(args)
+}
+
+// SPIR-V LiteralString operands are UTF-8, NUL-terminated and word padded.
+priv fn debug_string(s: *Shader, code: u32, args: []u32, text: str) {
+    count := len(text) / 4 + 1
+    if 1 + len(args) + count > 65535 {
+        s.unsupported(s.entry_pos, "debug string exceeds the SPIR-V instruction length limit")
+        return
+    }
+    s.debug.push((u32(1 + len(args) + count) << 16) | code)
+    s.debug.extend(args)
+    start := s.debug.len
+    s.debug.resize(start + count, 0)
+    memcopy(cast[*u8](&s.debug[start]), ptr(text), len(text))
+}
+
+priv fn debug_source(s: *Shader, path: str, text: str) {
+    s.debug_file = s.fresh()
+    s.debug_string(7, []u32{s.debug_file}, path)
+    // Unknown source language. Split long files at UTF-8 character boundaries
+    // so each instruction fits the 16-bit SPIR-V word count.
+    start := 0
+    loop {
+        end := min(start + 240000, len(text))
+        while end < len(text) && (text[end] & 192) == 128 { end -= 1 }
+        if start == 0 { s.debug_string(3, []u32{0, 0, s.debug_file}, text[..end]) }
+        else { s.debug_string(2, []u32{}, text[start..end]) }
+        if end == len(text) { break }
+        start = end
+    }
+}
+
+priv fn debug_name(s: *Shader, id: u32, name: str) {
+    if s.debug_file != 0 { s.debug_string(5, []u32{id}, ast_plain(name)) }
+}
+
+priv fn debug_line(s: *Shader, pos: Pos) {
+    if s.debug_file != 0 && pos.file == s.file && pos.line > 0 {
+        op(&s.cur.code, 8, []u32{s.debug_file, u32(pos.line), u32(pos.col)})
+    }
+}
+
+priv fn unsupported(s: *Shader, pos: Pos, reason: str) -> Value {
+    if s.errs.is_empty() {
+        context := if s.trace.is_empty() { "" } else { fmt(s.stage, " `", join(s.trace.items(), " -> "), "`: ") }
+        s.errs.push(Diag{pos: pos, msg: fmt("shader: ", context, reason)})
+    }
+    return Value{}
+}
+
+priv fn width(name: str) -> u32 {
+    match name {
+        "f32" => 1
+        "vec2" => 2
+        "vec3" => 3
+        "vec4" => 4
+        "bool" => S_BOOL
+        "u32" => S_UINT
+        "mat4" => S_MATRIX
+        _ => 0
+    }
+}
+
+priv fn float_type(t: u32) -> bool { t >= 1 && t <= 4 }
+
+priv fn inst(s: *Shader, opcode: u32, ty: u32, operands: []u32) -> Value {
+    id := s.fresh()
+    words := &s.cur.code
+    words.push((u32(len(operands) + 3) << 16) | opcode)
+    words.push(ty)
+    words.push(id)
+    words.extend(operands)
+    return Value{id, ty}
+}
+
+priv fn pointer_type(s: *Shader, storage: u32, ty: u32) -> u32 {
+    id, known := s.pointers.get((storage, ty))
+    if !known {
+        id = s.fresh()
+        op(&s.types, 32, []u32{id, storage, ty})
+        s.pointers.set((storage, ty), id)
+    }
+    return id
+}
+
+priv fn global_var(s: *Shader, storage: u32, ty: u32) -> u32 {
+    id := s.fresh()
+    op(&s.globals, 59, []u32{s.pointer_type(storage, ty), id, storage})
+    return id
+}
+
+priv fn constant(s: *Shader, ty: u32, bits: u32) -> Value {
+    id, known := s.constants.get((ty, bits))
+    if !known {
+        id = s.fresh()
+        if ty == S_BOOL {
+            op(&s.types, 42 - bits, []u32{ty, id})
+        } else if ty == 1 || ty == S_UINT {
+            op(&s.types, 43, []u32{ty, id, bits})
+        } else {
+            op(&s.types, 46, []u32{ty, id})
+        }
+        s.constants.set((ty, bits), id)
+    }
+    return Value{id, ty}
+}
+
+priv fn scalar(s: *Shader, x: f32) -> Value { s.constant(1, cast[u32](x)) }
+priv fn uint_lit(s: *Shader, x: u32) -> Value { s.constant(S_UINT, x) }
+
+priv fn lookup(s: *Shader, name: str) -> Symbol {
+    n := s.cur.symbols.len
+    while n > 0 {
+        n -= 1
+        if s.cur.symbols[n].name == name { return s.cur.symbols[n] }
+    }
+    return Symbol{}
+}
+
+// Function storage is declared in the entry block, initialized at the
+// declaration site. Block scope is recovered by truncating the symbol stack.
+priv fn local(s: *Shader, name: str, v: Value) -> u32 {
+    p := s.fresh()
+    s.debug_name(p, name)
+    op(&s.cur.vars, 59, []u32{s.pointer_type(7, v.ty), p, 7})
+    op(&s.cur.code, 62, []u32{p, v.id})
+    s.cur.symbols.push(Symbol{name, Value{p, v.ty}, Local})
+    return p
+}
+
+priv fn read_symbol(s: *Shader, sym: Symbol, pos: Pos) -> Value {
+    v := sym.value
+    match sym.kind {
+        Local => s.inst(61, v.ty, []u32{v.id})
+        Binding => v
+        _ => s.unsupported(pos, "resources need a field, an index or a sampling operation")
+    }
+}
+
+priv fn port(s: *Shader, storage: u32, ty: u32, location: i64) -> u32 {
+    id := s.global_var(storage, ty)
+    if location < 0 {
+        op(&s.decorations, 71, []u32{id, 11, 0}) // BuiltIn Position
+    } else {
+        op(&s.decorations, 71, []u32{id, 30, u32(location)})
+    }
+    s.entry.push(id)
+    return id
+}
+
+// Vulkan 1.0 uses Uniform + BufferBlock for storage buffers. Share the
+// layout type between descriptors of the same kind and element type.
+priv fn block_type(s: *Shader, data: bool, ty: u32) -> u32 {
+    block, known := s.blocks.get((data, ty))
+    if known { return block }
+    block = s.fresh()
+    member := ty
+    if data {
+        member = s.fresh()
+        op(&s.types, 29, []u32{member, ty})
+        stride := if ty == S_UINT { u32(4) } else { 4 * ty }
+        op(&s.decorations, 71, []u32{member, 6, stride})
+    }
+    op(&s.types, 30, []u32{block, member})
+    op(&s.decorations, 71, []u32{block, if data { 3 } else { 2 }})
+    op(&s.decorations, 72, []u32{block, 0, 35, 0})
+    if ty == S_MATRIX {
+        op(&s.decorations, 72, []u32{block, 0, 5})
+        op(&s.decorations, 72, []u32{block, 0, 7, 16})
+    }
+    s.blocks.set((data, ty), block)
+    return block
+}
+
+priv fn descriptor(s: *Shader, name: str, ty: str, kind: str, id: u32) {
+    binding := s.base + u32(s.resources.len)
+    op(&s.decorations, 71, []u32{id, 34, 0})
+    op(&s.decorations, 71, []u32{id, 33, binding})
+    s.resources.push(ShaderResource{ast_plain(name), ty, kind, binding})
+    s.debug_name(id, name)
+}
+
+priv fn parameters(s: *Shader, f: *FnDecl) {
+    grid := false
+    for i in 0..f.params.len {
+        name := f.params[i].0
+        t := ast_type_str(&f.params[i].1)
+        ty := width(t)
+        if t == "ShaderInvocation" && s.stage == "compute" && !grid {
+            grid = true
+            id := s.global_var(1, S_GRID)
+            s.debug_name(id, name)
+            op(&s.decorations, 71, []u32{id, 11, 28})
+            s.entry.push(id)
+            s.cur.symbols.push(Symbol{name, s.inst(61, S_GRID, []u32{id}), Invocation})
+        } else if t == "ShaderShadow" {
+            if s.depth_sampler == 0 {
+                image := s.fresh()
+                s.depth_sampler = s.fresh()
+                op(&s.types, 25, []u32{image, 1, 1, 1, 0, 0, 1, 0})
+                op(&s.types, 27, []u32{s.depth_sampler, image})
+            }
+            id := s.global_var(0, s.depth_sampler)
+            s.descriptor(name, t, "combined_image_sampler", id)
+            s.cur.symbols.push(Symbol{name, Value{id, s.depth_sampler}, Shadow})
+        } else if (t == "ShaderStorageImage" || t == "ShaderFloatImage") && s.stage == "compute" {
+            if s.coord_type == 0 {
+                s.coord_type = s.fresh()
+                op(&s.types, 23, []u32{s.coord_type, S_UINT, 2})
+            }
+            hdr := t == "ShaderFloatImage"
+            image := if hdr { &s.float_image } else { &s.storage_image }
+            if *image == 0 {
+                *image = s.fresh()
+                op(&s.types, 25, []u32{*image, 1, 1, 0, 0, 0, 2, if hdr { 1 } else { 4 }})
+            }
+            id := s.global_var(0, *image)
+            s.descriptor(name, t, "storage_image", id)
+            s.cur.symbols.push(Symbol{name, Value{id, *image}, StorageImage})
+        } else if t == "ShaderTexture" || t == "ShaderMipTexture" {
+            id := s.global_var(0, S_SAMPLER)
+            s.descriptor(name, t, "combined_image_sampler", id)
+            s.cur.symbols.push(Symbol{name, Value{id, S_SAMPLER}, if t == "ShaderTexture" { Texture } else { MipTexture }})
+        } else if t == "ShaderUniform[vec4]" || t == "ShaderUniform[mat4]" {
+            elem := if t == "ShaderUniform[vec4]" { u32(4) } else { S_MATRIX }
+            id := s.global_var(2, s.block_type(false, elem))
+            s.descriptor(name, t, "uniform_buffer", id)
+            s.cur.symbols.push(Symbol{name, Value{id, elem}, Uniform})
+        } else if starts_with(t, "[]") {
+            elem := width(t[2..])
+            if elem != 1 && elem != 2 && elem != 4 && elem != S_UINT {
+                s.unsupported(f.pos, "storage elements must be f32, vec2, vec4 or u32 (vec3 has a different GPU stride)")
+                return
+            }
+            id := s.global_var(2, s.block_type(true, elem))
+            if s.stage != "compute" { op(&s.decorations, 71, []u32{id, 24}) }
+            s.descriptor(name, t, "storage_buffer", id)
+            s.cur.symbols.push(Symbol{name, Value{id, elem}, Data})
+        } else if ty == S_MATRIX && s.stage == "vertex" && i == f.params.len - 1 {
+            s.push = true
+            block := s.block_type(false, ty)
+            id := s.global_var(9, block)
+            s.debug_name(id, name)
+            v := s.inst(61, block, []u32{id})
+            s.cur.symbols.push(Symbol{name, s.inst(81, ty, []u32{v.id, 0}), Binding})
+        } else if float_type(ty) && s.stage != "compute" {
+            id := s.port(1, ty, s.inputs.len)
+            s.debug_name(id, name)
+            s.inputs.push(t)
+            s.local(name, s.inst(61, ty, []u32{id}))
+        } else {
+            s.unsupported(f.pos, fmt("invalid ", s.stage, " parameter `", ast_plain(name), "` of type ", t))
+            return
+        }
+    }
+    if s.stage == "compute" && is_some(f.ret) { s.unsupported(f.pos, "compute entries write through slices and have no return type") }
+    if s.stage != "compute" && !is_some(f.ret) { s.unsupported(f.pos, "graphics entries must return a vec4 or a vertex output tuple") }
+}
+
+priv fn label(s: *Shader, id: u32) {
+    op(&s.cur.code, 248, []u32{id})
+    s.cur.label = id
+    s.cur.terminated = false
+}
+
+priv fn branch(s: *Shader, dest: u32) {
+    if !s.cur.terminated { op(&s.cur.code, 249, []u32{dest}) }
+    s.cur.terminated = true
+}
+
+priv fn select_branch(s: *Shader, test: Value, yes: u32, no: u32, end: u32, pos: Pos) {
+    if test.ty != S_BOOL { s.unsupported(pos, "condition must be boolean") }
+    op(&s.cur.code, 247, []u32{end, 0})
+    op(&s.cur.code, 250, []u32{test.id, yes, no})
+}
+
+priv fn element_address(s: *Shader, buf: Symbol, index: Value) -> Value {
+    b := buf.value
+    return if buf.kind == Shared {
+        s.inst(65, s.pointer_type(4, b.ty), []u32{b.id, index.id})
+    } else {
+        s.inst(65, s.pointer_type(2, b.ty), []u32{b.id, s.uint_lit(0).id, index.id})
+    }
+}
+
+// Out-of-range reads produce zero, writes are discarded. Do not materialize
+// a pointer outside the in-bounds branch, even when the descriptor is empty.
+priv fn storage_access(s: *Shader, buf: Symbol, index: Value, write: Opt[Value], pos: Pos) -> Value {
+    if (buf.kind != Data && buf.kind != Shared) || index.ty != S_UINT { return s.unsupported(pos, "index a storage slice with a u32") }
+    if is_some(write) && s.stage != "compute" { return s.unsupported(pos, "only compute entries can write storage buffers") }
+    b := buf.value
+    length := if buf.kind == Shared { s.lanes() } else { s.inst(68, S_UINT, []u32{b.id, 0}) }
+    valid := s.inst(176, S_BOOL, []u32{index.id, length.id})
+    inside := s.fresh()
+    end := s.fresh()
+    prev := s.cur.label
+    s.select_branch(valid, inside, end, end, pos)
+    s.label(inside)
+    addr := s.element_address(buf, index)
+    match write {
+        Some(v) => {
+            if v.ty != b.ty { return s.unsupported(pos, "storage write type does not match the buffer") }
+            op(&s.cur.code, 62, []u32{addr.id, v.id})
+            s.branch(end)
+            s.label(end)
+            return v
+        }
+        None => {
+            v := s.inst(61, b.ty, []u32{addr.id})
+            s.branch(end)
+            s.label(end)
+            return s.inst(245, b.ty, []u32{v.id, inside, s.constant(b.ty, 0).id, prev})
+        }
+    }
+}
+
+priv fn splat(s: *Shader, v: Value, ty: u32, pos: Pos) -> Value {
+    if v.ty == ty { return v }
+    if v.ty != 1 || !float_type(ty) { return s.unsupported(pos, "expected a matching float or vector") }
+    return s.inst(80, ty, vec_fill(i64(ty), v.id).items())
+}
+
+priv fn binary(s: *Shader, kind: BinOp, left: Value, right: Value, pos: Pos) -> Value {
+    a := left
+    b := right
+    if a.ty == S_MATRIX && kind == Mul && (b.ty == 4 || b.ty == S_MATRIX) {
+        return s.inst(if b.ty == 4 { 145 } else { 146 }, b.ty, []u32{a.id, b.id})
+    }
+    if a.ty != b.ty && float_type(a.ty) && float_type(b.ty) {
+        t := max(a.ty, b.ty)
+        a = s.splat(a, t, pos)
+        b = s.splat(b, t, pos)
+    }
+    if a.ty != b.ty { return s.unsupported(pos, "operands must have matching shader types, use f32() or u32()") }
+    u := a.ty == S_UINT
+    if !u && !float_type(a.ty) && a.ty != S_BOOL { return s.unsupported(pos, "expected scalar or vector operands") }
+    code: u32 = match kind {
+        Add => if u { 128 } else { 129 }
+        Sub => if u { 130 } else { 131 }
+        Mul => if u { 132 } else { 133 }
+        Div => if u { 134 } else { 136 }
+        Rem => if u { 137 } else { 140 }
+        Eq => if u { 170 } else if a.ty == S_BOOL { 164 } else { 180 }
+        Ne => if u { 171 } else if a.ty == S_BOOL { 165 } else { 183 }
+        Lt => if u { 176 } else { 184 }
+        Le => if u { 178 } else { 188 }
+        Gt => if u { 172 } else { 186 }
+        Ge => if u { 174 } else { 190 }
+        And => 199
+        Or => 197
+        Xor => 198
+        Shr => 194
+        Shl => 196
+        _ => 0
+    }
+    if code == 0 || (code >= 194 && !u) || (a.ty == S_BOOL && code != 164 && code != 165) {
+        return s.unsupported(pos, "unsupported operator for this shader type")
+    }
+    // Keep invalid integer operands away from undefined SPIR-V operations.
+    if u && (kind == Div || kind == Rem) {
+        zero := s.uint_lit(0)
+        empty := s.binary(Eq, b, zero, pos)
+        divisor := s.inst(169, S_UINT, []u32{empty.id, s.uint_lit(1).id, b.id})
+        quotient := s.inst(code, S_UINT, []u32{a.id, divisor.id})
+        return s.inst(169, S_UINT, []u32{empty.id, zero.id, quotient.id})
+    }
+    if u && (kind == Shl || kind == Shr) { b = s.binary(And, b, s.uint_lit(31), pos) }
+    compare := code >= 164 && code <= 191
+    if compare && a.ty >= 2 && a.ty <= 4 {
+        return s.unsupported(pos, "compare individual vector components")
+    }
+    return s.inst(code, if compare { S_BOOL } else { a.ty }, []u32{a.id, b.id})
+}
+
+priv fn ext_inst(s: *Shader, code: u32, ty: u32, args: []Value) -> Value {
+    if s.glsl == 0 { s.glsl = s.fresh() }
+    ids := vec_of([]u32{s.glsl, code})
+    for arg in args { ids.push(arg.id) }
+    return s.inst(12, ty, ids.items())
+}
+
+// GLSL.std.450 has several arity-dependent instructions. Keep validation
+// here even for type-checked calls (user overloads need not be intrinsics).
+priv fn math_call(s: *Shader, name: str, args: []Value, pos: Pos) -> Value {
+    if len(args) == 0 { return s.unsupported(pos, fmt("unsupported call to ", name)) }
+    a := args[0]
+    t := a.ty
+    if name == "f32" || name == "u32" {
+        if len(args) == 1 {
+            if t == width(name) { return a }
+            if t == S_UINT && name == "f32" { return s.inst(112, 1, []u32{a.id}) }
+            if t == 1 && name == "u32" { return s.inst(109, S_UINT, []u32{a.id}) }
+        }
+        return s.unsupported(pos, "convert between f32 and u32 scalars")
+    }
+    if t == S_UINT && (name == "min" || name == "max") && len(args) == 2 && args[1].ty == t {
+        return s.ext_inst(if name == "min" { 38 } else { 41 }, t, args)
+    }
+    if !float_type(t) { return s.unsupported(pos, fmt("unsupported shader call to ", name)) }
+    if name == "saturate" && len(args) == 1 && t == 1 {
+        return s.ext_inst(43, t, []Value{a, s.scalar(0), s.scalar(1)})
+    }
+    if t > 1 {
+        if name == "length_sq" && len(args) == 1 { return s.inst(148, 1, []u32{a.id, a.id}) }
+        if name == "normalize" && len(args) == 1 {
+            // GLSL Normalize(0) is undefined. Preserve Marvin's zero result.
+            square := s.inst(148, 1, []u32{a.id, a.id})
+            zero := s.scalar(0)
+            empty := s.binary(Eq, square, zero, pos)
+            safe := s.inst(169, 1, []u32{empty.id, s.scalar(1).id, square.id})
+            inv := s.ext_inst(32, 1, []Value{safe})
+            return s.binary(Mul, a, inv, pos)
+        }
+        if name == "lerp" && len(args) == 3 && args[1].ty == t && args[2].ty == 1 {
+            return s.ext_inst(46, t, []Value{a, args[1], s.splat(args[2], t, pos)})
+        }
+    }
+    for arg in args {
+        if arg.ty != t { return s.unsupported(pos, fmt("incompatible arguments to ", name)) }
+    }
+    if len(args) == 2 && t > 1 {
+        b := args[1]
+        if name == "dot" { return s.inst(148, 1, []u32{a.id, b.id}) }
+        if name == "distance" { return s.ext_inst(67, 1, args) }
+        if name == "reflect" { return s.ext_inst(71, t, args) }
+        if name == "cross" {
+            if t == 3 { return s.ext_inst(68, 3, args) }
+            if t == 2 {
+                x := s.binary(Mul, s.part(a, 0), s.part(b, 1), pos)
+                y := s.binary(Mul, s.part(a, 1), s.part(b, 0), pos)
+                return s.binary(Sub, x, y, pos)
+            }
+        }
+    }
+    if name == "length" && t > 1 && len(args) == 1 { return s.ext_inst(66, 1, args) }
+    code: u32 = match name {
+        "abs", "fabs" => 4
+        "trunc" => 3
+        "sign" => 6
+        "floor" => 8
+        "ceil" => 9
+        "fract" => 10
+        "radians" => 11
+        "degrees" => 12
+        "sin" => 13
+        "cos" => 14
+        "tan" => 15
+        "asin" => 16
+        "acos" => 17
+        "atan" => 18
+        "atan2" => 25
+        "pow" => 26
+        "exp" => 27
+        "log" => 28
+        "exp2" => 29
+        "log2" => 30
+        "sqrt" => 31
+        "min", "fmin" => 37
+        "max", "fmax" => 40
+        "clamp" => 43
+        "lerp" => 46
+        "step" => 48
+        "smoothstep" => 49
+        _ => 0
+    }
+    n := if code == 43 || code == 46 || code == 49 { 3 } else if code == 25 || code == 26 || code == 37 || code == 40 || code == 48 { 2 } else { 1 }
+    if code == 0 || len(args) != n { return s.unsupported(pos, fmt("unsupported shader call to ", name)) }
+    return s.ext_inst(code, t, args)
+}
+
+priv fn part(s: *Shader, v: Value, index: u32) -> Value {
+    if v.ty == 1 { return v }
+    return s.inst(81, 1, []u32{v.id, index})
+}
+
+priv fn field(s: *Shader, base: *Expr, name: str, pos: Pos) -> Value {
+    match base.k {
+        Ident(n) => {
+            sym := s.lookup(n)
+            if sym.kind == Invocation {
+                lane: u32 = match name { "x" => 0; "y" => 1; "z" => 2; _ => 3 }
+                if lane > 2 { return s.unsupported(pos, "expected invocation x, y or z") }
+                return s.inst(81, S_UINT, []u32{sym.value.id, lane})
+            }
+            if sym.kind == Uniform && name == "value" {
+                ptr_ty := s.pointer_type(2, sym.value.ty)
+                addr := s.inst(65, ptr_ty, []u32{sym.value.id, s.uint_lit(0).id})
+                return s.inst(61, sym.value.ty, []u32{addr.id})
+            }
+        }
+        _ => {}
+    }
+    v := s.emit_expr(base, 0)
+    if !float_type(v.ty) || v.ty == 1 || len(name) > 4 { return s.unsupported(pos, "expected a vector swizzle") }
+    ids := vec[u32]()
+    for c in name {
+        lane: u32 = match c {
+            'x', 'r' => 0
+            'y', 'g' => 1
+            'z', 'b' => 2
+            'w', 'a' => 3
+            _ => 4
+        }
+        if lane >= v.ty { return s.unsupported(pos, "invalid vector component") }
+        ids.push(s.part(v, lane).id)
+    }
+    if ids.len == 1 { return Value{ids[0], 1} }
+    return s.inst(80, u32(ids.len), ids.items())
+}
+
+priv fn lanes(s: *Shader) -> Value {
+    return s.uint_lit(s.group[0] * s.group[1] * s.group[2])
+}
+
+// Only permit collectives in straight-line control flow. The restriction
+// also applies to helper calls, including cached and nested helpers.
+priv fn uniform_point(s: *Shader, pos: Pos, name: str) -> bool {
+    if s.cur.conditional != 0 || s.cur.returned {
+        s.unsupported(pos, fmt(name, " requires uniform execution; move it outside branches and loops and before early returns"))
+        return false
+    }
+    return true
+}
+
+priv fn shared_local(s: *Shader, name: str, e: *Expr, pos: Pos) -> bool {
+    ty: u32
+    match e.k {
+        Call(c, args) if args.len == 0 => {
+            match c.k {
+                Ident(n) => {
+                    if s.find_helper(n, pos) != nil { return false }
+                    ty = match n {
+                        "shared_u32" => S_UINT
+                        "shared_f32" => 1
+                        "shared_vec2" => 2
+                        "shared_vec4" => 4
+                        _ => 0
+                    }
+                }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+    if ty == 0 { return false }
+    if s.stage != "compute" || s.depth != 0 {
+        s.unsupported(pos, "shared arrays require a compute entry")
+        return true
+    }
+    if !s.uniform_point(pos, "shared array declaration") { return true }
+    stride := if ty == S_UINT { u32(4) } else { ty * 4 }
+    s.shared_bytes += stride * s.group[0] * s.group[1] * s.group[2]
+    if s.shared_bytes > 16384 {
+        s.unsupported(pos, "shared arrays exceed the portable 16 KiB workgroup budget")
+        return true
+    }
+    array, known := s.shared_arrays.get(ty)
+    if !known {
+        array = s.fresh()
+        op(&s.types, 28, []u32{array, ty, s.lanes().id})
+        s.shared_arrays.set(ty, array)
+    }
+    id := s.global_var(4, array)
+    s.debug_name(id, name)
+    s.cur.symbols.push(Symbol{name, Value{id, ty}, Shared})
+    return true
+}
+
+// Vulkan 1.0 exposes workgroup and descriptor memory through different
+// storage classes. Never form an out-of-bounds atomic pointer.
+priv fn atomic_opcode(name: str) -> u32 {
+    match name {
+        "atomic_load" => 227
+        "atomic_store" => 228
+        "atomic_swap" => 229
+        "atomic_cas" => 230
+        "atomic_add" => 234
+        "atomic_sub" => 235
+        "atomic_and" => 240
+        "atomic_or" => 241
+        "atomic_xor" => 242
+        _ => 0
+    }
+}
+
+priv fn shader_atomic(s: *Shader, code: u32, args: *Vec[Expr], pos: Pos) -> (Value, Value) {
+    if s.stage != "compute" { return (s.unsupported(pos, "GPU atomics require compute"), Value{}) }
+    buf := Symbol{}
+    index := Value{}
+    match args[0].k {
+        Un(Addr, target) => {
+            match target.k {
+                Index(base, indices) if indices.len == 1 => {
+                    match base.k {
+                        Ident(n) => buf = s.lookup(n)
+                        _ => {}
+                    }
+                    index = s.emit_expr(&indices[0], S_UINT)
+                }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+    if (buf.kind != Data && buf.kind != Shared) || buf.value.ty != S_UINT || index.ty != S_UINT {
+        return (s.unsupported(pos, "atomic address must be &buffer[index] on a u32 storage or shared array"), Value{})
+    }
+    operands: [2]Value
+    for i in 1..args.len {
+        operands[i - 1] = s.emit_expr(&args[i], S_UINT)
+        if operands[i - 1].ty != S_UINT { return (s.unsupported(pos, "atomic operands must be u32"), Value{}) }
+    }
+    shared := buf.kind == Shared
+    scope := s.uint_lit(if shared { 2 } else { 1 })
+    memory: u32 = if shared { 0x100 } else { 0x40 }
+    acquire := s.uint_lit(memory | 2)
+    release := s.uint_lit(memory | 4)
+    both := s.uint_lit(memory | 8)
+    length := if shared { s.lanes() } else { s.inst(68, S_UINT, []u32{buf.value.id, 0}) }
+    valid := s.inst(176, S_BOOL, []u32{index.id, length.id})
+    inside := s.fresh()
+    end := s.fresh()
+    prev := s.cur.label
+    s.select_branch(valid, inside, end, end, pos)
+    s.label(inside)
+    addr := s.element_address(buf, index)
+    old := Value{}
+    if code == 228 {
+        op(&s.cur.code, 228, []u32{addr.id, scope.id, release.id, operands[0].id})
+    } else if code == 227 {
+        old = s.inst(code, S_UINT, []u32{addr.id, scope.id, acquire.id})
+    } else if code == 230 {
+        old = s.inst(code, S_UINT, []u32{addr.id, scope.id, both.id, acquire.id, operands[1].id, operands[0].id})
+    } else {
+        old = s.inst(code, S_UINT, []u32{addr.id, scope.id, both.id, operands[0].id})
+    }
+    s.branch(end)
+    s.label(end)
+    if code == 228 { return (Value{}, Value{}) }
+    result := s.inst(245, S_UINT, []u32{old.id, inside, s.uint_lit(0).id, prev})
+    success := Value{}
+    if code == 230 {
+        eq := s.binary(Eq, result, operands[0], pos)
+        success = s.inst(167, S_BOOL, []u32{valid.id, eq.id})
+    }
+    return (result, success)
+}
+
+priv fn storage_image_call(s: *Shader, name: str, args: *Vec[Expr], pos: Pos) -> Value {
+    if s.stage != "compute" { return s.unsupported(pos, "storage images require a compute shader") }
+    sym := Symbol{}
+    match args[0].k {
+        Ident(n) => sym = s.lookup(n)
+        _ => {}
+    }
+    if sym.kind != StorageImage { return s.unsupported(pos, "pass a storage image parameter directly") }
+    image := s.inst(61, sym.value.ty, []u32{sym.value.id})
+    size := s.inst(104, s.coord_type, []u32{image.id})
+    w := s.inst(81, S_UINT, []u32{size.id, 0})
+    h := s.inst(81, S_UINT, []u32{size.id, 1})
+    if name == "image_width" { return w }
+    if name == "image_height" { return h }
+    x := s.emit_expr(&args[1], S_UINT)
+    y := s.emit_expr(&args[2], S_UINT)
+    if x.ty != S_UINT || y.ty != S_UINT { return s.unsupported(pos, "image coordinates must be u32") }
+    write := name == "image_write"
+    value := Value{}
+    if write {
+        value = s.emit_expr(&args[3], 4)
+        if value.ty != 4 { return s.unsupported(pos, "image_write requires vec4") }
+    }
+    a := s.binary(Lt, x, w, pos)
+    b := s.binary(Lt, y, h, pos)
+    valid := s.inst(167, S_BOOL, []u32{a.id, b.id})
+    inside := s.fresh()
+    end := s.fresh()
+    prev := s.cur.label
+    s.select_branch(valid, inside, end, end, pos)
+    s.label(inside)
+    coord := s.inst(80, s.coord_type, []u32{x.id, y.id})
+    if write { op(&s.cur.code, 99, []u32{image.id, coord.id, value.id}) }
+    else { value = s.inst(98, 4, []u32{image.id, coord.id}) }
+    s.branch(end)
+    s.label(end)
+    if write { return Value{} }
+    return s.inst(245, 4, []u32{value.id, inside, s.constant(4, 0).id, prev})
+}
+
+priv fn shader_call(s: *Shader, name: str, args: *Vec[Expr], pos: Pos) -> Value {
+    helper := s.find_helper(name, pos)
+    if helper == nil {
+        code := atomic_opcode(name)
+        if code == 230 { return s.unsupported(pos, "bind atomic_cas with old, success := atomic_cas(...)") }
+        if code != 0 { return s.shader_atomic(code, args, pos).0 }
+        if ((name == "image_width" || name == "image_height") && args.len == 1) || (name == "image_read" && args.len == 3) {
+            return s.storage_image_call(name, args, pos)
+        }
+        if (name == "sample_lod" && args.len == 3) || (name == "sample_auto" && args.len == 2) {
+            tex := Symbol{}
+            match args[0].k {
+                Ident(n) => tex = s.lookup(n)
+                _ => {}
+            }
+            if tex.kind != MipTexture { return s.unsupported(pos, "pass a ShaderMipTexture parameter directly") }
+            uv := s.emit_expr(&args[1], 2)
+            if uv.ty != 2 { return s.unsupported(pos, "texture coordinates must be vec2") }
+            sampled := s.inst(61, S_SAMPLER, []u32{tex.value.id})
+            if name == "sample_auto" {
+                if s.stage != "fragment" { return s.unsupported(pos, "implicit LOD requires a fragment shader") }
+                if !s.uniform_point(pos, name) { return Value{} }
+                s.cur.derivatives = true
+                return s.inst(87, 4, []u32{sampled.id, uv.id})
+            }
+            lod := s.emit_expr(&args[2], 1)
+            if lod.ty != 1 { return s.unsupported(pos, "LOD must be f32") }
+            return s.inst(88, 4, []u32{sampled.id, uv.id, 2, lod.id})
+        }
+    }
+    if helper == nil && (name == "ddx" || name == "ddy" || name == "fwidth") && args.len == 1 {
+        if s.stage != "fragment" { return s.unsupported(pos, "screen-space derivatives require a fragment shader") }
+        if !s.uniform_point(pos, name) { return Value{} }
+        s.cur.derivatives = true
+        v := s.emit_expr(&args[0], 1)
+        if !float_type(v.ty) { return s.unsupported(pos, "derivatives require f32 or a float vector") }
+        code: u32 = if name == "ddx" { 207 } else if name == "ddy" { 208 } else { 209 }
+        return s.inst(code, v.ty, []u32{v.id})
+    }
+    if helper == nil && args.len == 0 && (name == "vertex_index" || name == "instance_index") {
+        if s.stage != "vertex" { return s.unsupported(pos, "vertex and instance indices require the vertex stage") }
+        slot := if name == "vertex_index" { 0 } else { 1 }
+        if s.index_inputs[slot] == 0 {
+            id := s.global_var(1, S_UINT)
+            s.index_inputs[slot] = id
+            s.debug_name(id, name)
+            op(&s.decorations, 71, []u32{id, 11, 42 + u32(slot)})
+            s.entry.push(id)
+        }
+        return s.inst(61, S_UINT, []u32{s.index_inputs[slot]})
+    }
+    if helper == nil && args.len == 0 && (name == "local_index" || name == "workgroup_size") {
+        if s.stage != "compute" { return s.unsupported(pos, "workgroup built-ins require a compute shader") }
+        if name == "workgroup_size" { return s.lanes() }
+        if s.lane_id == 0 {
+            s.lane_id = s.global_var(1, S_UINT)
+            op(&s.decorations, 71, []u32{s.lane_id, 11, 29})
+            s.entry.push(s.lane_id)
+        }
+        return s.inst(61, S_UINT, []u32{s.lane_id})
+    }
+    if helper == nil && ((name == "sample_shadow" && args.len == 3) || (name == "sample_2d" && args.len == 2) || (name == "len" && args.len == 1)) {
+        match args[0].k {
+            Ident(n) => {
+                sym := s.lookup(n)
+                if name == "len" && sym.kind == Shared { return s.lanes() }
+                if name == "sample_shadow" && sym.kind == Shadow {
+                    uv := s.emit_expr(&args[1], 2)
+                    ref := s.emit_expr(&args[2], 1)
+                    if uv.ty != 2 || ref.ty != 1 { return s.unsupported(pos, "shadow sampling needs vec2 coordinates and f32 reference depth") }
+                    sampled := s.inst(61, s.depth_sampler, []u32{sym.value.id})
+                    return s.inst(90, 1, []u32{sampled.id, uv.id, ref.id, 2, s.scalar(0).id})
+                }
+                if name == "len" && sym.kind == Data { return s.inst(68, S_UINT, []u32{sym.value.id, 0}) }
+                if name == "sample_2d" && sym.kind == Texture {
+                    uv := s.emit_expr(&args[1], 2)
+                    if uv.ty != 2 { return s.unsupported(pos, "texture coordinates must be vec2") }
+                    sampled := s.inst(61, S_SAMPLER, []u32{sym.value.id})
+                    return s.inst(88, 4, []u32{sampled.id, uv.id, 2, s.scalar(0).id})
+                }
+            }
+            _ => {}
+        }
+        return s.unsupported(pos, "pass a shader resource parameter directly")
+    }
+    ty := width(name)
+    if ty >= 2 && ty <= 4 {
+        ids := vec[u32]()
+        for i in 0..args.len {
+            v := s.emit_expr(&args[i], 1)
+            if !float_type(v.ty) { return s.unsupported(pos, "expected float vector components") }
+            if args.len == 1 && v.ty == 1 { return s.splat(v, ty, pos) }
+            for j in 0..i64(v.ty) {
+                if ids.len < i64(ty) { ids.push(s.part(v, u32(j)).id) }
+            }
+        }
+        if ids.len != i64(ty) { return s.unsupported(pos, "invalid component count") }
+        return s.inst(80, ty, ids.items())
+    }
+    values := vec[Value]()
+    for i in 0..args.len {
+        hint: u32 = if helper != nil && i < helper.params.len { width(ast_type_str(&helper.params[i].1)) } else if name == "u32" { S_UINT } else if i > 0 { values[0].ty } else { 1 }
+        values.push(s.emit_expr(&args[i], hint))
+    }
+    if helper != nil { return s.call_helper(helper, values.items(), pos) }
+    return s.math_call(name, values.items(), pos)
+}
+
+priv fn short_circuit(s: *Shader, kind: BinOp, x: *Expr, y: *Expr) -> Value {
+    a := s.emit_expr(x, S_BOOL)
+    prev := s.cur.label
+    rhs := s.fresh()
+    end := s.fresh()
+    if kind == LAnd { s.select_branch(a, rhs, end, end, x.pos) }
+    else { s.select_branch(a, end, rhs, end, x.pos) }
+    s.label(rhs)
+    s.cur.conditional += 1
+    defer { s.cur.conditional -= 1 }
+    b := s.emit_expr(y, S_BOOL)
+    if b.ty != S_BOOL { return s.unsupported(y.pos, "expected a boolean expression") }
+    last := s.cur.label
+    s.branch(end)
+    s.label(end)
+    return s.inst(245, S_BOOL, []u32{a.id, prev, b.id, last})
+}
+
+// Resolve file constants without capturing shader locals of the same name.
+priv fn shader_constant(s: *Shader, name: str, pos: Pos) -> Value {
+    for i in 0..s.decls.len {
+        match s.decls[i] {
+            Const(&c) if c.pos.file == s.file && c.name == name => {
+                if s.depth >= 64 { return s.unsupported(pos, "shader constant nesting exceeds 64 levels") }
+                hint: u32
+                match c.ty {
+                    Some(t) => {
+                        hint = width(ast_type_str(&t))
+                        if hint == 0 { return s.unsupported(c.pos, "unsupported shader constant type") }
+                    }
+                    None => {}
+                }
+                saved := s.cur.symbols
+                s.cur.symbols = vec[Symbol]()
+                s.depth += 1
+                v := s.emit_expr(&c.val, hint)
+                s.depth -= 1
+                s.cur.symbols = saved
+                if hint != 0 && v.ty != hint { return s.unsupported(c.pos, "incompatible shader constant") }
+                return v
+            }
+            _ => {}
+        }
+    }
+    return s.unsupported(pos, fmt("unknown shader value `", ast_plain(name), "` (use a parameter, local or file constant)"))
+}
+
+priv fn emit_expr(s: *Shader, e: *Expr, expected: u32) -> Value {
+    if !s.errs.is_empty() { return Value{} }
+    match e.k {
+        Ident(n) => {
+            sym := s.lookup(n)
+            if sym.value.id == 0 { return s.shader_constant(n, e.pos) }
+            return s.read_symbol(sym, e.pos)
+        }
+        Float(_, x) => return s.scalar(x)
+        Int(n, _) => {
+            if float_type(expected) { return s.scalar(f32(n)) }
+            if n > 0xffffffff { return s.unsupported(e.pos, "integer is outside u32 range") }
+            return s.uint_lit(u32(n))
+        }
+        Bool(v) => return s.constant(S_BOOL, u32(v))
+        Un(kind, x) => {
+            a := s.emit_expr(x, expected)
+            if kind == Neg && float_type(a.ty) { return s.inst(127, a.ty, []u32{a.id}) }
+            if kind == Not && a.ty == S_BOOL { return s.inst(168, S_BOOL, []u32{a.id}) }
+            if kind == BitNot && a.ty == S_UINT { return s.inst(200, S_UINT, []u32{a.id}) }
+            return s.unsupported(e.pos, "unsupported shader unary operator")
+        }
+        Bin(kind, x, y) => {
+            if kind == LAnd || kind == LOr { return s.short_circuit(kind, x, y) }
+            a := s.emit_expr(x, expected)
+            b := s.emit_expr(y, a.ty)
+            return s.binary(kind, a, b, e.pos)
+        }
+        Field(base, name) => return s.field(base, name, e.pos)
+        Call(c, args) => {
+            match c.k {
+                Ident(name) => return s.shader_call(name, &args, e.pos)
+                _ => return s.unsupported(e.pos, "use a named shader function")
+            }
+        }
+        Index(base, args) if args.len == 1 => {
+            match base.k {
+                Ident(n) => return s.storage_access(s.lookup(n), s.emit_expr(&args[0], S_UINT), None, e.pos)
+                _ => return s.unsupported(e.pos, "index a storage parameter directly")
+            }
+        }
+        If(test, yes, no) => return s.shader_if_value(test, yes, no, expected)
+        _ => return s.unsupported(e.pos, "unsupported expression in shader")
+    }
+}
+
+// Branch through distinct blocks so each side evaluates only when selected.
+priv fn arm_value(s: *Shader, block: *Block, hint: u32) -> Value {
+    before := s.cur.symbols.len
+    defer { s.cur.symbols.truncate(before) }
+    for i in 0..block.stmts.len {
+        stmt := &block.stmts[i]
+        if i + 1 == block.stmts.len {
+            match stmt.k {
+                Expr(e) => return s.emit_expr(e, hint)
+                _ => {}
+            }
+        }
+        s.shader_stmt(stmt, false)
+        if s.cur.terminated { break }
+    }
+    return s.unsupported(block.end, "an if expression needs a value in both branches")
+}
+
+priv fn shader_if_value(s: *Shader, test: *Expr, yes: *Block, no: *Block, hint: u32) -> Value {
+    condition := s.emit_expr(test, S_BOOL)
+    s.cur.conditional += 1
+    defer { s.cur.conditional -= 1 }
+    a := s.fresh()
+    b := s.fresh()
+    end := s.fresh()
+    s.select_branch(condition, a, b, end, test.pos)
+    s.label(a)
+    x := s.arm_value(yes, hint)
+    left := s.cur.label
+    s.branch(end)
+    s.label(b)
+    y := s.arm_value(no, x.ty)
+    right := s.cur.label
+    s.branch(end)
+    s.label(end)
+    if x.ty != y.ty { return s.unsupported(test.pos, "shader branches must return the same type") }
+    return s.inst(245, x.ty, []u32{x.id, left, y.id, right})
+}
+
+// A watch changes only the final colour. Keep evaluating the original
+// expression so diagnostics, descriptor layouts and helper code stay intact.
+priv fn watch_colour(s: *Shader, pos: Pos) -> Value {
+    one := s.scalar(1)
+    zero := s.scalar(0)
+    sym := s.lookup(s.watch)
+    if sym.value.id == 0 {
+        // Distinguish returns before the declaration from a real zero.
+        return s.inst(80, 4, []u32{one.id, zero.id, one.id, one.id})
+    }
+    if sym.kind != Local { return s.unsupported(pos, "--watch expects a fragment input or local value") }
+    s.watched = true
+    v := s.read_symbol(sym, pos)
+    if v.ty == S_BOOL { v = s.inst(169, 1, []u32{v.id, one.id, zero.id}) }
+    if v.ty == 1 { return s.inst(80, 4, []u32{v.id, v.id, v.id, one.id}) }
+    if v.ty == 2 { return s.inst(80, 4, []u32{v.id, zero.id, one.id}) }
+    if v.ty == 3 { return s.inst(80, 4, []u32{v.id, one.id}) }
+    if v.ty == 4 { return v }
+    return s.unsupported(pos, "--watch expects bool, f32 or a float vector")
+}
+
+priv fn store_output(s: *Shader, expr: *Expr, i: i64) {
+    v := s.emit_expr(expr, 0)
+    if !float_type(v.ty) || (i == 0 && v.ty != 4) {
+        s.unsupported(expr.pos, "the first output must be vec4, other outputs must be f32 or float vectors")
+        return
+    }
+    if s.stage == "fragment" && (v.ty != 4 || i >= 4) {
+        s.unsupported(expr.pos, "fragment outputs must be one to four vec4 colours")
+        return
+    }
+    if s.watch != "" && i == 0 { v = s.watch_colour(expr.pos) }
+    if i == s.outputs.len {
+        dest := s.port(3, v.ty, if s.stage == "vertex" { i - 1 } else { i })
+        if s.debug_file != 0 {
+            s.debug_name(dest, if s.stage == "fragment" { fmt("colour", i) } else if i == 0 { "position" } else { fmt("varying", i - 1) })
+        }
+        s.outputs.push(Value{dest, v.ty})
+    }
+    if s.outputs[i].ty != v.ty { s.unsupported(expr.pos, "inconsistent shader output types"); return }
+    op(&s.cur.code, 62, []u32{s.outputs[i].id, v.id})
+}
+
+priv fn return_expr(s: *Shader, e: *Expr) {
+    if s.cur.result != 0 {
+        v := s.emit_expr(e, s.cur.result)
+        if v.ty != s.cur.result { s.unsupported(e.pos, "helper returned the wrong shader type") }
+        op(&s.cur.code, 254, []u32{v.id})
+    } else {
+        if s.stage == "compute" { s.unsupported(e.pos, "compute entries cannot return a value"); return }
+        match e.k {
+            Tuple(es) => {
+                for i in 0..es.len { s.store_output(&es[i], i) }
+            }
+            _ => s.store_output(e, 0)
+        }
+        op(&s.cur.code, 253, []u32{})
+    }
+    s.cur.terminated = true
+}
+
+priv fn shader_block(s: *Shader, block: *Block, result: bool) {
+    before := s.cur.symbols.len
+    for i in 0..block.stmts.len {
+        if s.cur.terminated || !s.errs.is_empty() { break }
+        s.shader_stmt(&block.stmts[i], result && i + 1 == block.stmts.len)
+    }
+    s.cur.symbols.truncate(before)
+}
+
+priv fn emit_if(s: *Shader, test: *Expr, yes: *Block, no: Opt[*Block], result: bool) {
+    cond := s.emit_expr(test, S_BOOL)
+    s.cur.conditional += 1
+    defer { s.cur.conditional -= 1 }
+    a := s.fresh()
+    end := s.fresh()
+    b := if is_some(no) { s.fresh() } else { end }
+    s.select_branch(cond, a, b, end, test.pos)
+    s.label(a)
+    s.shader_block(yes, result)
+    closed := s.cur.terminated
+    s.branch(end)
+    match no {
+        Some(other) => {
+            s.label(b)
+            s.shader_block(other, result)
+            closed = closed && s.cur.terminated
+            s.branch(end)
+        }
+        None => closed = false
+    }
+    s.label(end)
+    if closed {
+        op(&s.cur.code, 255, []u32{})
+        s.cur.terminated = true
+    }
+}
+
+// The merge instruction must immediately precede the header's branch.
+// A separate test block can contain short-circuit expressions or bounds checks.
+priv fn shader_loop(s: *Shader, test: *Expr, body: *Block, index: u32, limit: u32) {
+    header := s.fresh()
+    s.cur.conditional += 1
+    defer { s.cur.conditional -= 1 }
+    check_id := s.fresh()
+    start := s.fresh()
+    step := s.fresh()
+    end := s.fresh()
+    old_end := s.cur.exit_label
+    old_step := s.cur.continue_label
+    s.cur.exit_label = end
+    s.cur.continue_label = step
+    s.branch(header)
+    s.label(header)
+    op(&s.cur.code, 246, []u32{end, step, 0})
+    s.branch(check_id)
+    s.label(check_id)
+    if index != 0 {
+        counter := s.inst(61, S_UINT, []u32{index})
+        cond := s.inst(176, S_BOOL, []u32{counter.id, limit})
+        op(&s.cur.code, 250, []u32{cond.id, start, end})
+    } else if test != nil {
+        cond := s.emit_expr(test, S_BOOL)
+        if cond.ty != S_BOOL { s.unsupported(test.pos, "while requires a boolean condition") }
+        op(&s.cur.code, 250, []u32{cond.id, start, end})
+    } else { s.branch(start) }
+    s.label(start)
+    s.shader_block(body, false)
+    s.branch(step)
+    s.label(step)
+    if index != 0 {
+        counter := s.inst(61, S_UINT, []u32{index})
+        next := s.binary(Add, counter, s.uint_lit(1), body.end)
+        op(&s.cur.code, 62, []u32{index, next.id})
+    }
+    s.branch(header)
+    s.label(end)
+    s.cur.exit_label = old_end
+    s.cur.continue_label = old_step
+}
+
+priv fn shader_assign(s: *Shader, lhs: *Expr, kind: Opt[BinOp], rhs: *Expr) {
+    target := Symbol{}
+    index := Value{}
+    match lhs.k {
+        Field(base, name) if len(name) == 1 => {
+            match base.k {
+                Ident(n) => target = s.lookup(n)
+                _ => {}
+            }
+            lane: u32 = match name {
+                "x", "r" => 0
+                "y", "g" => 1
+                "z", "b" => 2
+                "w", "a" => 3
+                _ => 4
+            }
+            ty := target.value.ty
+            if target.kind != Local || ty < 2 || ty > 4 || lane >= ty {
+                s.unsupported(lhs.pos, "assign a component of a local vector")
+                return
+            }
+            original := s.read_symbol(target, lhs.pos)
+            v := s.emit_expr(rhs, 1)
+            match kind {
+                Some(k) => v = s.binary(k, s.part(original, lane), v, lhs.pos)
+                None => {}
+            }
+            if v.ty != 1 { s.unsupported(rhs.pos, "expected an f32 component"); return }
+            updated := s.inst(82, ty, []u32{v.id, original.id, lane})
+            op(&s.cur.code, 62, []u32{target.value.id, updated.id})
+            return
+        }
+        Ident(name) => target = s.lookup(name)
+        Index(base, args) if args.len == 1 => {
+            match base.k {
+                Ident(n) => target = s.lookup(n)
+                _ => {}
+            }
+            index = s.emit_expr(&args[0], S_UINT)
+        }
+        _ => {}
+    }
+    data := index.id != 0
+    if target.value.id == 0 || (data && target.kind != Data && target.kind != Shared) || (!data && target.kind != Local) {
+        s.unsupported(lhs.pos, "assign to a local or a storage buffer element")
+        return
+    }
+    ty := target.value.ty
+    v := s.emit_expr(rhs, ty)
+    match kind {
+        Some(k) => {
+            old := if data { s.storage_access(target, index, None, lhs.pos) } else { s.read_symbol(target, lhs.pos) }
+            v = s.binary(k, old, v, lhs.pos)
+        }
+        None => {}
+    }
+    if v.ty != ty { s.unsupported(rhs.pos, "assignment changes the shader value type"); return }
+    if data { s.storage_access(target, index, Some(v), lhs.pos) }
+    else { op(&s.cur.code, 62, []u32{target.value.id, v.id}) }
+}
+
+priv fn shader_stmt(s: *Shader, stmt: *Stmt, result: bool) {
+    s.debug_line(stmt.pos)
+    match stmt.k {
+        Let(names, e) if names.len == 2 => {
+            match e.k {
+                Call(c, args) => {
+                    match c.k {
+                        Ident(n) if n == "atomic_cas" => {
+                            old, ok := s.shader_atomic(230, &args, e.pos)
+                            if s.errs.is_empty() { s.local(names[0], old); s.local(names[1], ok) }
+                            return
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+            s.unsupported(e.pos, "only atomic_cas supports two shader bindings")
+        }
+        Let(names, e) if names.len == 1 => {
+            if s.shared_local(names[0], e, stmt.pos) { return }
+            v := s.emit_expr(e, 0)
+            s.local(names[0], v)
+        }
+        Var(name, Some(t), init) => {
+            ty := width(ast_type_str(t))
+            if ty == 0 { s.unsupported(stmt.pos, "unsupported local type"); return }
+            v := match init {
+                Some(e) => s.emit_expr(e, ty)
+                None => s.constant(ty, 0)
+            }
+            if v.ty != ty { s.unsupported(stmt.pos, "incompatible shader initializer"); return }
+            s.local(name, v)
+        }
+        Assign(lhs, k, rhs) => s.shader_assign(lhs, k, rhs)
+        If(test, yes, no) => s.emit_if(test, yes, no, result)
+        While(test, block) => s.shader_loop(test, block, 0, 0)
+        Loop(block) => s.shader_loop(nil, block, 0, 0)
+        For(f) => {
+            if !is_some(f.hi) || is_some(f.step) || is_some(f.var2) || f.incl {
+                s.unsupported(stmt.pos, "use a half-open range: for i in 0..count")
+                return
+            }
+            lo := s.emit_expr(f.lo, S_UINT)
+            hi := s.emit_expr(f.hi.unwrap(), S_UINT)
+            if lo.ty != S_UINT || hi.ty != S_UINT { s.unsupported(stmt.pos, "range bounds must fit u32"); return }
+            p := s.local(f.var1, lo)
+            s.shader_loop(nil, f.body, p, hi.id)
+            s.cur.symbols.pop()
+        }
+        Break => s.branch(s.cur.exit_label)
+        Continue => s.branch(s.cur.continue_label)
+        Block(b) => s.shader_block(b, result)
+        Return(Some(e)) => { s.return_expr(e); s.cur.returned = true }
+        Return(None) if s.stage == "compute" && s.cur.result == 0 => {
+            s.cur.returned = true
+            op(&s.cur.code, 253, []u32{})
+            s.cur.terminated = true
+        }
+        Expr(e) if result => s.return_expr(e)
+        Expr(e) => {
+            match e.k {
+                Call(c, args) => {
+                    match c.k {
+                        Ident(n) if atomic_opcode(n) != 0 => { s.shader_atomic(atomic_opcode(n), &args, e.pos); return }
+                        Ident(n) if n == "image_write" && args.len == 4 && s.find_helper(n, e.pos) == nil => {
+                            s.storage_image_call(n, &args, e.pos)
+                            return
+                        }
+                        Ident(n) if n == "workgroup_barrier" && args.len == 0 && s.find_helper(n, e.pos) == nil => {
+                            if s.stage != "compute" || s.depth != 0 { s.unsupported(e.pos, "workgroup_barrier requires a compute entry"); return }
+                            if !s.uniform_point(e.pos, n) { return }
+                            // Workgroup execution and memory scopes, AcquireRelease
+                            // for both Workgroup and Uniform (storage buffer) memory.
+                            scope := s.uint_lit(2)
+                            op(&s.cur.code, 224, []u32{scope.id, scope.id, s.uint_lit(if s.coord_type != 0 { 0x948 } else { 0x148 }).id})
+                            return
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+            s.unsupported(e.pos, "unsupported shader statement")
+        }
+        _ => s.unsupported(stmt.pos, "unsupported shader statement")
+    }
+}
+
+// Each reachable helper becomes one SPIR-V function. Track in-progress
+// functions separately (ID zero) to reject recursion before emission.
+priv fn find_helper(s: *Shader, name: str, pos: Pos) -> *FnDecl {
+    found: *FnDecl = nil
+    for i in 0..s.decls.len {
+        match s.decls[i] {
+            Fn(&f) if f.pos.file == s.file && f.name == name => {
+                if found != nil || is_some(f.ext) || !f.tparams.is_empty() {
+                    s.unsupported(pos, "shader helpers cannot be overloaded, generic or external")
+                    return nil
+                }
+                found = f
+            }
+            _ => {}
+        }
+    }
+    return found
+}
+
+priv fn finish_function(s: *Shader, header: []u32) {
+    s.functions.extend(header)
+    s.functions.extend(s.cur.vars.items())
+    s.functions.extend(s.cur.code.items())
+}
+
+priv fn call_helper(s: *Shader, f: *FnDecl, args: []Value, pos: Pos) -> Value {
+    if !is_some(f.ret) || f.params.len != len(args) { return s.unsupported(pos, "helper must return a single shader value") }
+    ret := f.ret.unwrap()
+    result := width(ast_type_str(&ret))
+    if result == 0 { return s.unsupported(pos, "unsupported shader helper return type") }
+    types := vec_of([]u32{result})
+    for i, arg in args {
+        ty := width(ast_type_str(&f.params[i].1))
+        if ty == 0 || ty != arg.ty { return s.unsupported(pos, "helper arguments must be scalar, vector or mat4 values of the declared type") }
+        types.push(ty)
+    }
+    id, known := s.helpers.get(f.name)
+    if known && id == 0 { return s.unsupported(pos, "recursive calls are not allowed in shaders") }
+    if !known {
+        if s.depth >= 64 { return s.unsupported(pos, "shader helper call chain exceeds 64 functions") }
+        s.helpers.set(f.name, 0)
+        s.depth += 1
+        key := ast_type_str(&ret)
+        for param in f.params { key = fmt(key, ",", ast_type_str(&param.1)) }
+        signature, seen := s.signatures.get(key)
+        if !seen {
+            signature = s.fresh()
+            types.insert(0, signature)
+            op(&s.types, 33, types.items())
+            s.signatures.set(key, signature)
+        }
+        id = s.fresh()
+        s.debug_name(id, f.name)
+        s.trace.push(ast_plain(f.name))
+        saved := s.cur
+        frame := new[ShaderFn]()
+        frame.result = result
+        s.cur = frame
+        header := vec[u32]()
+        op(&header, 54, []u32{result, id, 0, signature})
+        for i, arg in args {
+            param := s.fresh()
+            op(&header, 55, []u32{arg.ty, param})
+            s.local(f.params[i].0, Value{param, arg.ty})
+        }
+        frame.label = s.fresh()
+        op(&header, 248, []u32{frame.label})
+        s.shader_block(&f.body, true)
+        if !frame.terminated { s.unsupported(f.pos, "shader helper must return on every path") }
+        op(&frame.code, 56, []u32{})
+        s.finish_function(header.items())
+        s.derivative_helpers.set(f.name, frame.derivatives)
+        s.cur = saved
+        s.trace.pop()
+        s.depth -= 1
+        s.helpers.set(f.name, id)
+    }
+    if s.derivative_helpers.get(f.name).0 {
+        if !s.uniform_point(pos, "helper using derivatives") { return Value{} }
+        s.cur.derivatives = true
+    }
+    operands := vec_of([]u32{id})
+    for arg in args { operands.push(arg.id) }
+    return s.inst(57, result, operands.items())
+}
+
+priv fn emit_shader(s: *Shader, f: *FnDecl) -> []u8 {
+    stage: u32 = if s.stage == "vertex" { 0 } else if s.stage == "fragment" { 4 } else { 5 }
+    s.entry = vec_of([]u32{stage, 7, 0x6e69616d, 0}) // main
+    op(&s.types, 22, []u32{1, 32})
+    for i in 2..5 { op(&s.types, 23, []u32{u32(i), 1, u32(i)}) }
+    op(&s.types, 19, []u32{5})
+    op(&s.types, 33, []u32{6, 5})
+    op(&s.types, 20, []u32{S_BOOL})
+    op(&s.types, 21, []u32{S_UINT, 32, 0})
+    op(&s.types, 23, []u32{S_GRID, S_UINT, 3})
+    op(&s.types, 24, []u32{S_MATRIX, 4, 4})
+    op(&s.types, 25, []u32{S_IMAGE, 1, 1, 0, 0, 0, 1, 0})
+    op(&s.types, 27, []u32{S_SAMPLER, S_IMAGE})
+    header := vec[u32]()
+    op(&header, 54, []u32{5, 7, 0, 6})
+    op(&header, 248, []u32{8})
+    s.cur = new[ShaderFn]()
+    s.cur.label = 8
+    s.helpers.set(f.name, 0)
+    s.parameters(f)
+    s.shader_block(&f.body, stage != 5)
+    if !s.errs.is_empty() { return "" }
+    if !s.cur.terminated {
+        if stage != 5 { s.unsupported(f.pos, "missing graphics return on a control-flow path"); return "" }
+        op(&s.cur.code, 253, []u32{})
+    }
+    op(&s.cur.code, 56, []u32{})
+    s.finish_function(header.items())
+    words := vec_of([]u32{0x07230203, 0x00010000, 0, s.next, 0})
+    op(&words, 17, []u32{1}) // Shader
+    if s.coord_type != 0 { op(&words, 17, []u32{50}) } // ImageQuery
+    if s.glsl != 0 { op(&words, 11, []u32{s.glsl, 0x4c534c47, 0x6474732e, 0x3035342e, 0}) }
+    op(&words, 14, []u32{0, 1}) // Logical, GLSL450
+    op(&words, 15, s.entry.items())
+    if stage == 4 { op(&words, 16, []u32{7, 7}) }
+    if stage == 5 { op(&words, 16, []u32{7, 17, s.group[0], s.group[1], s.group[2]}) }
+    words.extend(s.debug.items())
+    words.extend(s.decorations.items())
+    words.extend(s.types.items())
+    words.extend(s.globals.items())
+    words.extend(s.functions.items())
+    return cast[[]u8](words.items())
+}
+
+priv fn shader_interface(s: *Shader) -> str {
+    bindings := vec[str]()
+    for r in s.resources {
+        format := if r.ty == "ShaderFloatImage" { ",\"format\":\"rgba32f\"" } else if r.kind == "storage_image" { ",\"format\":\"rgba8\"" } else { "" }
+        bindings.push(fmt("{\"set\":0,\"binding\":", r.binding, ",\"name\":\"", r.name, "\",\"type\":\"", r.ty, "\",\"kind\":\"", r.kind, "\"", format, "}"))
+    }
+    inputs := vec[str]()
+    for t in s.inputs { inputs.push(fmt("\"", t, "\"")) }
+    outputs := vec[str]()
+    for i, v in s.outputs {
+        if i == 0 && s.stage == "vertex" { continue }
+        outputs.push(fmt("\"", [_]str{"", "f32", "vec2", "vec3", "vec4"}[v.ty], "\""))
+    }
+    watched := if s.watch != "" { fmt(",\"watch\":\"", s.watch, "\"") } else { "" }
+    group := if s.stage == "compute" { fmt(",\"workgroup\":[", s.group[0], ",", s.group[1], ",", s.group[2], "],\"shared_bytes\":", s.shared_bytes) } else { "" }
+    return fmt("{\"entry\":\"main\",\"stage\":\"", s.stage, "\",\"inputs\":[", join(inputs.items(), ","), "],\"outputs\":[",
+        join(outputs.items(), ","), "],\"push_constant_bytes\":", if s.push { 64 } else { 0 },
+        ",\"bindings\":[", join(bindings.items(), ","), "]", group, watched, "}")
+}
+
+priv fn shader_compile(s: *Shader, name: str, path: str) -> (str, str) {
+    decls := s.decls
+    file := s.file
+    s.next = 15
+    s.trace.push(name)
+    found: *FnDecl = nil
+    for i in 0..decls.len {
+        match decls[i] {
+            Fn(&f) if f.pos.file == file && ast_plain(f.name) == name => {
+                if found != nil || !f.tparams.is_empty() || is_some(f.ext) {
+                    s.unsupported(f.pos, "entry must be one non-generic Marvin function without overloads")
+                    return ("", "")
+                }
+                found = f
+            }
+            _ => {}
+        }
+    }
+    if found == nil {
+        s.unsupported(Pos{file: file, line: 1, col: 1}, fmt("no entry function named `", name, "` in this file"))
+        return ("", "")
+    }
+    s.entry_pos = found.pos
+    if dbg_on {
+        s.debug_source(path, dbg_texts[file])
+        s.debug_name(7, name)
+    }
+    bytes := s.emit_shader(found)
+    if s.watch != "" && !s.watched {
+        s.unsupported(found.pos, fmt("no variable `", s.watch, "` is in scope at a fragment return"))
+    }
+    if !s.errs.is_empty() { return ("", "") }
+    return (bytes, s.shader_interface())
+}
+
+// Compare typed interfaces before either binary is published. Vertex output
+// zero is built-in Position, so varying location N is at index N + 1.
+priv fn shader_link(v: *Shader, f: *Shader) {
+    types := [_]str{"", "f32", "vec2", "vec3", "vec4"}
+    for i, input in f.inputs {
+        if i + 1 >= v.outputs.len {
+            f.unsupported(f.entry_pos, fmt("location ", i, " needs ", input, " but vertex `", v.trace[0], "` has no output there"))
+            return
+        }
+        output := types[v.outputs[i + 1].ty]
+        if input != output {
+            f.unsupported(f.entry_pos, fmt("location ", i, " expects ", input, " but vertex `", v.trace[0], "` outputs ", output))
+            return
+        }
+    }
+    if v.outputs.len > f.inputs.len + 1 {
+        v.unsupported(v.entry_pos, fmt("location ", f.inputs.len, " has no matching input in fragment `", f.trace[0], "`"))
+        return
+    }
+    for r in f.resources {
+        if i64(r.binding) >= v.resources.len { continue }
+        other := v.resources[r.binding]
+        if other.kind != r.kind || other.ty != r.ty {
+            f.unsupported(f.entry_pos, fmt("set 0 binding ", r.binding, " conflicts: ", other.name, " (", other.ty, ") in vertex `", v.trace[0], "` and ", r.name, " (", r.ty, "); use --binding-base ", v.resources.len, " for separate bindings"))
+            return
+        }
+    }
+}
+
+fn shader_modules(stage: str, name: str, fragment: str, watch: str, decls: *Vec[Decl], n_prelude: i64, path: str, size: [3]u32, base: u32, shader_errors: *Vec[Diag]) -> (str, str, str) {
+    paired := fragment != ""
+    fragment_bytes: str
+    first := Shader{watch: if paired { "" } else { watch }, base: if paired { 0 } else { base }, stage: stage, group: size, errs: shader_errors, decls: decls, file: n_prelude}
+    shader_bytes, reflection := shader_compile(&first, name, path)
+    if paired && shader_errors.is_empty() {
+        second := Shader{watch: watch, base: base, stage: "fragment", errs: shader_errors, decls: decls, file: n_prelude}
+        iface := ""
+        fragment_bytes, iface = shader_compile(&second, fragment, path)
+        if shader_errors.is_empty() { shader_link(&first, &second) }
+        reflection = fmt("{\"vertex\":", reflection, ",\"fragment\":", iface, "}")
+    }
+    return (shader_bytes, fragment_bytes, reflection)
+}

@@ -1,0 +1,96 @@
+// Small, allocation-free helpers for UDP game lobbies. The application owns
+// the socket and decides when to accept a peer or answer a discovery request.
+use std.net
+
+// A wire format independent of struct padding and native byte order.
+// Source and destination must not overlap. A size mismatch writes nothing.
+fn encode_i32_le(dst: []u8, values: []i32) -> bool {
+    if len(dst) != len(values) * 4 { return false }
+    for i, value in values {
+        x := u32(value)
+        for j in 0..4 { dst[4 * i + j] = u8(x >> u32(j * 8)) }
+    }
+    return true
+}
+
+fn decode_i32_le(src: []u8, values: []i32) -> bool {
+    if len(src) != len(values) * 4 { return false }
+    for i in 0..len(values) {
+        x: u32
+        for j in 0..4 { x |= u32(src[4 * i + j]) << u32(j * 8) }
+        values[i] = i32(x)
+    }
+    return true
+}
+
+struct LanPeer {
+    active: bool
+    address: Addr
+    sequence: i64
+    seen: i64
+}
+
+fn same_endpoint(a: Addr, b: Addr) -> bool {
+    if a.port != b.port || a.v6 != b.v6 || a.scope != b.scope { return false }
+    for i in 0..(if a.v6 { 16 } else { 4 }) {
+        if a.ip[i] != b.ip[i] { return false }
+    }
+    return true
+}
+
+// Find an existing endpoint or the first free slot, without reserving it.
+// Returns -1 if the table is full. Validate the payload before accepting.
+fn lan_slot(peers: []LanPeer, address: Addr) -> i64 {
+    free := -1
+    for i, p in peers {
+        if p.active {
+            if same_endpoint(p.address, address) { return i }
+        } else if free < 0 { free = i }
+    }
+    return free
+}
+
+// A stale or foreign update must not refresh the timeout.
+fn lan_accept(p: *LanPeer, address: Addr, sequence: i64, now: i64) -> bool {
+    if sequence < 0 || (p.active && (!same_endpoint(p.address, address) || sequence <= p.sequence)) { return false }
+    *p = LanPeer{true, address, sequence, now}
+    return true
+}
+
+fn lan_expire(p: *LanPeer, now: i64, timeout: i64) -> bool {
+    if !p.active || now - p.seen <= timeout { return false }
+    *p = LanPeer{}
+    return true
+}
+
+// Fixed 16-byte requests and replies. Separate type words prevent reply loops.
+priv const LAN_QUERY: i32 = 0x514e414c
+priv const LAN_REPLY: i32 = 0x524e414c
+
+fn lan_query(s: Socket, to: Addr, service: i32, nonce: i32) -> bool {
+    words := [4]i32{LAN_QUERY, 1, service, nonce}
+    bytes: [16]u8
+    encode_i32_le(bytes[..], words[..])
+    return send_to(s, bytes[..], to) == 16
+}
+
+// Send once to the IPv4 limited broadcast address. A unicast query is useful
+// on networks without broadcast or for testing with a loopback destination.
+fn lan_broadcast(s: Socket, port: i64, service: i32, nonce: i32) -> bool {
+    if port < 1 || port > 65535 || !set_broadcast(s, true) { return false }
+    return lan_query(s, ipv4(255, 255, 255, 255, port), service, nonce)
+}
+
+fn lan_answer(s: Socket, from: Addr, request: []u8, service: i32) -> bool {
+    words: [4]i32
+    if !decode_i32_le(request, words[..]) || words[0] != LAN_QUERY || words[1] != 1 || words[2] != service { return false }
+    words[0] = LAN_REPLY
+    bytes: [16]u8
+    encode_i32_le(bytes[..], words[..])
+    return send_to(s, bytes[..], from) == 16
+}
+
+fn lan_reply(data: []u8, service: i32, nonce: i32) -> bool {
+    words: [4]i32
+    return decode_i32_le(data, words[..]) && words[0] == LAN_REPLY && words[1] == 1 && words[2] == service && words[3] == nonce
+}

@@ -1,0 +1,36 @@
+use std.shader
+
+fn main() {
+    tex := ShaderTexture{[]vec4{vec4(1), vec4(2), vec4(3), vec4(4), vec4(5), vec4(6)}, 3, 2}
+    assert (sample_2d(tex, vec2(-0.2, 0)).x == 1)
+    assert (sample_2d(tex, vec2(0.5, 0.5)).x == 5)
+    assert (sample_2d(tex, vec2(1, 2)).x == 6)
+    tint := ShaderUniform[vec4]{vec4(0.25)}
+    assert (sample_2d(tex, vec2(0.0, 1.0)).x * tint.value.x == 1.0)
+    shadow := ShaderShadow{[]f32{0.25, 0.75, 0.5, 1.0}, 2, 2}
+    assert (sample_shadow(shadow, vec2(-1, 0), 0.25) == 1.0)
+    assert (sample_shadow(shadow, vec2(0.1, 0.2), 0.26) == 0.0)
+    assert (sample_shadow(shadow, vec2(1, 0), 0.5) == 1.0)
+    assert (sample_shadow(shadow, vec2(0, 1), 0.6) == 0.0)
+    img := ShaderStorageImage{alloc[u8](8), 2, 1}
+    image_write(img, 1, 0, vec4(-1.0, 0.25, 1.25, 1.0))
+    image_write(img, 2, 0, vec4(1))
+    assert (image_width(img) == 2 && image_height(img) == 1)
+    assert (img.pixels[4] == 0 && img.pixels[5] == 64 && img.pixels[6] == 255)
+    assert (image_read(img, 1, 0).y == 64.0 / 255.0 && image_read(img, 0, 1).a == 0.0)
+    mip := ShaderMipTexture{[]ShaderTexture{
+        ShaderTexture{[]vec4{vec4(0), vec4(1)}, 2, 1},
+        ShaderTexture{[]vec4{vec4(0.5)}, 1, 1},
+    }}
+    assert (sample_lod(mip, vec2(0), -1.0).r == 0.0)
+    assert (sample_lod(mip, vec2(0.5), 0.0).r == 0.5)
+    assert (sample_lod(mip, vec2(1), 0.5).r == 0.75)
+    assert (sample_lod(mip, vec2(1), 10.0).r == 0.5)
+    hdr := ShaderFloatImage{alloc[vec4](2), 2, 1}
+    image_write(hdr, 1, 0, vec4(-1, 4, 0.5, 1))
+    image_write(hdr, 2, 0, vec4(9))
+    assert (image_width(hdr) == 2 && image_height(hdr) == 1)
+    assert (image_read(hdr, 1, 0).x == -1.0 && image_read(hdr, 1, 0).y == 4.0)
+    assert (image_read(hdr, 2, 0).w == 0.0)
+    print("shader reference ok")
+}

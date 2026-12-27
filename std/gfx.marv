@@ -1,0 +1,362 @@
+// Vulkan 1.0 presentation for std.window. The CPU supplies a small RGBA8 image.
+// Keep two independent upload slots. Present waits belong to swapchain images,
+// not slots (https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).
+use std.window
+use std.vk
+
+priv struct GfxSlot {
+    cmd: *u8
+    acquired: u64
+    fence: u64
+    buffer: u64
+    host: u64
+    mapped: *u8
+    image: u64
+    local: u64
+}
+
+struct GfxPresenter {
+    window: *Window
+    width: i64
+    height: i64
+    device_name: str
+    instance: *u8
+    surface: u64
+    physical: *u8
+    family: u32
+    device: *u8
+    queue: *u8
+    pool: u64
+    slots: [2]GfxSlot
+    slot: i64
+    format: VkSurfaceFormatKHR
+    mode: i32
+    chain: u64
+    images: [16]u64
+    ready: [16]u64
+    extent: VkExtent2D
+    dirty: bool
+}
+
+priv fn gfx_surface(g: *GfxPresenter) -> bool {
+    w := g.window
+    platform := VK_KHR_WIN32_SURFACE_EXTENSION_NAME
+    when TARGET_OS == Linux {
+        platform = if w.wayland_display() != nil { VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME } else { VK_KHR_XLIB_SURFACE_EXTENSION_NAME }
+    }
+    exts := [2]*u8{cstr(VK_KHR_SURFACE_EXTENSION_NAME), cstr(platform)}
+    info := vk_instance_create_info()
+    info.enabledExtensionCount = 2
+    info.ppEnabledExtensionNames = &exts[0]
+    if vkCreateInstance(&info, nil, &g.instance) != VK_SUCCESS { return false }
+    when TARGET_OS == Windows {
+        ci := vk_win32_surface_create_info_khr()
+        ci.hwnd = w.win32_hwnd()
+        ci.hinstance = w.win32_hinstance()
+        return vkCreateWin32SurfaceKHR(g.instance, &ci, nil, &g.surface) == VK_SUCCESS
+    } else {
+        if w.wayland_display() != nil {
+            ci := vk_wayland_surface_create_info_khr()
+            ci.display = w.wayland_display()
+            ci.surface = w.wayland_surface()
+            return vkCreateWaylandSurfaceKHR(g.instance, &ci, nil, &g.surface) == VK_SUCCESS
+        }
+        ci := vk_xlib_surface_create_info_khr()
+        ci.dpy = w.x11_display()
+        ci.window = w.x11_window()
+        return vkCreateXlibSurfaceKHR(g.instance, &ci, nil, &g.surface) == VK_SUCCESS
+    }
+}
+
+priv fn gfx_pick(g: *GfxPresenter) -> bool {
+    n: u32
+    if vkEnumeratePhysicalDevices(g.instance, &n, nil) != VK_SUCCESS || n == 0 { return false }
+    devices := alloc[*u8](i64(n))
+    if vkEnumeratePhysicalDevices(g.instance, &n, ptr(devices)) != VK_SUCCESS { return false }
+    best := -1
+    for d in devices {
+        props: VkPhysicalDeviceProperties
+        vkGetPhysicalDeviceProperties(d, &props)
+        if props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU || max(g.width, g.height) > i64(props.limits.maxImageDimension2D) { continue }
+        score := if props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU { 2 } else { 1 }
+        if score <= best { continue }
+        fp: VkFormatProperties
+        vkGetPhysicalDeviceFormatProperties(d, VK_FORMAT_R8G8B8A8_UNORM, &fp)
+        if fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT == 0 { continue }
+        vkGetPhysicalDeviceQueueFamilyProperties(d, &n, nil)
+        families := alloc[VkQueueFamilyProperties](i64(n))
+        vkGetPhysicalDeviceQueueFamilyProperties(d, &n, ptr(families))
+        for i, family in families {
+            ok: u32
+            if family.queueFlags & VK_QUEUE_GRAPHICS_BIT == 0 || vkGetPhysicalDeviceSurfaceSupportKHR(d, u32(i), g.surface, &ok) != VK_SUCCESS || ok == 0 { continue }
+            if vkGetPhysicalDeviceSurfaceFormatsKHR(d, g.surface, &n, nil) != VK_SUCCESS || n == 0 { continue }
+            formats := alloc[VkSurfaceFormatKHR](i64(n))
+            if vkGetPhysicalDeviceSurfaceFormatsKHR(d, g.surface, &n, ptr(formats)) != VK_SUCCESS { continue }
+            for f in formats {
+                if f.format != VK_FORMAT_B8G8R8A8_UNORM && f.format != VK_FORMAT_R8G8B8A8_UNORM { continue }
+                if f.colorSpace != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR { continue }
+                vkGetPhysicalDeviceFormatProperties(d, f.format, &fp)
+                if fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT == 0 { continue }
+                g.physical = d
+                g.family = u32(i)
+                g.format = f
+                g.device_name = clone(from_cstr(ptr(props.deviceName)))
+                best = score
+                break
+            }
+            if best == score { break }
+        }
+    }
+    return g.physical != nil
+}
+
+priv fn gfx_device(g: *GfxPresenter) -> bool {
+    priority: f32 = 1.0
+    q := vk_device_queue_create_info()
+    q.queueFamilyIndex = g.family
+    q.queueCount = 1
+    q.pQueuePriorities = &priority
+    ext := cstr(VK_KHR_SWAPCHAIN_EXTENSION_NAME)
+    info := vk_device_create_info()
+    info.queueCreateInfoCount = 1
+    info.pQueueCreateInfos = &q
+    info.enabledExtensionCount = 1
+    info.ppEnabledExtensionNames = &ext
+    if vkCreateDevice(g.physical, &info, nil, &g.device) != VK_SUCCESS { return false }
+    vkGetDeviceQueue(g.device, g.family, 0, &g.queue)
+    pool := vk_command_pool_create_info()
+    pool.queueFamilyIndex = g.family
+    pool.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT
+    if vkCreateCommandPool(g.device, &pool, nil, &g.pool) != VK_SUCCESS { return false }
+    g.mode = VK_PRESENT_MODE_FIFO_KHR
+    n: u32
+    if vkGetPhysicalDeviceSurfacePresentModesKHR(g.physical, g.surface, &n, nil) == VK_SUCCESS && n > 0 {
+        modes := alloc[i32](i64(n))
+        if vkGetPhysicalDeviceSurfacePresentModesKHR(g.physical, g.surface, &n, ptr(modes)) == VK_SUCCESS {
+            for mode in modes {
+                if mode == VK_PRESENT_MODE_MAILBOX_KHR { g.mode = mode; break }
+                if mode == VK_PRESENT_MODE_IMMEDIATE_KHR { g.mode = mode }
+            }
+        }
+    }
+    return true
+}
+
+priv fn gfx_memory(g: *GfxPresenter, req: VkMemoryRequirements, flags: u32, dst: *u64) -> bool {
+    mem: VkPhysicalDeviceMemoryProperties
+    vkGetPhysicalDeviceMemoryProperties(g.physical, &mem)
+    for i in 0..i64(mem.memoryTypeCount) {
+        if req.memoryTypeBits >> u32(i) & 1 == 1 && mem.memoryTypes[i].propertyFlags & flags == flags {
+            info := vk_memory_allocate_info()
+            info.allocationSize = req.size
+            info.memoryTypeIndex = u32(i)
+            return vkAllocateMemory(g.device, &info, nil, dst) == VK_SUCCESS
+        }
+    }
+    return false
+}
+
+priv fn gfx_slot(g: *GfxPresenter, s: *GfxSlot) -> bool {
+    d := g.device
+    sem := vk_semaphore_create_info()
+    fence := vk_fence_create_info()
+    fence.flags = VK_FENCE_CREATE_SIGNALED_BIT
+    cmd := vk_command_buffer_allocate_info()
+    cmd.commandPool = g.pool
+    cmd.commandBufferCount = 1
+    if vkCreateSemaphore(d, &sem, nil, &s.acquired) != VK_SUCCESS || vkCreateFence(d, &fence, nil, &s.fence) != VK_SUCCESS || vkAllocateCommandBuffers(d, &cmd, &s.cmd) != VK_SUCCESS { return false }
+    buf := vk_buffer_create_info()
+    buf.size = u64(g.width * g.height * 4)
+    buf.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT
+    if vkCreateBuffer(d, &buf, nil, &s.buffer) != VK_SUCCESS { return false }
+    req: VkMemoryRequirements
+    vkGetBufferMemoryRequirements(d, s.buffer, &req)
+    if !gfx_memory(g, req, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &s.host) { return false }
+    if vkBindBufferMemory(d, s.buffer, s.host, 0) != VK_SUCCESS || vkMapMemory(d, s.host, 0, buf.size, 0, &s.mapped) != VK_SUCCESS { return false }
+    im := vk_image_create_info()
+    im.imageType = VK_IMAGE_TYPE_2D
+    im.format = VK_FORMAT_R8G8B8A8_UNORM
+    im.extent = VkExtent3D{u32(g.width), u32(g.height), 1}
+    im.mipLevels = 1
+    im.arrayLayers = 1
+    im.samples = VK_SAMPLE_COUNT_1_BIT
+    im.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT
+    if vkCreateImage(d, &im, nil, &s.image) != VK_SUCCESS { return false }
+    vkGetImageMemoryRequirements(d, s.image, &req)
+    return gfx_memory(g, req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &s.local) && vkBindImageMemory(d, s.image, s.local, 0) == VK_SUCCESS
+}
+
+priv fn gfx_drop_chain(g: *GfxPresenter) {
+    for i in 0..len(g.ready) {
+        if g.ready[i] != 0 { vkDestroySemaphore(g.device, g.ready[i], nil) }
+        g.ready[i] = 0
+    }
+    if g.chain != 0 { vkDestroySwapchainKHR(g.device, g.chain, nil) }
+    g.chain = 0
+}
+
+priv fn gfx_resize(g: *GfxPresenter) -> bool {
+    caps: VkSurfaceCapabilitiesKHR
+    if vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g.physical, g.surface, &caps) != VK_SUCCESS { return false }
+    if caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT == 0 || caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR == 0 { return false }
+    size := caps.currentExtent
+    if size.width == 0xffffffff {
+        size.width = max(caps.minImageExtent.width, min(caps.maxImageExtent.width, u32(g.window.width)))
+        size.height = max(caps.minImageExtent.height, min(caps.maxImageExtent.height, u32(g.window.height)))
+    }
+    if size.width == 0 || size.height == 0 { g.dirty = true; return true }
+    info := vk_swapchain_create_info_khr()
+    info.surface = g.surface
+    info.minImageCount = caps.minImageCount + 1
+    if caps.maxImageCount != 0 { info.minImageCount = min(info.minImageCount, caps.maxImageCount) }
+    info.imageFormat = g.format.format
+    info.imageColorSpace = g.format.colorSpace
+    info.imageExtent = size
+    info.imageArrayLayers = 1
+    info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT
+    info.preTransform = caps.currentTransform
+    info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
+    info.presentMode = g.mode
+    info.clipped = VK_TRUE
+    info.oldSwapchain = g.chain
+    if vkDeviceWaitIdle(g.device) != VK_SUCCESS { return false }
+    chain: u64
+    if vkCreateSwapchainKHR(g.device, &info, nil, &chain) != VK_SUCCESS { return false }
+    gfx_drop_chain(g)
+    g.chain = chain
+    g.extent = size
+    n := u32(len(g.images))
+    if vkGetSwapchainImagesKHR(g.device, chain, &n, &g.images[0]) != VK_SUCCESS { return false }
+    sem := vk_semaphore_create_info()
+    for i in 0..i64(n) {
+        if vkCreateSemaphore(g.device, &sem, nil, &g.ready[i]) != VK_SUCCESS { return false }
+    }
+    g.dirty = false
+    return true
+}
+
+// Release the presenter before closing its window. Safe after partial initialization.
+fn gfx_close(g: *GfxPresenter) {
+    if g == nil { return }
+    d := g.device
+    if d != nil {
+        vkDeviceWaitIdle(d)
+        gfx_drop_chain(g)
+        if g.pool != 0 { vkDestroyCommandPool(d, g.pool, nil) }
+        for s in g.slots {
+            if s.fence != 0 { vkDestroyFence(d, s.fence, nil) }
+            if s.acquired != 0 { vkDestroySemaphore(d, s.acquired, nil) }
+            if s.mapped != nil { vkUnmapMemory(d, s.host) }
+            if s.buffer != 0 { vkDestroyBuffer(d, s.buffer, nil) }
+            if s.host != 0 { vkFreeMemory(d, s.host, nil) }
+            if s.image != 0 { vkDestroyImage(d, s.image, nil) }
+            if s.local != 0 { vkFreeMemory(d, s.local, nil) }
+        }
+        vkDestroyDevice(d, nil)
+    }
+    if g.surface != 0 { vkDestroySurfaceKHR(g.instance, g.surface, nil) }
+    if g.instance != nil { vkDestroyInstance(g.instance, nil) }
+    *g = GfxPresenter{}
+}
+
+// Create a presenter for fixed-size RGBA8 frames. A nil result selects the caller's fallback.
+fn gfx_open(w: *Window, width: i64, height: i64) -> *GfxPresenter {
+    if w == nil || w.closing || width <= 0 || height <= 0 || width > 65536 || height > 65536 { return nil }
+    g := new[GfxPresenter]()
+    g.window = w
+    g.width = width
+    g.height = height
+    if !gfx_surface(g) || !gfx_pick(g) || !gfx_device(g) || !gfx_slot(g, &g.slots[0]) || !gfx_slot(g, &g.slots[1]) || !gfx_resize(g) {
+        gfx_close(g)
+        return nil
+    }
+    return g
+}
+
+priv fn gfx_barrier(cmd: *u8, image: u64, old: i32, next: i32, src: u32, dst: u32) {
+    b := vk_image_memory_barrier()
+    b.image = image
+    b.oldLayout = old
+    b.newLayout = next
+    b.srcAccessMask = src
+    b.dstAccessMask = dst
+    b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED
+    b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED
+    b.subresourceRange = VkImageSubresourceRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}
+    last := if dst == 0 { VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT } else { VK_PIPELINE_STAGE_TRANSFER_BIT }
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, last, 0, 0, nil, 0, nil, 1, &b)
+}
+
+priv fn gfx_record(g: *GfxPresenter, s: *GfxSlot, target: u64) -> bool {
+    cmd := s.cmd
+    begin := vk_command_buffer_begin_info()
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
+    if vkBeginCommandBuffer(cmd, &begin) != VK_SUCCESS { return false }
+    dst := VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
+    src := VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+    write := VK_ACCESS_TRANSFER_WRITE_BIT
+    layers := VkImageSubresourceLayers{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}
+    gfx_barrier(cmd, s.image, VK_IMAGE_LAYOUT_UNDEFINED, dst, 0, write)
+    region := VkBufferImageCopy{imageSubresource: layers, imageExtent: VkExtent3D{u32(g.width), u32(g.height), 1}}
+    vkCmdCopyBufferToImage(cmd, s.buffer, s.image, dst, 1, &region)
+    gfx_barrier(cmd, s.image, dst, src, write, VK_ACCESS_TRANSFER_READ_BIT)
+    gfx_barrier(cmd, target, VK_IMAGE_LAYOUT_UNDEFINED, dst, 0, write)
+    dw := i64(g.extent.width)
+    dh := i64(g.extent.height)
+    x, y, width, height := fit_rect(dw, dh, g.width, g.height)
+    if width != dw || height != dh {
+        black: VkClearColorValue
+        black.data[3] = 0x3f800000
+        sub := VkImageSubresourceRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}
+        vkCmdClearColorImage(cmd, target, dst, &black, 1, &sub)
+        gfx_barrier(cmd, target, dst, dst, write, write)
+    }
+    blit := VkImageBlit{srcSubresource: layers, dstSubresource: layers}
+    blit.srcOffsets[1] = VkOffset3D{i32(g.width), i32(g.height), 1}
+    blit.dstOffsets[0] = VkOffset3D{i32(x), i32(y), 0}
+    blit.dstOffsets[1] = VkOffset3D{i32(x + width), i32(y + height), 1}
+    vkCmdBlitImage(cmd, s.image, src, target, dst, 1, &blit, VK_FILTER_NEAREST)
+    gfx_barrier(cmd, target, dst, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, write, 0)
+    return vkEndCommandBuffer(cmd) == VK_SUCCESS
+}
+
+// Upload and present. The caller may reuse pixels immediately after this call.
+// Minimized windows skip frames. Close the presenter on failure before falling back.
+fn gfx_present(g: *GfxPresenter, pixels: []u8) -> bool {
+    if g == nil || g.device == nil || g.window.closing || len(pixels) < g.width * g.height * 4 { return false }
+    w := g.window
+    if w.minimized || w.width <= 0 || w.height <= 0 { return true }
+    if g.dirty || w.width != i64(g.extent.width) || w.height != i64(g.extent.height) {
+        if !gfx_resize(g) { return false }
+        if g.dirty { return true }
+    }
+    s := &g.slots[g.slot]
+    if vkWaitForFences(g.device, 1, &s.fence, VK_TRUE, VK_WHOLE_SIZE) != VK_SUCCESS { return false }
+    index: u32
+    result := vkAcquireNextImageKHR(g.device, g.chain, 100000000, s.acquired, 0, &index)
+    if result == VK_TIMEOUT || result == VK_NOT_READY { return true }
+    if result == VK_ERROR_OUT_OF_DATE_KHR { g.dirty = true; return true }
+    if result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR { return false }
+    memcopy(s.mapped, ptr(pixels), g.width * g.height * 4)
+    if !gfx_record(g, s, g.images[index]) { return false }
+    sub := vk_submit_info()
+    stage: u32 = VK_PIPELINE_STAGE_TRANSFER_BIT
+    sub.waitSemaphoreCount = 1
+    sub.pWaitSemaphores = &s.acquired
+    sub.pWaitDstStageMask = &stage
+    sub.commandBufferCount = 1
+    sub.pCommandBuffers = &s.cmd
+    sub.signalSemaphoreCount = 1
+    sub.pSignalSemaphores = &g.ready[index]
+    if vkResetFences(g.device, 1, &s.fence) != VK_SUCCESS || vkQueueSubmit(g.queue, 1, &sub, s.fence) != VK_SUCCESS { return false }
+    g.slot = 1 - g.slot
+    info := vk_present_info_khr()
+    info.waitSemaphoreCount = 1
+    info.pWaitSemaphores = &g.ready[index]
+    info.swapchainCount = 1
+    info.pSwapchains = &g.chain
+    info.pImageIndices = &index
+    result = vkQueuePresentKHR(g.queue, &info)
+    g.dirty = result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR
+    return result == VK_SUCCESS || g.dirty
+}

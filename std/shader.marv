@@ -1,0 +1,99 @@
+// Shader entry parameters with CPU representations for ordinary Marvin tests.
+struct ShaderInvocation { x: u32, y: u32, z: u32 }
+struct ShaderUniform[T] { value: T }
+struct ShaderTexture {
+    pixels: []vec4
+    width: i64
+    height: i64
+}
+
+// On the GPU the bound sampler controls addressing and filtering. This CPU
+// reference uses nearest filtering and clamp-to-edge at mip level zero.
+fn sample_2d(texture: ShaderTexture, uv: vec2) -> vec4 {
+    assert texture.width > 0 && texture.height > 0 && texture.width <= len(texture.pixels) / texture.height, "sample_2d: invalid image"
+    x := min(texture.width - 1, i64(saturate(uv.x) * f32(texture.width)))
+    y := min(texture.height - 1, i64(saturate(uv.y) * f32(texture.height)))
+    return texture.pixels[y * texture.width + x]
+}
+
+// Comparison sampler with nearest filtering, clamp-to-edge and LESS_OR_EQUAL.
+struct ShaderShadow { depths: []f32, width: i64, height: i64 }
+fn sample_shadow(map: ShaderShadow, uv: vec2, reference: f32) -> f32 {
+    assert map.width > 0 && map.height > 0 && map.width <= len(map.depths) / map.height, "sample_shadow: invalid depth image"
+    x := min(map.width - 1, i64(saturate(uv.x) * f32(map.width)))
+    y := min(map.height - 1, i64(saturate(uv.y) * f32(map.height)))
+    return if reference <= map.depths[y * map.width + x] { 1.0 } else { 0.0 }
+}
+
+// These operations require neighbouring GPU invocations. Fail explicitly
+// if a caller tries to run a single invocation as a CPU reference.
+fn workgroup_barrier() { panic("workgroup_barrier requires a compute shader") }
+fn local_index() -> u32 { panic("local_index requires a compute shader") }
+fn workgroup_size() -> u32 { panic("workgroup_size requires a compute shader") }
+fn ddx(_v: f32) -> f32 { panic("ddx requires a fragment shader") }
+fn ddy(_v: f32) -> f32 { panic("ddy requires a fragment shader") }
+fn fwidth(_v: f32) -> f32 { panic("fwidth requires a fragment shader") }
+fn ddx(_v: vec2) -> vec2 { panic("ddx requires a fragment shader") }
+fn ddy(_v: vec2) -> vec2 { panic("ddy requires a fragment shader") }
+fn fwidth(_v: vec2) -> vec2 { panic("fwidth requires a fragment shader") }
+fn ddx(_v: vec3) -> vec3 { panic("ddx requires a fragment shader") }
+fn ddy(_v: vec3) -> vec3 { panic("ddy requires a fragment shader") }
+fn fwidth(_v: vec3) -> vec3 { panic("fwidth requires a fragment shader") }
+fn ddx(_v: vec4) -> vec4 { panic("ddx requires a fragment shader") }
+fn ddy(_v: vec4) -> vec4 { panic("ddy requires a fragment shader") }
+fn fwidth(_v: vec4) -> vec4 { panic("fwidth requires a fragment shader") }
+fn shared_u32() -> []u32 { panic("shared_u32 requires a compute shader") }
+fn shared_f32() -> []f32 { panic("shared_f32 requires a compute shader") }
+fn shared_vec2() -> []vec2 { panic("shared_vec2 requires a compute shader") }
+fn shared_vec4() -> []vec4 { panic("shared_vec4 requires a compute shader") }
+
+// RGBA8 storage texels. The CPU view uses the same row-major bytes as std.image.
+struct ShaderStorageImage { pixels: []u8, width: u32, height: u32 }
+fn image_width(img: ShaderStorageImage) -> u32 { img.width }
+fn image_height(img: ShaderStorageImage) -> u32 { img.height }
+fn image_read(img: ShaderStorageImage, x: u32, y: u32) -> vec4 {
+    if x >= img.width || y >= img.height { return vec4(0.0) }
+    i := (i64(y) * i64(img.width) + i64(x)) * 4
+    return vec4(f32(img.pixels[i]), f32(img.pixels[i + 1]), f32(img.pixels[i + 2]), f32(img.pixels[i + 3])) / 255.0
+}
+fn image_write(img: ShaderStorageImage, x: u32, y: u32, value: vec4) {
+    if x >= img.width || y >= img.height { return }
+    i := (i64(y) * i64(img.width) + i64(x)) * 4
+    for j in 0..4 { img.pixels[i + j] = u8(saturate(value[j]) * 255.0 + 0.5) }
+}
+
+// Explicit CPU levels, from largest to smallest, for trilinear sampling.
+struct ShaderMipTexture { levels: []ShaderTexture }
+priv fn mip_linear(t: ShaderTexture, uv: vec2) -> vec4 {
+    assert t.width > 0 && t.height > 0 && t.width <= len(t.pixels) / t.height, "invalid mip level"
+    x := saturate(uv.x) * f32(t.width) - 0.5
+    y := saturate(uv.y) * f32(t.height) - 0.5
+    x0 := max(0, i64(floor(x)))
+    x1 := min(t.width - 1, i64(floor(x)) + 1)
+    a := max(0, i64(floor(y))) * t.width
+    b := min(t.height - 1, i64(floor(y)) + 1) * t.width
+    return lerp(lerp(t.pixels[a + x0], t.pixels[a + x1], fract(x)), lerp(t.pixels[b + x0], t.pixels[b + x1], fract(x)), fract(y))
+}
+fn sample_lod(t: ShaderMipTexture, uv: vec2, lod: f32) -> vec4 {
+    assert len(t.levels) > 0, "empty mip chain"
+    level := clamp(lod, 0.0, f32(len(t.levels) - 1))
+    i := i64(level)
+    return lerp(mip_linear(t.levels[i], uv), mip_linear(t.levels[min(i + 1, len(t.levels) - 1)], uv), fract(level))
+}
+fn sample_auto(_t: ShaderMipTexture, _uv: vec2) -> vec4 { panic("sample_auto requires fragment derivatives") }
+
+// Built-in Vulkan indices include the first vertex and first instance.
+fn vertex_index() -> u32 { panic("vertex_index requires a vertex shader") }
+fn instance_index() -> u32 { panic("instance_index requires a vertex shader") }
+
+// Four full-precision channels, without the clamping of RGBA8.
+struct ShaderFloatImage { pixels: []vec4, width: u32, height: u32 }
+fn image_width(img: ShaderFloatImage) -> u32 { img.width }
+fn image_height(img: ShaderFloatImage) -> u32 { img.height }
+fn image_read(img: ShaderFloatImage, x: u32, y: u32) -> vec4 {
+    if x >= img.width || y >= img.height { return vec4(0.0) }
+    return img.pixels[i64(y) * i64(img.width) + i64(x)]
+}
+fn image_write(img: ShaderFloatImage, x: u32, y: u32, value: vec4) {
+    if x < img.width && y < img.height { img.pixels[i64(y) * i64(img.width) + i64(x)] = value }
+}

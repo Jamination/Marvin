@@ -1,0 +1,110 @@
+// Synchronous parallel ranges on persistent workers. The caller is lane zero.
+// A pool has one owner. Never dispatch recursively on the same pool.
+use std.os
+
+struct ThreadPool[C] {
+    lanes: i64
+    workers: []Thread
+    gate: Mutex
+    ready: Cond
+    done: Cond
+    generation: i64
+    pending: i64
+    closed: bool
+    ctx: C
+    task: fn(C, i64, i64, i64)
+    count: i64
+    grain: i64
+    cursor: i64
+}
+
+priv fn jobs_run[C](p: *ThreadPool[C], lane: i64) {
+    m := mark()
+    defer { release(m) }
+    if p.grain == 0 {
+        p.task(p.ctx, lane, lane, lane + 1)
+        return
+    }
+    loop {
+        chunk := atomic_add(&p.cursor, 1)
+        if chunk > (p.count - 1) / p.grain { break }
+        start := chunk * p.grain
+        p.task(p.ctx, lane, start, start + min(p.grain, p.count - start))
+    }
+}
+
+priv fn jobs_worker[C](arg: (*ThreadPool[C], i64)) {
+    p := arg.0
+    seen := 0
+    lock(&p.gate)
+    loop {
+        while !p.closed && seen == p.generation { wait(&p.ready, &p.gate) }
+        if p.closed { unlock(&p.gate); return }
+        seen = p.generation
+        unlock(&p.gate)
+        jobs_run(p, arg.1)
+        lock(&p.gate)
+        p.pending -= 1
+        if p.pending == 0 { signal(&p.done) }
+    }
+}
+
+// The requested limit includes the calling thread. Failure to spawn reduces concurrency.
+fn jobs_open[C](limit: i64) -> *ThreadPool[C] {
+    p := new[ThreadPool[C]]()
+    p.lanes = 1
+    p.workers = alloc[Thread](max(1, min(cpu_count(), limit)) - 1)
+    for i in 0..len(p.workers) {
+        t, ok := thread_spawn(jobs_worker[C], (p, i + 1))
+        if !ok { break }
+        p.workers[i] = t
+        p.lanes += 1
+    }
+    return p
+}
+
+priv fn jobs_dispatch[C](p: *ThreadPool[C], count: i64, grain: i64, ctx: C, task: fn(C, i64, i64, i64)) {
+    assert !p.closed, "jobs: closed pool"
+    if count == 0 { return }
+    p.ctx = ctx
+    p.task = task
+    p.count = count
+    p.grain = grain
+    atomic_store(&p.cursor, 0)
+    if p.lanes == 1 || count <= grain {
+        jobs_run(p, 0)
+        return
+    }
+    lock(&p.gate)
+    p.pending = p.lanes - 1
+    p.generation += 1
+    broadcast(&p.ready)
+    unlock(&p.gate)
+    jobs_run(p, 0)
+    lock(&p.gate)
+    while p.pending > 0 { wait(&p.done, &p.gate) }
+    unlock(&p.gate)
+}
+
+// Run task(ctx, lane, start, end) on disjoint chunks covering [0, count).
+fn parallel_for[C](p: *ThreadPool[C], count: i64, grain: i64, ctx: C, task: fn(C, i64, i64, i64)) {
+    assert count >= 0 && grain > 0, "parallel_for: invalid range or grain"
+    jobs_dispatch(p, count, grain, ctx, task)
+}
+
+// Exactly one invocation per lane, for lane-local buffers or custom scheduling.
+fn parallel_lanes[C](p: *ThreadPool[C], ctx: C, task: fn(C, i64, i64, i64)) {
+    jobs_dispatch(p, p.lanes, 0, ctx, task)
+}
+
+fn jobs_close[C](p: *ThreadPool[C]) {
+    if p.closed { return }
+    lock(&p.gate)
+    p.closed = true
+    broadcast(&p.ready)
+    unlock(&p.gate)
+    for i in 0..p.lanes - 1 {
+        thread_join(&p.workers[i])
+        region_free(&p.workers[i].region)
+    }
+}

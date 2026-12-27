@@ -20,6 +20,7 @@ const DIAG_DRIVER = "E1002"
 
 fn diag_errors() -> []DiagKind {
     return []DiagKind{
+        DiagKind{code: "E0903", name: "shader-subset", what: "The shader entry or an expression is outside the supported SPIR-V subset. See docs/SHADERS.md.", pats: []str{"^shader: "}},
         // ---------- E01: literals and characters ----------
         DiagKind{code: "E0101", name: "invalid-number-literal", what: "A number literal is malformed: a digit outside its base, no digits, too large for any integer type, or a float without digits on both sides of the point.", pats: []str{"integer literal too large", "empty integer literal", "^invalid digit", "invalid float literal", "a float literal has digits on both sides"}},
         DiagKind{code: "E0102", name: "invalid-escape", what: "A string or char literal has an escape that does not exist. The escapes are \\n \\r \\t \\0 \\\\ \\\" \\' and \\xHH.", pats: []str{"escape needs two hex digits", "^unknown escape"}},
@@ -94,6 +95,7 @@ fn diag_warnings() -> []DiagKind {
         DiagKind{code: "W0004", name: "non-exhaustive-match", what: "A `match` statement does not cover every case. Add `_ => {}` if that is intended.", pats: []str{"^non-exhaustive `match`"}},
         DiagKind{code: "W0005", name: "no-effect", what: "A statement computes a value that is not used.", pats: []str{"has no effect"}},
         DiagKind{code: "W0006", name: "mixed-logical-operators", what: "`&&` and `||` are mixed without parentheses. `&&` binds tighter: `a && b || c` means `(a && b) || c`. Parenthesize the `&&` part.", pats: []str{"binds tighter than `||`"}},
+        DiagKind{code: "W0007", name: "shadowed-variable", what: "A short declaration hides an outer variable. Use `=` to update it or rename the new variable.", pats: []str{"^short declaration of `"}},
         DiagKind{code: "W0000", name: "other", what: "A warning that has no code of its own yet.", pats: []str{}},
     }
 }

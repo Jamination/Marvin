@@ -471,6 +471,22 @@ priv fn sock_name(s: Socket, peer: bool) -> (Addr, bool) {
     return from_sockaddr(&sa)
 }
 
+// Local interface selected for a destination, without sending any data.
+// The ephemeral port belongs to a temporary socket and is cleared on return.
+fn route_addr(to: Addr) -> (Addr, bool) {
+    s, ok := udp_bind(if to.v6 { any6(0) } else { any4(0) })
+    if !ok { return (Addr{}, false) }
+    defer { close(s) }
+    sa: [32]u8
+    n := to_sockaddr(to, &sa)
+    if __io_result(__net_connect(s.fd, &sa[0], n)) < 0 { return (Addr{}, false) }
+    a, found := local_addr(s)
+    return (with_port(a, 0), found)
+}
+
+// The IPv4 interface chosen by the default route, if available.
+fn local_ipv4() -> (Addr, bool) { route_addr(ipv4(192, 0, 2, 1, 1)) }
+
 // ---------- TCP ----------
 // Connects to `to`, waiting at most timeout_ns nanoseconds (< 0: as long as the system tries):
 // (a blocking socket, true), or (Socket{}, false) with io_error() 111 (refused), 110 (the time

@@ -1,0 +1,37 @@
+// Instrument parsed declarations without rewriting user source. A defer at the
+// start of the body runs after user defers on every normal return path.
+priv fn profile_call(name: str, arguments: Vec[Expr], pos: Pos) -> *Expr {
+    callee := new[Expr]()
+    *callee = Expr{Ident(name), pos}
+    call := new[Expr]()
+    *call = Expr{Call(callee, arguments), pos}
+    return call
+}
+
+fn profile_instrument(f: *FnDecl, index: i64) {
+    pos := f.pos
+    // A name that cannot be spelled by a user or mistaken for a private name.
+    local_name := "__profile_start\x02"
+    start := profile_call("__profile_start", vec[Expr](), pos)
+    arguments := vec_of([]Expr{Expr{Int(u64(index), true), pos}, Expr{Ident(local_name), pos}})
+    stop := profile_call("__profile_stop", arguments, pos)
+    cleanup := new[Block]()
+    *cleanup = Block{vec_of([]Stmt{Stmt{Expr(stop), pos}}), pos}
+    f.body.stmts.insert(0, Stmt{Defer(cleanup), pos})
+    f.body.stmts.insert(0, Stmt{Let(vec_of([]str{local_name}), start), pos})
+}
+
+// Quoted bytes for the generated entry source, including arbitrary paths.
+fn entry_literal(s: str) -> str {
+    esc := vec[u8]()
+    esc.push('"')
+    for c in s {
+        if c == '"' || c == '\\' || c < 0x20 || c == 0x7F {
+            esc.extend(concat("\\x", hex(u64(c), 2)))
+        } else {
+            esc.push(c)
+        }
+    }
+    esc.push('"')
+    return esc.items()
+}

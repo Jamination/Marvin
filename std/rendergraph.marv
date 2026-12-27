@@ -1,0 +1,222 @@
+// A reusable single-queue graph. Each resource has at most one producer.
+// Resources without a producer are imported from the caller.
+use std.gpu
+
+enum GpuPassKind { ComputePass, DepthPass, DrawPass, ReadbackPass }
+
+struct GpuPass {
+    name: str
+    kind: GpuPassKind
+    resources: []GpuResource
+    // Compute bindings written or updated by the pass.
+    writes: []i64
+    kernel: *GpuCompute
+    groups: [3]u32
+    shadow: *GpuShadow
+    scene: *GpuScene
+    mesh: *GpuBuffer
+    ranges: []GpuRange
+    transform: mat4
+    instances: u32
+    indirect: *GpuBuffer
+    offset: u64
+    count: u32
+    image: *GpuImage
+    destination: *GpuBuffer
+}
+
+struct GpuGraph {
+    passes: Vec[GpuPass]
+    order: Vec[i64]
+}
+
+fn gpu_graph_add(graph: *GpuGraph, pass: GpuPass) {
+    p := pass
+    p.resources = alloc[GpuResource](len(pass.resources))
+    for i, r in pass.resources { p.resources[i] = r }
+    p.writes = alloc[i64](len(pass.writes))
+    for i, w in pass.writes { p.writes[i] = w }
+    p.ranges = alloc[GpuRange](len(pass.ranges))
+    for i, r in pass.ranges { p.ranges[i] = r }
+    graph.passes.push(p)
+    graph.order.truncate(0)
+}
+
+// Used only after a graph depth pass. This is a regular sampler, so a
+// compute reduction can see the raw value instead of a comparison result.
+fn gpu_depth_texture(shadow: *GpuShadow) -> GpuResource {
+    return GpuResource{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, shadow.depth.view, 0}
+}
+
+priv struct GraphUses {
+    reads: Vec[(bool, u64)]
+    outputs: Vec[(bool, u64)]
+}
+
+priv fn graph_uses(p: *GpuPass, u: *GraphUses) -> str {
+    if p.name == "" { return "pass needs a name" }
+    if p.kind != ComputePass && len(p.writes) != 0 { return "only compute passes declare writable bindings" }
+    for i in p.writes {
+        if i < 0 || i >= len(p.resources) { return "write binding outside resource list" }
+        k := p.resources[i].kind
+        if k != VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && k != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && k != GPU_FLOAT_IMAGE {
+            return "write binding must be storage"
+        }
+    }
+    for i, r in p.resources {
+        if r.handle == 0 { return "null resource" }
+        image := r.kind != VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && r.kind != VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+        writable := false
+        for w in p.writes { if w == i { writable = true } }
+        if writable { u.outputs.push((image, r.handle)) }
+        else { u.reads.push((image, r.handle)) }
+    }
+    if p.kind == DrawPass || p.kind == DepthPass {
+        if p.mesh == nil || p.mesh.buffer == 0 { return "missing mesh" }
+        u.reads.push((false, p.mesh.buffer))
+    }
+    match p.kind {
+        ComputePass => {
+            if p.kernel == nil || p.kernel.pipeline == 0 { return "missing compute pipeline" }
+            for n in p.groups { if n == 0 { return "empty dispatch" } }
+        }
+        DepthPass => {
+            if p.shadow == nil || p.shadow.depth.view == 0 { return "missing depth target" }
+            if len(p.resources) != 0 { return "depth pass takes no descriptors" }
+            u.outputs.push((true, p.shadow.depth.view))
+        }
+        DrawPass => {
+            if p.scene == nil || p.scene.pipeline == 0 { return "missing scene" }
+            if p.indirect != nil {
+                if len(p.ranges) != 0 || p.instances != 0 { return "indirect pass cannot take direct ranges or instances" }
+                u.reads.push((false, p.indirect.buffer))
+            }
+            for t in p.scene.targets { u.outputs.push((true, t.view)) }
+        }
+        ReadbackPass => {
+            if p.image == nil || p.image.view == 0 || p.destination == nil { return "missing readback image or destination" }
+            if len(p.resources) != 0 { return "readback takes no descriptors" }
+            u.reads.push((true, p.image.view))
+        }
+    }
+    if p.destination != nil {
+        if p.kind != DrawPass && p.kind != ReadbackPass { return "unexpected readback destination" }
+        u.outputs.push((false, p.destination.buffer))
+    }
+    return ""
+}
+
+// Build edges from buffer and image-view identities, not descriptor indices.
+// A read/write storage binding is listed once among writes. Two aliases in
+// the same pass would be ambiguous and are rejected.
+fn gpu_graph_compile(graph: *GpuGraph) -> str {
+    graph.order.truncate(0)
+    n := graph.passes.len
+    if n == 0 { return "empty render graph" }
+    uses := alloc[GraphUses](n)
+    writers := map[(bool, u64), i64]()
+    names := map[str, bool]()
+    for i in 0..n {
+        p := &graph.passes[i]
+        problem := graph_uses(p, &uses[i])
+        if problem != "" { return fmt(p.name, ": ", problem) }
+        if names.get(p.name).1 { return fmt("duplicate pass name ", p.name) }
+        names.set(p.name, true)
+        for key in uses[i].outputs {
+            other, exists := writers.get(key)
+            if exists { return fmt("multiple writers: ", graph.passes[other].name, " and ", p.name) }
+            writers.set(key, i)
+        }
+    }
+    successors := alloc[Vec[i64]](n)
+    indegree := alloc[i64](n)
+    for i in 0..n {
+        for key in uses[i].reads {
+            producer, found := writers.get(key)
+            if !found { continue }
+            if producer == i { return fmt(graph.passes[i].name, ": resource bound for both input and output") }
+            successors[producer].push(i)
+            indegree[i] += 1
+        }
+    }
+    for i in 0..n { if indegree[i] == 0 { graph.order.push(i) } }
+    cursor := 0
+    while cursor < graph.order.len {
+        i := graph.order[cursor]
+        for j in successors[i] {
+            indegree[j] -= 1
+            if indegree[j] == 0 { graph.order.push(j) }
+        }
+        cursor += 1
+    }
+    if graph.order.len != n {
+        graph.order.truncate(0)
+        blocked := vec[str]()
+        for i in 0..n { if indegree[i] != 0 { blocked.push(graph.passes[i].name) } }
+        return fmt("dependency cycle blocks ", join(blocked.items(), ", "))
+    }
+    return ""
+}
+
+priv fn graph_record_one(b: *GpuBatch, p: *GpuPass) -> bool {
+    match p.kind {
+        ComputePass => return gpu_record_dispatch(b, p.kernel, p.resources, p.groups[0], p.groups[1], p.groups[2])
+        DepthPass => return gpu_record_shadow(b, p.shadow, p.mesh, p.ranges, p.transform).handle != 0
+        DrawPass => {
+            if p.indirect != nil {
+                return gpu_record_indirect(b, p.scene, p.mesh, p.indirect, p.offset, p.count, p.transform, p.resources, p.destination)
+            }
+            return gpu_record_instances(b, p.scene, p.mesh, p.ranges, max(u32(1), p.instances), p.transform, p.resources, p.destination)
+        }
+        ReadbackPass => return gpu_record_readback(b, p.image, p.destination)
+    }
+}
+
+// Begin an idle batch. Pass recorders insert barriers and transitions.
+// On failure discard the partial recording. The caller submits on success.
+fn gpu_graph_record(graph: *GpuGraph, b: *GpuBatch) -> str {
+    if graph.order.len == 0 {
+        err := gpu_graph_compile(graph)
+        if err != "" { return err }
+    }
+    if !gpu_batch_begin(b) { return "render graph needs an idle batch" }
+    for i in graph.order {
+        p := &graph.passes[i]
+        if !graph_record_one(b, p) {
+            gpu_batch_cancel(b)
+            return fmt("failed recording ", p.name)
+        }
+    }
+    return ""
+}
+
+// Dispatch the visibility.marv kernels with their matching 8x8 and 64x1
+// workgroups. Each record represents one candidate, with two vec4 corners.
+// Restrict descriptor ranges so padded lanes cannot modify spare capacity.
+fn gpu_graph_cull(graph: *GpuGraph, name: str, reduce: *GpuCompute, cull: *GpuCompute, depth: *GpuShadow, tiles: *GpuImage,
+    extent: *GpuBuffer, camera: *GpuBuffer, bounds: *GpuBuffer, commands: *GpuBuffer, count: u32) -> str {
+    if count == 0 || depth == nil || depth.pipeline == 0 || reduce == nil || cull == nil { return "missing visibility inputs" }
+    if tiles == nil || tiles.format != VK_FORMAT_R32G32B32A32_SFLOAT || tiles.usage & VK_IMAGE_USAGE_STORAGE_BIT == 0 {
+        return "visibility tiles require RGBA32F storage"
+    }
+    w := (depth.depth.extent.width + 7) / 8
+    h := (depth.depth.extent.height + 7) / 8
+    if tiles.extent.width != w || tiles.extent.height != h { return "expected one tile per 8x8 depth block" }
+    if extent == nil || extent.size < 16 || camera == nil || camera.size < 64 { return "missing visibility uniforms" }
+    if bounds == nil || bounds.size < u64(count) * 32 || commands == nil || commands.size < u64(count) * 16 ||
+        commands.usage & VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT == 0 { return "invalid bounds or indirect buffer" }
+    boxes := gpu_storage(bounds)
+    draws := gpu_storage(commands)
+    if boxes.handle == 0 || draws.handle == 0 || gpu_uniform(extent).handle == 0 || gpu_uniform(camera).handle == 0 {
+        return "visibility buffers have incompatible usage"
+    }
+    boxes.size = u64(count) * 32
+    draws.size = u64(count) * 16
+    gpu_graph_add(graph, GpuPass{name: fmt(name, ".depth_tiles"), kind: ComputePass, kernel: reduce,
+        groups: [3]u32{(w + 7) / 8, (h + 7) / 8, 1}, writes: []i64{2},
+        resources: []GpuResource{gpu_depth_texture(depth), gpu_uniform(extent), gpu_storage_image(tiles)}})
+    gpu_graph_add(graph, GpuPass{name: name, kind: ComputePass, kernel: cull,
+        groups: [3]u32{(count - 1) / 64 + 1, 1, 1}, writes: []i64{4},
+        resources: []GpuResource{boxes, gpu_uniform(camera), gpu_uniform(extent), gpu_storage_image(tiles), draws}})
+    return ""
+}

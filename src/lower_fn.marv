@@ -46,6 +46,8 @@ priv struct Binding {
     // for unused-variable warnings (-W)
     used: bool
     is_local: bool
+    warned_shadow: bool
+    shadow_global: str
     decl_pos: Pos
 }
 
@@ -190,6 +192,14 @@ fn lower_fn_lower_all(cx: *Cx, entry: str, check_from_file: i64) {
             if d.pos.file >= check_from_file && !cx.lazy_files.has(d.pos.file) {
                 cx.global(n)
             }
+        }
+    }
+    for check in cx.shadow_checks {
+        g, ok := cx.globals.get(check.0)
+        if ok && g.0 == check.1 {
+            cx.warn(check.2, shadow_message(check.0, "a global variable"))
+        } else if !check.3 {
+            cx.warn(check.2, unused_message(ast_plain(check.0)))
         }
     }
     // exposed scalar fields lose their private alias class
@@ -735,10 +745,14 @@ fn pop_scope(self: *Fx) {
     if self.cx.opts.warn && !self.cx.scope_prelude {
         for bi in s.start..binds.len {
             b := &binds[bi]
-            if b.is_local && !b.used && b.val.0 > 0 {
+            if len(b.shadow_global) != 0 {
+                self.cx.shadow_checks.push((b.shadow_global, b.val.0, b.decl_pos, b.used))
+                continue
+            }
+            if b.is_local && !b.used && !b.warned_shadow && b.val.0 > 0 {
                 plain := ast_plain(ast_sym_name(b.sym))
                 if len(plain) > 0 && !starts_with(plain, "_") {
-                    self.warn(b.decl_pos, fmt("unused variable `", plain, "` (prefix with `_` if intentional)"))
+                    self.warn(b.decl_pos, unused_message(plain))
                 }
             }
         }
@@ -1077,7 +1091,17 @@ priv fn stmt_k(self: *Fx, s: *Stmt) {
                     self.declare(names[0], T_ERR, s.pos)
                     return
                 }
+                shadow := self.shadow_origin(names[0], e, v.ty)
                 addr := self.declare(names[0], v.ty, s.pos)
+                if len(shadow) > 0 {
+                    bi := top_binding(ast_sym(names[0]))
+                    if shadow == "global" {
+                        binds[bi].shadow_global = names[0]
+                    } else {
+                        self.warn(s.pos, shadow_message(names[0], shadow))
+                        binds[bi].warned_shadow = true
+                    }
+                }
                 dst := self.mval(v.ty, addr)
                 self.store(dst, v)
             } else {
@@ -1838,4 +1862,34 @@ fn check(self: *Fx, cond: i64, kind: i64, pos: Pos) {
     self.br(cond, ok, tb)
     self.switch_to(ok)
     self.dead = d
+}
+
+// Inspect the binding before declare installs the new one. Only a single
+// short declaration has a direct assignment counterpart.
+priv fn shadow_origin(self: *Fx, name: str, e: *Expr, ty: i64) -> str {
+    if !self.cx.opts.warn || self.cx.scope_prelude || ty <= 0 || starts_with(ast_plain(name), "_") {
+        return ""
+    }
+    id := ast_sym(name)
+    if self.in_scope(id) {
+        return ""
+    }
+    outer := self.own_binding(id)
+    if outer >= 0 {
+        b := binds[outer]
+        if b.val.0 != ty || lint_mentions(self.cx, name, ty, e) {
+            return ""
+        }
+        return if b.decl_pos.line > 0 { fmt("an outer binding on line ", b.decl_pos.line) } else { "an outer binding" }
+    }
+    _, found := self.cx.global_decl(name)
+    return if found && !lint_mentions(self.cx, name, ty, e) { "global" } else { "" }
+}
+
+priv fn unused_message(name: str) -> str {
+    return fmt("unused variable `", name, "` (prefix with `_` if intentional)")
+}
+
+priv fn shadow_message(name: str, origin: str) -> str {
+    return fmt("short declaration of `", ast_plain(name), "` shadows ", origin, " (use `=` to update it or rename the new variable)")
 }

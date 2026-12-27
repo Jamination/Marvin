@@ -242,6 +242,14 @@ A value or declaration cannot cross the boundary to C: a type C has no equivalen
 
 A compile-time layout check failed: `offsetof`, `variant_count`, `std140_size`, `std430_size` or `hlsl_cbuffer_size` was given a type or field whose layout in Marvin differs from the one asked for.
 
+### E0903 shader-subset
+
+The entry or an expression is outside the supported SPIR-V subset, a fragment
+watch is invalid, or paired stages disagree. Check the named helper chain,
+varying location or descriptor binding. For independent resources, start
+fragment bindings after the vertex bindings with `--binding-base`.
+See [native shaders](SHADERS.md).
+
 ## The program and the command line
 
 ### E1001 invalid-main
@@ -291,3 +299,9 @@ A statement computes a value that is not used.
 ### W0006 mixed-logical-operators
 
 `&&` and `||` are mixed without parentheses. `&&` binds tighter: `a && b || c` means `(a && b) || c`. Parenthesize the `&&` part.
+
+### W0007 shadowed-variable
+
+A single-name short declaration hides an outer variable or visible global of the same type.
+Use `=` to update it or rename the new variable. Initializers that refer to the outer name
+(such as `s := trim(s)`), names beginning with `_`, loop variables and destructuring are exempt.

@@ -1,0 +1,58 @@
+// Embedded only for marvin profile. The normal runtime pays no cost.
+// Child time is per thread. Each returning call replaces its children's
+// contribution with its own inclusive time, also for recursive calls.
+struct __ProfileRow {
+    calls: i64
+    total: i64
+    own: i64
+}
+
+__profile_rows: []__ProfileRow
+__profile_names: []str
+__tls_profile_children: i64
+
+fn __profile_init(names: []str) {
+    __profile_names = names
+    __profile_rows = alloc[__ProfileRow](len(names))
+}
+
+fn __profile_start() -> (i64, i64) {
+    return (clock_ns(), __tls_profile_children)
+}
+
+fn __profile_stop(i: i64, start: (i64, i64)) {
+    elapsed := clock_ns() - start.0
+    children := __tls_profile_children - start.1
+    __tls_profile_children = start.1 + elapsed
+    row := &__profile_rows[i]
+    atomic_add(&row.calls, 1)
+    atomic_add(&row.total, elapsed)
+    atomic_add(&row.own, elapsed - children)
+}
+
+struct __ProfileResult {
+    i: i64
+    calls: i64
+    total: i64
+    own: i64
+}
+
+fn __profile_report() {
+    rows := vec[__ProfileResult]()
+    for i in 0..len(__profile_rows) {
+        row := &__profile_rows[i]
+        calls := atomic_load(&row.calls)
+        if calls > 0 {
+            rows.push(__ProfileResult{i, calls, atomic_load(&row.total), atomic_load(&row.own)})
+        }
+    }
+    sort_by(rows.items(), fn(a: __ProfileResult, b: __ProfileResult) -> bool {
+        if a.own == b.own { return a.i < b.i }
+        return a.own > b.own
+    })
+    eprint("Marvin profile (elapsed time across threads)")
+    eprint("     self ms     total ms        calls  function")
+    for r in rows {
+        eprint(fmt(fmtf(f64(r.own) / 1e6, 3, 12), " ", fmtf(f64(r.total) / 1e6, 3, 12), " ", fmti(r.calls, 12, ' '), "  ", __profile_names[r.i]))
+    }
+}

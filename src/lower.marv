@@ -81,6 +81,8 @@ struct Cx {
     const_vals: Map[str, CState]
     global_decls: Map[str, *GlobalDecl]
     globals: Map[str, (i64, i64)]
+    // Check once globals have been resolved in their normal order.
+    shadow_checks: Vec[(str, i64, Pos, bool)]
     // the import slots of `extern` variables (global ids): the slot holds the C variable's address
     ext_gots: Map[i64, bool]
     // instance tables: the key is (declaration index, type arguments as a slice that is never

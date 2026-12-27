@@ -1,0 +1,20 @@
+use std.jobs
+fn visit(a: []i64, lane: i64, start: i64, end: i64) {
+    for i in start..end { atomic_add(&a[i], 1) }
+}
+fn main() {
+    for limit in [_]i64{1, 4} {
+        p := jobs_open[[]i64](limit)
+        assert (p.lanes >= 1 && p.lanes <= limit)
+        a := alloc[i64](101)
+        for i in 0..100 {
+            parallel_for(p, 101, i + 1, a, visit)
+        }
+        parallel_for(p, 0, 1, a, visit)
+        parallel_lanes(p, a, visit)
+        for i in 0..101 { assert (a[i] == 100 + i64(i < p.lanes)) }
+        jobs_close(p)
+        jobs_close(p)
+    }
+    print("ok")
+}

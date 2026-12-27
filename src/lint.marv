@@ -323,3 +323,10 @@ fn lint_copy_writes(self: *Fx, b: *Block, i: i64) {
         self.err(u.first, fmt("`", plain, "` is a copy of `", src, "` (`:=` copies a ", kind_name, "), so this assignment changes only the copy, and the copy is never read afterwards. To change the original write `", src, u.field, " = ...`, or take a pointer: `", plain, " := &", src, "`"))
     }
 }
+
+// Rebinding the result of a transformation, e.g. x := trim(x), is deliberate.
+fn lint_mentions(cx: *Cx, name: str, ty: i64, e: *Expr) -> bool {
+    u := Use{cx: cx, name: name, root_ty: ty}
+    expr(&u, e)
+    return u.others != 0 || u.writes != 0
+}

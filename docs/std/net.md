@@ -28,6 +28,11 @@ host`, 9 `bad file descriptor` (a socket that is not open). No function panics.
 
 ## Addresses
 
+`route_addr(destination: Addr) -> (Addr, bool)` gives the local interface
+selected for a destination, with its port cleared. `local_ipv4()` checks the
+default IPv4 route. Neither sends a packet. See [std.lan](lan.md) for UDP
+discovery and peer tracking.
+
 | Declaration | Description |
 |-------------|-------------|
 | `struct Addr { ip: [16]u8, v6: bool, port: i64, scope: i64 }` | An IPv4 (the first 4 bytes of `ip`) or IPv6 address with a port. `scope` is the interface number of an IPv6 link-local address (`fe80::1%2`). `==` compares all of it. |
