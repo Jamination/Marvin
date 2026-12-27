@@ -24,6 +24,14 @@ installed. The binaries are checked in so a regular Marvin build can
 For a sample image, `bash examples/shader/render.sh` draws the
 [gradient](../examples/shader/gradient.marv) and saves `build/gradient.png`.
 
+## Generate bindings and edit live
+
+Use `--bindings NAME` in place of `--reflect` to print a Marvin module with
+named host bindings for a graphics pair or a compute kernel. The
+[material guide](std/material.md) walks through generation, live reloading
+and the Afterglow scene. The generated layout tracks the shader interface
+so edits that would invalidate existing bindings can be rejected safely.
+
 ## Check a graphics pipeline
 
 Give both entry names from the same file. Without `-o`, Marvin validates the

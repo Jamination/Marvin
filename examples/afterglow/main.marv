@@ -1,0 +1,148 @@
+// Run from the repository root. --live watches sky.marv in a window.
+use "ridge.marv"
+use "lake.marv"
+use std.gfx
+
+const W = 1280
+const H = 720
+const HOST_VISIBLE = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+
+fn facet(out: *Vec[GpuVertex], a: vec3, b: vec3, c: vec3, colour: vec3) {
+    for p in []vec3{a, b, c} { out.push(GpuVertex{vec4(p, 1), vec4(colour, 1)}) }
+}
+
+fn pine(out: *Vec[GpuVertex], p: vec3, h: f32, col: vec3) {
+    for j in 0..6 {
+        t := f32(j) / 6.0
+        width := h * (1.0 - t) * 0.18
+        root := p + vec3(0, t * h * 0.81, 0)
+        facet(out, root - vec3(width, 0, 0), root + vec3(width, 0, 0), root + vec3(0, h * 0.34, 0), col)
+    }
+}
+
+fn landscape() -> Vec[GpuVertex] {
+    rand_seed(1847)
+    out := vec[GpuVertex]()
+    for k in 0..6 {
+        layer := f32(k)
+        z := 18.0 - 2.4 * layer
+        tint := lerp(vec3(0.50, 0.088, 0.086), vec3(0.005, 0.003, 0.015), sqrt(layer / 5.0))
+        last: vec3
+        foot: vec3
+        for i in 0..241 {
+            x := f32(i - 120) / 120.0
+            peak := 0.53 + 0.27 * sin(15.0 * x + layer * 3.7) + 0.14 * sin(32.0 * x - layer)
+            ridge := (0.10 + peak * abs(x) * 0.63 + rand_f32() * 0.032) * (1.0 - layer * 0.12)
+            height := ridge - 0.035 * layer + 0.082 * layer * abs(x) * abs(x)
+            top := vec3(x, height, -1.0) * z
+            base := vec3(x + rand_f32() * 0.085, -0.04, -0.92) * z
+            if i > 0 {
+                light := clamp(0.81 + (top.y - last.y) * x * 14.0 / z, 0.46, 1.34)
+                facet(&out, last, top, base, tint * light)
+                facet(&out, base, foot, last, tint * (0.71 + rand_f32() * 0.24))
+                if k >= 3 && height > -0.01 {
+                    for t in 0..2 {
+                        p := lerp(last, top, f32(t) * 0.5)
+                        pine(&out, p - vec3(0, 0.009 * z, 0), z * (0.014 + rand_f32() * 0.025 * (layer - 2.0)), tint * 0.81)
+                    }
+                }
+            }
+            last = top
+            foot = base
+        }
+    }
+    return out
+}
+
+fn main() -> i64 {
+    live := len(args()) > 1 && args()[1] == "--live"
+    layout := Ridge_layout()
+    scene, issue := gpu_scene_open_targets(W, H, embed("ridge.vert.spv"), embed("ridge.frag.spv"),
+        !live, layout.kinds, []i32{VK_FORMAT_R32G32B32A32_SFLOAT})
+    if issue != "" { print(issue); return 77 }
+    defer { gpu_scene_close(scene) }
+    g := &scene.gpu
+    terrain := landscape()
+    mesh, err := gpu_mesh_create(scene, terrain.items(), []u32{})
+    assert err == "", err
+    defer { gpu_mesh_destroy(&mesh) }
+    palette := buffer_create(g, 16, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, HOST_VISIBLE)
+    defer { buffer_destroy(g, &palette) }
+    *cast[*vec4](palette.mapped) = vec4(1.0, 1.0, 1.0, 1.0)
+    mat, problem := gpu_material(scene, layout, Ridge_resources(RidgeBindings{bind_palette: &palette}))
+    assert problem == "", problem
+    lake := Lake_layout()
+    kernel := gpu_compute_create(g, embed("lake.comp.spv"), lake.kinds)
+    defer { gpu_compute_destroy(g, &kernel) }
+    clock := buffer_create(g, 16, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, HOST_VISIBLE)
+    defer { buffer_destroy(g, &clock) }
+    output, why := gpu_storage_image_create(g, scene.pool, W, H)
+    assert why == "", why
+    defer { image_destroy(g, &output) }
+    pixels := buffer_create(g, W * H * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, HOST_VISIBLE)
+    defer { buffer_destroy(g, &pixels) }
+    image := Image{W, H, 4, mkslice[u8](pixels.mapped, W * H * 4)}
+    batch := gpu_batch_create(g)
+    defer { gpu_batch_destroy(batch) }
+    graph := GpuGraph{}
+    projection := perspective_vk(0.9272952, f32(W) / f32(H), 0.01, 50.0)
+    projection[2].y = -0.29
+    gpu_graph_add(&graph, gpu_material_pass("Basalt ridges", &mat, &mesh, projection))
+    gpu_graph_add(&graph, GpuPass{name: "Eclipse and lake", kind: ComputePass, kernel: &kernel,
+        resources: Lake_resources(LakeBindings{bind_output: &output, bind_mountains: &scene.colour, bind_clock: &clock}),
+        writes: []i64{1}, groups: [3]u32{W / 8, H / 8, 1}})
+    gpu_graph_add(&graph, GpuPass{name: "Readback", kind: ReadbackPass, image: &output, destination: &pixels})
+    window: *Window
+    if live {
+        w, ok := window_open(WindowDesc{title: "Afterglow / Marvin", width: W, height: H, resizable: true})
+        if !ok { print("Could not open window"); return 1 }
+        window = w
+    }
+    defer { if window != nil { window.close() } }
+    source := "examples/afterglow/sky.marv"
+    compiler := if len(args()) > 2 { args()[2] } else { "build/marvin" }
+    ridge_watch := GpuWatch{compiler: compiler, path: source, vertex: "vertex", fragment: "fragment"}
+    lake_watch := GpuWatch{compiler: compiler, path: source, compute: "lake", workgroup: "8,8,1"}
+    start := time_now()
+    next_check := f64(0)
+    next_report := f64(0)
+    loop {
+        elapsed := time_now() - start
+        if live {
+            window.poll()
+            if window.closing || key_pressed(&window.input, KEY_ESCAPE) { break }
+            if elapsed >= next_check {
+                scratch := mark()
+                changed, msg := gpu_reload(&ridge_watch, &mat)
+                updated, log := gpu_reload_compute(&lake_watch, g, &kernel, lake)
+                if msg != "" { print(msg) }
+                if log != "" && log != msg { print(log) }
+                if changed || updated { print("Updated terrain ", changed, " / lake ", updated) }
+                flush()
+                release(scratch)
+                next_check = elapsed + 0.3
+            }
+        }
+        t := if live { f32(elapsed) } else { f32(0) }
+        graph.passes[0].transform = projection * rotate_y(sin(t * 0.18) * 0.055)
+        *cast[*vec4](clock.mapped) = vec4(t, 0, 0, 0)
+        failure := gpu_graph_record(&graph, batch, true)
+        assert failure == "", failure
+        assert (gpu_batch_submit(batch) && gpu_batch_wait(batch, GPU_FOREVER))
+        scratch := mark()
+        if elapsed >= next_report {
+            timings := gpu_graph_timings(batch)
+            assert (len(timings) == 3)
+            for sample in timings { print(sample.name, " ", sample.ms, " ms") }
+            next_report = elapsed + 2.0
+            flush()
+        }
+        if live { window.present(image.pix, W, H) }
+        else {
+            assert (png_save("build/afterglow.png", image))
+            break
+        }
+        release(scratch)
+    }
+    return 0
+}

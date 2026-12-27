@@ -105,3 +105,27 @@ behind the farthest sample of every covered tile, with a depth tolerance of
 0.0001. Holes in the occluder therefore favour drawing extra geometry.
 The prepass and tile scan have a cost. Measure them with representative
 geometry before enabling culling in a game.
+
+## GPU timings
+
+Pass `true` as the third argument to `gpu_graph_record` to enable timestamp
+queries for one recording. The two-argument form leaves profiling disabled.
+
+```marvin
+err := gpu_graph_record(&graph, batch, true)
+assert err == "", err
+assert (gpu_batch_submit(batch))
+// Do other CPU work here, or poll this batch in a later frame.
+assert (gpu_batch_wait(batch, GPU_FOREVER))
+for sample in gpu_graph_timings(batch) { print(sample.name, sample.ms) }
+```
+
+Each batch owns a reusable query pool. Read results after its fence signals
+and before recording again. A pending, cancelled or unprofiled batch returns
+an empty slice. Keep pass names and batch allocations alive through readback.
+Results follow execution order. The first interval starts at the top of the
+pipeline. Each subsequent interval measures time between pass completions
+at the bottom of the pipeline. Values include synchronization and can reflect
+overlap. Their sum measures the graph's GPU interval, excluding host recording,
+shader compilation and window presentation. Marvin uses the selected queue's
+valid timestamp bits and the device's nanoseconds per tick.

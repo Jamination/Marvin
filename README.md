@@ -118,6 +118,7 @@ verify.bat                          :: Windows: build.bat, the tests, VERIFY: PA
 | Command | |
 |---|---|
 | `marvin build file.marv` | compile to an executable (`-o path`, `-O0`, `--unchecked`, `-g` for debuggers and profilers: DWARF; on Windows also a `.pdb`) |
+| `marvin shader file.marv` | compile [native shaders](docs/SHADERS.md) to SPIR-V, inspect reflection or generate Marvin bindings with `--bindings NAME` |
 | `marvin run file.marv` | build and run |
 | `marvin test file.marv` | run the file's `test` blocks (`--filter <pat>`, `--json`) |
 | `marvin check file.marv` | type-check only (`--json` for machine-readable diagnostics; `-W` / `--deny-warnings` for lints) |
@@ -166,6 +167,7 @@ between the two versions, then rebuild and run the project's tests with the new 
 - [Structuring a game](docs/GAMES.md)
 - [Profiling native programs](docs/PROFILING.md)
 - [Writing vertex, fragment and compute shaders in Marvin](docs/SHADERS.md)
+- [Generated bindings, materials, meshes and shader hot reload](docs/std/material.md)
 - [GPU-driven rendering, visibility and render graphs](docs/std/rendergraph.md)
 - [Testing on Windows](docs/WINDOWS_TEST.md): checks to run on a real Windows machine
 - [Testing on arm64](docs/ARM64_TEST.md): checks to run on real arm64 Linux (or QEMU) for the experimental arm64 target
@@ -175,6 +177,7 @@ between the two versions, then rebuild and run the project's tests with the new 
 
 ## Examples
 
+- [Afterglow](examples/afterglow/main.marv) renders a mountain lake during an eclipse. [Run it live](docs/std/material.md) to edit the shaders and see GPU timings.
 - `examples/hello.marv`, `wordfreq.marv`, `math_demo.marv`, `image_demo.marv`: small programs
 - `examples/starter/`: a small space shooter rendered in software (procedural parallax nebula, pre-lit tumbling asteroids, explosions and particles, HUD text from a system font), the game structure of docs/GAMES.md (Linux and Windows)
 - `examples/dx12_starter/`: the same game on Direct3D 12 used directly: procedural art, distance-field text from a system font, particle explosions, an HDR renderer with additive glow, bloom and a tone curve, WASAPI sound and music, keyboard and gamepad (Windows)

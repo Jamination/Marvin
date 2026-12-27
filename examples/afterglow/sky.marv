@@ -1,0 +1,50 @@
+// Afterglow. Linear-light mountain facets and a mirrored, rippling sky.
+use std.shader
+
+fn vertex(p: vec4, colour: vec4, camera: mat4) -> (vec4, vec4) {
+    return (camera * p, colour)
+}
+
+fn fragment(c: vec4, palette: ShaderUniform[vec4]) -> vec4 {
+    return vec4(c.rgb * palette.value.rgb, 1.0)
+}
+
+fn noise(p: vec2) -> f32 {
+    return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453)
+}
+
+fn sky(p: vec2) -> vec3 {
+    d := length(p - vec2(0.0, 0.295))
+    sunset := vec3(2.8, 0.33, 0.074) * exp(-p.y * 10.0)
+    haze := vec3(0.28, 0.08, 0.27) * exp(-p.y * 4.0)
+    stars := smoothstep(0.996, 1.0, noise(floor(p * 470.0))) * smoothstep(0.24, 0.59, p.y)
+    cloud := sin(p.x * 8.0 + sin(p.y * 51.0)) + sin(p.x * 5.0 + p.y * 89.0)
+    base := vec3(0.003, 0.008, 0.044) + haze + sunset * (1.0 + 0.09 * cloud) + stars
+    edge := abs(d - 0.132)
+    corona := vec3(1.0, 0.26, 0.053) * (0.009 / (edge + 0.001) + 0.47 * exp(-edge * 14.0))
+    disc := vec3(0.009, 0.004, 0.021) + corona * exp(-edge * 175.0)
+    return lerp(disc, base + corona, smoothstep(0.130, 0.133, d))
+}
+
+fn lake(id: ShaderInvocation, mountains: ShaderFloatImage, output: ShaderStorageImage, clock: ShaderUniform[vec4]) {
+    w := f32(image_width(output))
+    h := f32(image_height(output))
+    x := f32(id.x)
+    y := f32(id.y)
+    uv := vec2(x / w, y / h)
+    horizon := h * 0.645
+    depth := max(0.0, (y - horizon) / h)
+    ripple := noise(vec2(floor(x * 0.042), y)) - 0.5
+    wave := sin(y * 0.54 + sin(x * 0.031 + y * 0.083) + clock.value.x) + ripple
+    sy := horizon - abs(y - horizon) + depth * wave * 0.085 * h
+    sx := clamp(x + wave * depth * 0.05 * h, 0.0, w - 1.0)
+    p := vec2(sx - w * 0.5, horizon - sy) / h
+    c := image_read(mountains, u32(sx), u32(sy)).rgb
+    if c.x == 0.0 { c = sky(p) }
+    if depth > 0.0 {
+        c = c * (0.53 - depth + 0.12 * wave) + vec3(0.001, 0.004, 0.014)
+        c += vec3(1.5, 0.38, 0.08) * exp(-abs(p.x) * 13.0) * smoothstep(0.94, 1.45, wave)
+    }
+    c *= 1.0 - 0.95 * dot(uv - 0.5, uv - 0.5)
+    image_write(output, id.x, id.y, vec4(sqrt(c / (1.0 + c)), 1.0))
+}

@@ -1,0 +1,70 @@
+// Run through shader_material.sh from a scratch directory.
+use "../../examples/afterglow/ridge.marv"
+use "../../examples/afterglow/lake.marv"
+
+fn check_frame(graph: *GpuGraph, batch: *GpuBatch, pixels: *GpuBuffer, expected: f32) {
+    assert (gpu_graph_record(graph, batch, true) == "")
+    assert (len(gpu_graph_timings(batch)) == 0)
+    assert (gpu_batch_submit(batch))
+    assert (len(gpu_graph_timings(batch)) == 0)
+    assert (gpu_batch_wait(batch, GPU_FOREVER))
+    times := gpu_graph_timings(batch)
+    assert (len(times) == 1 && times[0].name == "terrain" && times[0].ms >= 0)
+    assert (cast[*vec4](pixels.mapped).x == expected)
+}
+
+fn main() -> i64 {
+    layout := Ridge_layout()
+    scene, err := gpu_scene_open_targets(8, 8, embed("../../examples/afterglow/ridge.vert.spv"), embed("../../examples/afterglow/ridge.frag.spv"), true, layout.kinds, []i32{VK_FORMAT_R32G32B32A32_SFLOAT})
+    if err != "" { print(err); return 77 }
+    defer { gpu_scene_close(scene) }
+    g := &scene.gpu
+    palette := buffer_create(g, 16, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
+    defer { buffer_destroy(g, &palette) }
+    *cast[*vec4](palette.mapped) = vec4(1)
+    assert (gpu_material(scene, layout, Ridge_resources(RidgeBindings{})).1 != "")
+    mat, msg := gpu_material(scene, layout, Ridge_resources(RidgeBindings{&palette}))
+    assert msg == "", msg
+    verts := []GpuVertex{GpuVertex{vec4(-1, -1, 0, 1), vec4(1)}, GpuVertex{vec4(3, -1, 0, 1), vec4(1)}, GpuVertex{vec4(-1, 3, 0, 1), vec4(1)}}
+    assert (gpu_mesh_create(scene, verts, []u32{0, 1, 3}).1 != "")
+    mesh, why := gpu_mesh_create(scene, verts, []u32{2, 1, 0})
+    assert why == "" && mesh.low.x == -1 && mesh.high.y == 3
+    defer { gpu_mesh_destroy(&mesh) }
+    graph := GpuGraph{}
+    pass := gpu_material_pass("terrain", &mat, &mesh, mat4_identity())
+    pass.destination = &scene.readback
+    gpu_graph_add(&graph, pass)
+    batch := gpu_batch_create(g)
+    defer { gpu_batch_destroy(batch) }
+    check_frame(&graph, batch, &scene.readback, 1)
+    w := GpuWatch{compiler: args()[1], path: "edit.marv", vertex: "vertex", fragment: "fragment"}
+    source := embed("../../examples/afterglow/sky.marv")
+    original := scene.pipeline
+    for bad in []str{"fn broken(", replace(source, "palette", "changed")} {
+        assert (write_file(w.path, bad))
+        w.checked = false
+        ok, problem := gpu_reload(&w, &mat)
+        assert (!ok && problem != "" && scene.pipeline == original)
+        check_frame(&graph, batch, &scene.readback, 1)
+    }
+    assert (write_file(w.path, replace(source, "c.rgb * palette", "c.rgb * 0.5 * palette")))
+    w.checked = false
+    changed, failure := gpu_reload(&w, &mat)
+    assert changed && failure == "", failure
+    same, warning := gpu_reload(&w, &mat)
+    assert (!same && warning == "")
+    check_frame(&graph, batch, &scene.readback, 0.5)
+    assert (gpu_graph_record(&graph, batch, true) == "" && gpu_batch_cancel(batch))
+    assert (len(gpu_graph_timings(batch)) == 0)
+    assert (gpu_graph_record(&graph, batch) == "" && gpu_batch_submit(batch) && gpu_batch_wait(batch, GPU_FOREVER))
+    assert (len(gpu_graph_timings(batch)) == 0)
+    kernel := gpu_compute_create(g, embed("../../examples/afterglow/lake.comp.spv"), Lake_layout().kinds)
+    defer { gpu_compute_destroy(g, &kernel) }
+    watch := GpuWatch{compiler: args()[1], path: w.path, compute: "lake", workgroup: "8,8,1"}
+    assert (gpu_reload_compute(&watch, g, &kernel, Lake_layout()).0)
+    previous := kernel.pipeline
+    watch.checked = false
+    watch.workgroup = "4,4,1"
+    assert (gpu_reload_compute(&watch, g, &kernel, Lake_layout()).1 != "" && kernel.pipeline == previous)
+    return 0
+}

@@ -35,6 +35,7 @@ names). Ranges and edge cases are in the pages below.
 | `std.audio` | WAV, Ogg Vorbis (whole files or streamed), software mixer, sound device output | `libasound.so.2`, `libc.so.6` (`audio_devices`); Windows: `ole32.dll` (WASAPI) (device only) | [std/audio.md](std/audio.md) |
 | `std.wayland` | Wayland client bindings: libwayland-client, core / xdg-shell / xdg-decoration protocols, xkbcommon, cursor themes | `libdl.so.2`: the generated functions load `libwayland-client.so.0` at run time (`wl_client_lib()`, `wl_client_interface(name)`); linked against it (+ `libxkbcommon.so.0`, `libwayland-cursor.so.0`) only when its `extern` functions are called | [std/wayland.md](std/wayland.md) |
 | `std.shader` | Native shaders, mipmaps, shadow comparison, derivatives, storage images, atomics and workgroups | none | [SHADERS.md](SHADERS.md) |
+| `std.material` | Generated shader bindings, reusable meshes and live pipeline replacement | Vulkan 1.3 | [std/material.md](std/material.md) |
 | `std.rendergraph` | Resource dependency scheduling and compute visibility | Vulkan 1.3 | [std/rendergraph.md](std/rendergraph.md) |
 | `std.gpu` | Vulkan 1.3 batches, indirect drawing, instancing, HDR, multiple targets and compute pipelines | libvulkan.so.1 or vulkan-1.dll | [std/gpu.md](std/gpu.md) |
 | `std.gfx` | Vulkan presentation and aspect-preserving scaling of RGBA8 framebuffers | window dependencies and `libvulkan.so.1` or `vulkan-1.dll` | [std/gfx.md](std/gfx.md) |
