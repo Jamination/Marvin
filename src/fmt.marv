@@ -1,8 +1,7 @@
 // `marvin fmt`: the canonical layout of Marvin source files (docs/DETAILS.md#marvin-fmt).
 //
-// The formatter changes white space only: the tokens of a file and the lines they are on stay
-// as written (no line is joined or broken, so the newlines that end statements cannot move),
-// comments keep their text and their line. What it decides:
+// The formatter changes white space only: multiline blocks put their contents on separate
+// lines from the braces. Other line breaks and comment text are preserved. What it decides:
 //   - indentation: 4 spaces per open bracket of the lines before (several brackets opened on
 //     one line count once), a line that starts with a closing bracket at the indentation of
 //     the line that opened it, 4 more for a line that continues a statement after a line
@@ -326,10 +325,39 @@ priv fn space(a: Tk, a_unary: bool, a_pclose: bool, a_lit: bool, b: Tk, b_lit: b
     return true
 }
 
+// Split only the edges of blocks that already span lines. The parser marks
+// literal braces so multiline value constructors keep their original grouping.
+// Avoid splitting a disabled line before layout copies the whole line verbatim.
+priv fn block_breaks(sc: *Src) -> []bool {
+    items := sc.items
+    before := alloc[bool](items.len)
+    opens := vec[i64]()
+    for i, it in items {
+        if !it.tok { continue }
+        if punct(it.t, '{') {
+            opens.push(i)
+        } else if punct(it.t, '}') {
+            start := opens.pop()
+            if items[start].lit || items[start].line == it.line { continue }
+            if items[start + 1].tok && items[start + 1].line == items[start].line {
+                before[start + 1] = true
+            }
+            if items[i - 1].end_line == it.line { before[i] = true }
+        }
+    }
+    off := 0
+    for i, it in items {
+        while off < sc.off_ranges.len && sc.off_ranges[off].1 != 0 && sc.off_ranges[off].1 < it.line { off += 1 }
+        if off < sc.off_ranges.len && sc.off_ranges[off].0 <= it.line { before[i] = false }
+    }
+    return before
+}
+
 // The text of a scanned file in the canonical layout. `crlf`: lines end in "\r\n".
 priv fn layout(sc: *Src, crlf: bool, bom: bool) -> str {
     eol := if crlf { "\r\n" } else { "\n" }
     items := sc.items
+    breaks := block_breaks(sc)
     o := Out{}
     if bom {
         o.add("\xEF\xBB\xBF")
@@ -360,7 +388,7 @@ priv fn layout(sc: *Src, crlf: bool, bom: bool) -> str {
         g0 := k
         end := items[k].end_line
         k += 1
-        while k < items.len && items[k].line <= end {
+        while k < items.len && items[k].line <= end && !breaks[k] {
             end = max(end, items[k].end_line)
             k += 1
         }
@@ -592,14 +620,20 @@ fn fmt_source(s: str) -> (str, Vec[Diag]) {
         sc.internal(i64(again.errs[0].pos.line), fmt("the result does not parse: ", again.errs[0].msg))
         return (s, sc.errs)
     }
-    n := min(sc.toks.len, again.toks.len)
-    for i in 0..n {
-        if sc.toks[i].t != again.toks[i].t {
-            sc.internal(i64(sc.toks[i].pos.line), "the result would have other tokens here")
+    // Separating a closing brace may insert the implicit terminator of
+    // its last statement. No other token may be added, lost or reordered.
+    j := 0
+    for token in sc.toks {
+        if punct(token.t, '}') && j < again.toks.len && again.toks[j].t == Nl {
+            j += 1
+        }
+        if j >= again.toks.len || token.t != again.toks[j].t {
+            sc.internal(i64(token.pos.line), "the result would have other tokens here")
             return (s, sc.errs)
         }
+        j += 1
     }
-    if sc.toks.len != again.toks.len {
+    if j != again.toks.len {
         sc.internal(1, "the result would have another number of tokens")
         return (s, sc.errs)
     }

@@ -1125,10 +1125,24 @@ formatted. Put it on the first line to keep the whole file, for a test whose lay
 tests (trailing spaces, columns in expected diagnostics). There is no `on`: move such code to the
 end of the file or into a file of its own.
 
-**What it changes: white space only.** Tokens stay as written and on their lines: no line is
-joined or broken, so a newline that ends a statement can never move (see [Grammar](#grammar)),
-and a long line stays long; break it yourself after an operator, a comma or an opening bracket.
-Comments keep their text and their line.
+**Block layout.** If the braces of a block are already on different lines, the
+formatter puts the first statement below the opening brace and the closing brace
+on its own line. A comment after the opening brace can stay there. The rule
+also applies to nested blocks and match arms. Single-line blocks and the
+line grouping of value literals stay compact. Other line breaks, comment text,
+raw string contents and formatter opt-outs are preserved.
+
+```marvin
+// Before
+if ready { start()
+    run() } else { wait() }
+
+// After
+if ready {
+    start()
+    run()
+} else { wait() }
+```
 
 - **Indentation**: 4 spaces per bracket left open by the lines above (several opened on one line
   count once); a line that starts with `}`, `)` or `]` stands at the indentation of the line
@@ -1151,7 +1165,7 @@ Comments keep their text and their line.
   raw strings keep their bytes as they are.
 
 **Checked every time.** Before a result is written, `marvin fmt` lexes and parses it again: it
-must give the same tokens (the newlines that end statements included) and the same comments,
+must give the same tokens and comments, allowing only an additional implicit newline token immediately before a closing brace,
 and formatting it once more must not change it. If not (a bug of the formatter), the file is
 left as it is with an `internal error of marvin fmt` diagnostic. The test `fmt/tree` of
 `tests/run.marv` formats copies of every `.marv` file of the repository, checks that the result does

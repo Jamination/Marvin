@@ -7,7 +7,7 @@
 //    A file with a comment `// marvin fmt: off` keeps the lines from it on as they are.
 // 2. idempotent: `marvin fmt --check` on the result lists no file.
 // 3. meaning: every formatted file has the same lines as the original apart from white space
-//    and blank lines (the formatter also compares the tokens itself), and the compiler built
+//    and blank lines or new breaks at block edges (the formatter also compares the tokens itself), and the compiler built
 //    from the formatted sources is the same compiler: it reproduces itself byte for byte and
 //    compiles the original sources to the same executable as MARVIN does.
 // 4. fuzz: ROUNDS times (default 1, from SEED, default 1) the layout of the original files is
@@ -96,6 +96,7 @@ priv fn same_lines(a: str, b: str) -> bool {
     i := 0
     j := 0
     started := false
+    previous: u8
     loop {
         // the next character that is not white space, and whether a line ended before it
         nla := false
@@ -111,10 +112,12 @@ priv fn same_lines(a: str, b: str) -> bool {
         if i == len(a) || j == len(b) {
             return i == len(a) && j == len(b)
         }
-        if (nla != nlb && i > 0 && j > 0 && started) || a[i] != b[j] {
+        at_edge := !nla && nlb && (previous == '{' || a[i] == '}')
+        if (nla != nlb && i > 0 && j > 0 && started && !at_edge) || a[i] != b[j] {
             return false
         }
         started = true
+        previous = a[i]
         i += 1
         j += 1
     }

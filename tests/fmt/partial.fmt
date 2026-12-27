@@ -1,0 +1,16 @@
+fn demo(ok: bool) {
+    if ok {
+        print("start") // keep
+        print("end")
+    } else {
+        print("else")
+        if !ok { print("nested") }
+    }
+    a := []i64{1, 2,
+        3, 4}
+// marvin fmt: off
+if ok {   print(a)
+print(2) }
+// marvin fmt: on
+    print(a)
+}
