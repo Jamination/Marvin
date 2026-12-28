@@ -94,7 +94,7 @@ priv fn decl_accepts(self: *Fx, d: *FnDecl, explicit: Opt[Vec[i64]], recv: Opt[V
             }
         }
         t := self.cx.resolve_quiet(pt, &env)
-        if t != ty {
+        if t != ty && !self.cx.types.erases_to(ty, t) {
             return false
         }
     }
@@ -127,7 +127,7 @@ priv fn literal_ok(s: *Fx, a: *Expr, t: i64) -> bool {
     match a.k {
         Nil => {
             return match k {
-                Ptr(_), Fn(_, _), Slice(_) => true
+                VoidPtr, Ptr(_), Fn(_, _), Slice(_) => true
                 _ => false
             }
         }
@@ -459,7 +459,7 @@ fn clone_builtin(self: *Fx, args: []Expr, expect: Opt[i64], pos: Pos) -> Val {
     }
     match self.cx.types.k(v.ty) {
         // (in a generic function the type may happen to be a pointer: copied as it is)
-        Ptr(_) if self.tenv.len == 0 => {
+        VoidPtr, Ptr(_) if self.tenv.len == 0 => {
             self.err(pos, "`clone` of a pointer would copy the pointer, not what it points to; write `clone(*p)` for a copy of the value, or assign the pointer itself")
             return val_err()
         }

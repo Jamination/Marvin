@@ -179,6 +179,9 @@ fn const_val(self: *Fx, ty: Opt[i64], cv: CV, dec: bool, expect: Opt[i64], pos: 
 fn expr(self: *Fx, e: *Expr, expect: Opt[i64]) -> Val {
     old := self.at(e.pos)
     v := self.expr_k(e, expect)
+    // Contextual erasure also covers elements of tuple literals and the
+    // first arm of an if or match, which sets the join slot's type.
+    if expect == Some(T_VOID_PTR) && self.cx.types.erases_to(v.ty, T_VOID_PTR) { v.ty = T_VOID_PTR }
     self.loc = old
     return v
 }
@@ -208,7 +211,7 @@ priv fn expr_k(self: *Fx, e: *Expr, expect: Opt[i64]) -> Val {
         }
         Nil => {
             match self.expect_k(expect) {
-                Ptr(_), Fn(_, _) => {
+                VoidPtr, Ptr(_), Fn(_, _) => {
                     v := self.iconst(I64, 0)
                     return self.sval(expect.unwrap(), v)
                 }
@@ -1125,6 +1128,10 @@ priv fn binary_named(self: *Fx, op: BinOp, l: Val, r: Val, pos: Pos, a: *Expr, b
     if l.ty == T_ERR || r.ty == T_ERR {
         return val_err()
     }
+    if op == Eq || op == Ne {
+        if self.cx.types.erases_to(l.ty, r.ty) { l.ty = r.ty }
+        if self.cx.types.erases_to(r.ty, l.ty) { r.ty = l.ty }
+    }
     lk := self.cx.types.k(l.ty)
     if op == Shl || op == Shr {
         if !self.cx.types.is_int(l.ty) || !self.cx.types.is_int(r.ty) {
@@ -1152,7 +1159,7 @@ priv fn binary_named(self: *Fx, op: BinOp, l: Val, r: Val, pos: Pos, a: *Expr, b
         ta := self.tyname(l.ty)
         tb := self.tyname(r.ty)
         ptr_or_fn := match self.cx.types.k(l.ty) {
-            Ptr(_), Fn(_, _) => true
+            VoidPtr, Ptr(_), Fn(_, _) => true
             _ => false
         }
         // (`assert e1 == "" && e2 == ""`: which comparison, which operand)
@@ -1197,7 +1204,7 @@ priv fn binary_named(self: *Fx, op: BinOp, l: Val, r: Val, pos: Pos, a: *Expr, b
                 }
                 return self.cmp_ins(o, l, r)
             }
-            Bool, Ptr(_), Fn(_, _), Enum(_) if eq_only && self.cx.types.is_scalar(l.ty) => {
+            Bool, VoidPtr, Ptr(_), Fn(_, _), Enum(_) if eq_only && self.cx.types.is_scalar(l.ty) => {
                 return self.cmp_ins(if op == Eq { Op.Eq } else { Op.Ne }, l, r)
             }
             Slice(T_U8) if eq_only => {

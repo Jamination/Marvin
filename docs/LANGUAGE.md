@@ -5,7 +5,7 @@ Run `marvin build main.marv` to compile a whole program into a standalone execut
 or Windows. No separate build system is required. The compiler reports all syntax errors at once, then (if there are none)
 all other errors, also in functions never called (generic ones: see [Generics](#generics)).
 
-- Integers wrap; division by zero and out-of-bounds indexing stop the program with a `file:line` message. There are no implicit conversions, no constructors or destructors, no exceptions.
+- Integers wrap; division by zero and out-of-bounds indexing stop the program with a `file:line` message. There are no implicit numeric conversions, no constructors or destructors, no exceptions.
 - Memory is bump-allocated from arenas and reclaimed in bulk (`mark` / `release`, regions); there is no `free` and no garbage collector.
 - **Marvin does not have**: closures (a nested function sees no local of its surroundings), methods
   or `impl` blocks (`x.f(a)` calls the ordinary function `f(x, a)`), interfaces or constraints on
@@ -82,6 +82,7 @@ test "areas" {
 | `i8 i16 i32 i64`, `u8 u16 u32 u64` | integers; arithmetic wraps around |
 | `f32`, `f64` | IEEE-754 single / double; `f32` is the default of a float literal, `f64` where precision matters |
 | `bool` | `true` / `false` |
+| `*void` | untyped object pointer (may be `nil`) |
 | `*T` | pointer to `T` (may be `nil`) |
 | `[]T` | slice: pointer + length, a view of elements stored elsewhere; `nil` and `[]T{}` are empty slices |
 | `[N]T` | array of `N` elements stored inline (`N` is a constant expression) |
@@ -91,7 +92,7 @@ test "areas" {
 | `Name`, `Name[T, U]` | struct or enum, possibly generic |
 | `vec2 vec3 vec4 quat mat4` | `f32` vectors, quaternion, 4x4 matrix: see [Vectors and matrices](#vectors-and-matrices) |
 
-- **No implicit conversions.** Both operands of an operator must have the same type. Untyped
+- **No implicit numeric conversions.** Both operands of a numeric operator must have the same type. Untyped
   numeric literals take the type the context asks for (`x: u8 = 200`, `x * 2`, `f(3)`), also
   through the branches of an `if` / `match` used as a value (`x: u8 = if c { 1 } else { 2 }`);
   without context an integer literal is `i64`, a float literal **`f32`**: `x := 0.1` is an
@@ -99,6 +100,15 @@ test "areas" {
   literal is rounded once, ties to even; from halfway past `3.4028235e38` it is `inf`). An
   integer literal is accepted where a float is expected (`d: f64 = 5`). A decimal literal must
   fit its type (not `x: u8 = -1`); hex, binary, octal, character literals may be bit patterns (`x: i8 = 0xFF`).
+- **Untyped pointers.** Any object pointer converts implicitly to `*void`. For example,
+  `p: *void = &score` stores the address of `score`. If `score` is an `i32`, use
+  `q := cast[*i32](p)` before reading or writing `*q`. The cast cannot check the
+  original type or extend the object's lifetime. You can compare `p` with `nil` or
+  another object pointer using `==` and `!=`. You cannot dereference or index `p`.
+  Only the outer pointer converts. A `**i32` can become `*void`, but passing it as
+  `**void` would let the callee store an unrelated pointer in an `*i32` variable.
+  Function values and integers do not convert implicitly to `*void`. Bare `void` is
+  not a built-in value type.
 - **Conversions** are written like calls: `i64(x)`, `u8(x)`, `f64(n)`. Integer to a narrower
   type keeps the low bits; to a wider type the *source* type decides: a signed source is
   sign-extended, an unsigned one zero-extended (`i64(u8(200))` is 200, `u64(i8(-1))` is all ones,
@@ -959,5 +969,5 @@ C structs as named parameters and results. Linux x86-64 also supports packed rec
 bit-fields, native SIMD parameters and results, and callbacks using these types. Pass the callback
 function directly to the `extern` call. Match the C declaration
 exactly, using `Point` for a value and `*Point` for a pointer. C `int` is `i32`,
-`char*` is `*u8` and `long` is `i64` on Linux and `i32` on Windows. A program that reaches an
+`void*` is `*void`, `char*` is `*u8` and `long` is `i64` on Linux and `i32` on Windows. A program that reaches an
 `extern` function is dynamically linked; every other program is static. `extern LIB fn f()` takes the library from a `str` constant (one per system with `when`). More: [DETAILS.md](DETAILS.md#c-interop).

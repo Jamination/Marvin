@@ -19,7 +19,7 @@ The whole toolchain fits in one executable, with no LLVM, assembler, linker or l
 - **Self-contained and reproducible.** The compiler is written in Marvin and reproduces itself
   byte for byte: the same source gives the same executable, on Linux and on Windows. It
   builds static Linux and Windows x86-64 binaries, and cross-compiles between the two.
-- **Mistakes fail loudly.** `match` must be exhaustive, there are no implicit conversions or
+- **Mistakes fail loudly.** `match` must be exhaustive, there are no implicit numeric conversions or
   hidden captures, and run-time errors stop with a stack trace. What C leaves undefined is
   [defined](docs/SEMANTICS.md).
 - **Small enough to hold in your head.** The [language reference](docs/LANGUAGE.md) is

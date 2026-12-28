@@ -130,7 +130,7 @@ A value has another type than the place it is used in expects. The message gives
 
 ### E0402 operand-types
 
-The operands of an operator have different types, or a type the operator does not work on. Marvin has no implicit conversions: convert one operand explicitly.
+The operands of an operator have different types, or a type the operator does not work on. Marvin has no implicit numeric conversions: convert one operand explicitly.
 
 ### E0403 value-out-of-range
 
@@ -146,7 +146,7 @@ A conversion `T(x)` between these types does not exist. `cast[T](x)` reinterpret
 
 ### E0406 invalid-operation
 
-A value is indexed, sliced, iterated or called and its type does not allow it; or an index is not an integer or is known to be out of range.
+A value is dereferenced, indexed, sliced, iterated or called and its type does not allow it; or an index is not an integer or is known to be out of range.
 
 ### E0407 type-arguments
 
@@ -172,7 +172,7 @@ A name has several definitions and none accepts these arguments. The message lis
 
 ### E0503 argument-type
 
-An argument has another type than the parameter. The message gives both types; Marvin has no implicit conversions, so convert explicitly (`i64(x)`, `f32(x)`) or pass an address with `&`.
+An argument has another type than the parameter. The message gives both types; Marvin has no implicit numeric conversions, so convert explicitly (`i64(x)`, `f32(x)`) or pass an address with `&`.
 
 ### E0504 function-as-value
 

@@ -1,0 +1,37 @@
+// Only the outer object pointer loses its element type.
+struct User { score: i32 }
+struct Context { data: *void }
+fn get(p: *void) -> *User { return cast[*User](p) }
+fn erase(p: *User) -> *void { return p }
+fn read(p: *void) -> i32 { return get(p).score }
+fn pick(p: *void) -> i64 { return 1 }
+fn pick(p: *User) -> i64 { return 2 }
+fn identity[T](p: T) -> T { return p }
+fn pair(a: *User, b: *i64) -> (*void, *void) { return (a, b) }
+fn main() {
+    u := User{42}
+    i := 17
+    data: *void = &u
+    assert (data != nil && data == &u && &u == data)
+    assert (sizeof[*void]() == sizeof[*User]())
+    assert (cast[*void](nil) == nil && cast[*void](&u) == erase(&u))
+    assert (pick(&u) == 2 && pick(&i) == 1 && pick(data) == 1)
+    assert (identity[*void](&u) == data)
+    ctx := Context{&u}
+    get(ctx.data).score += 1
+    callback: fn(*void) -> i32 = read
+    assert (callback(&u) == 43)
+    both := [2]*void{&u, &i}
+    a, b := pair(&u, &i)
+    assert (a == both[0] && b == both[1])
+    out: **void = &data
+    *out = &i
+    assert (*cast[*i64](data) == 17)
+    data = if i == 17 { &u } else { &i }
+    assert (read(data) == 43)
+    data = match i { 17 => &i; _ => &u }
+    assert (data == &i)
+    data = nil
+    assert (data == nil)
+    print("void pointers verified")
+}

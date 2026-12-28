@@ -73,8 +73,8 @@ the current thread's error text.
   such as `SDL_Surface` and `SDL_Texture` keep their fields. A Marvin keyword
   in a parameter or field name receives a trailing underscore.
 - Pointer typedefs such as C's `SDL_GLContext` and `SDL_MetalView` are
-  `*SDL_GLContext` and `*SDL_MetalView` in Marvin. Raw buffers, user data,
-  C strings and untyped procedure addresses still use `*u8`.
+  `*SDL_GLContext` and `*SDL_MetalView` in Marvin. C `void *` buffers and user data use
+  `*void`. Byte pointers, C strings and untyped procedure addresses use `*u8`.
 - `int` is `i32`, `size_t` is `u64`, and C booleans are `bool`. Enums use
   `i32` except event types, which use `u32` to match the event discriminant.
   Window flags use `u64`, init flags and keycodes use `u32`, and keyboard
@@ -116,12 +116,13 @@ if !SDL_CreateWindowAndRenderer(ptr("Hello"), 800, 600, SDL_WINDOW_RESIZABLE, &w
 
 The application callbacks use a generic state pointer because the application
 chooses its contents. If the renderer is your entire state, store it with
-`*state = cast[*u8](renderer)` in the init callback. Cast it back on entry
+`*state = renderer` in the init callback, where `state` is `**void` and
+`argv` remains `**u8`. Cast the `*void` back on entry
 to the frame and shutdown callbacks. Check for `nil` during shutdown because
 initialization may have failed.
 
 ```marvin
-fn app_iterate(state: *u8) -> i32 {
+fn app_iterate(state: *void) -> i32 {
     renderer := cast[*SDL_Renderer](state)
     SDL_SetRenderDrawColor(renderer, 40, 90, 180, 255)
     SDL_RenderClear(renderer)
@@ -131,7 +132,7 @@ fn app_iterate(state: *u8) -> i32 {
 ```
 
 Similarly, `SDL_GetWindows(&count)` returns a `**SDL_Window`. Free the array
-with `SDL_free(cast[*u8](windows))`. The windows themselves remain alive.
+with `SDL_free(windows)`. The windows themselves remain alive.
 
 ## Scope and regeneration
 

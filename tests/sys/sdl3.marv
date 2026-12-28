@@ -1,12 +1,12 @@
 // Real SDL3, including the C callback ABI. No desktop, controllers or speakers needed.
 use std.sdl3
 
-fn observe(data: *u8, event: *SDL_Event) -> bool {
+fn observe(data: *void, event: *SDL_Event) -> bool {
     if event.type >= SDL_EVENT_USER { *cast[*i32](data) = SDL_Event_user(event).code }
     return true
 }
 
-fn observe_audio(data: *u8, stream: *SDL_AudioStream, added: i32, total: i32) {
+fn observe_audio(data: *void, stream: *SDL_AudioStream, added: i32, total: i32) {
     *cast[**SDL_AudioStream](data) = stream
 }
 
@@ -60,16 +60,16 @@ fn main() {
     count: i32
     windows: **SDL_Window = SDL_GetWindows(&count)
     assert (windows != nil && count == 1 && *windows == window)
-    SDL_free(cast[*u8](windows))
+    SDL_free(windows)
 
     observed: i32
     code := SDL_RegisterEvents(1)
     assert (code >= SDL_EVENT_USER)
-    assert (SDL_AddEventWatch(observe, cast[*u8](&observed)))
+    assert (SDL_AddEventWatch(observe, &observed))
     sent := SDL_Event{type: code}
     SDL_Event_user(&sent).code = -317
     assert (SDL_PushEvent(&sent))
-    SDL_RemoveEventWatch(observe, cast[*u8](&observed))
+    SDL_RemoveEventWatch(observe, &observed)
     assert (observed == -317)
     received: SDL_Event
     found := false
@@ -98,13 +98,13 @@ fn main() {
     assert stream != nil, sdl_error()
     defer { SDL_DestroyAudioStream(stream) }
     seen: *SDL_AudioStream
-    assert (SDL_SetAudioStreamPutCallback(stream, observe_audio, cast[*u8](&seen)))
+    assert (SDL_SetAudioStreamPutCallback(stream, observe_audio, &seen))
     data := [4]i16{0, -12, 32767, -32768}
     result: [4]i16
-    assert (SDL_PutAudioStreamData(stream, cast[*u8](ptr(data)), 8) && SDL_FlushAudioStream(stream))
+    assert (SDL_PutAudioStreamData(stream, ptr(data), 8) && SDL_FlushAudioStream(stream))
     assert (seen == stream)
     assert (SDL_SetAudioStreamPutCallback(stream, nil, nil))
-    assert (SDL_GetAudioStreamData(stream, cast[*u8](ptr(result)), 8) == 8)
+    assert (SDL_GetAudioStreamData(stream, ptr(result), 8) == 8)
     for i in 0..4 { assert (result[i] == data[i]) }
 
     io := SDL_IOFromConstMem(ptr("abcd"), 4)

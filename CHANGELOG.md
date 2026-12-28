@@ -11,8 +11,13 @@ can break a program is listed under **Breaking**. A patch version never breaks o
 ### Breaking
 - `std.sdl3` now uses distinct pointer types for opaque SDL handles. Replace explicit
   `*u8` handle declarations with types such as `*SDL_Window` and `*SDL_Renderer`,
-  including in callbacks and output parameters. Generic user data stays `*u8`.
+  including in callbacks and output parameters. C `void *` parameters and results
+  now use `*void`. Update callback state to `*void` and the init output to `**void`.
   See the [migration examples](docs/std/sdl3.md#migrating-from-080).
+
+### Added
+- Object pointers convert implicitly to `*void`. Use `cast[*T](p)` to recover a
+  typed pointer before dereferencing or indexing it.
 
 ## [0.8.0] - 2026-12-27
 

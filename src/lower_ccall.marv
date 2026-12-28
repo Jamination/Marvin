@@ -318,7 +318,7 @@ priv fn sysv_fields(self: *Types, t: i64, vectors: bool, checked: *Map[i64, bool
         }
         Array(element, _) => return self.sysv_fields(element, vectors, checked)
         Enum(e) => return self.enums[e].simple
-        Int(_, _), Bool, F32, F64, Ptr(_), Fn(_, _) => return true
+        Int(_, _), Bool, F32, F64, VoidPtr, Ptr(_), Fn(_, _) => return true
         Vec(2), Vec(4), Quat => return vectors
         _ => return false
     }

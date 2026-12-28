@@ -773,6 +773,7 @@ fn coerce(self: *Fx, v: Val, to: i64, pos: Pos) -> Val {
     if v.ty == T_NEVER {
         return val_never()
     }
+    if self.cx.types.erases_to(v.ty, to) { v.ty = to; return v }
     a := self.tyname(to)
     b := self.tyname(v.ty)
     self.err(pos, fmt("type mismatch: expected ", a, ", found ", b, self.same_name_hint(to, v.ty)))

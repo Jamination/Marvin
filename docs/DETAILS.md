@@ -745,8 +745,8 @@ fn main() {
   no constant, is a compile error.
 - Named parameters and results can be integers, `bool`, `f32`/`f64`, pointers, function
   values or naturally aligned C structs. Use the same field types and order as the C
-  declaration. C `int` is `i32`, `size_t` is `u64`, and `char*` and opaque handles are
-  `*u8`. C `long` is `i64` on Linux and `i32` on Windows.
+  declaration. C `int` is `i32`, `size_t` is `u64`, `char*` is `*u8` and `void*` is
+  `*void`. Give distinct opaque handles their own pointer types. C `long` is `i64` on Linux and `i32` on Windows.
 - **Linux x86-64** follows the [System V AMD64 calling convention](https://www.ucw.cz/~hubicka/papers/abi/node10.html)
   for direct calls and callbacks. For example, the C declaration
   `struct Point translate(struct Point p, double dx)` with two double fields becomes
@@ -822,7 +822,7 @@ fn main() {
   of a C string (not copied; `""` for `nil`). String literals are NUL-terminated already:
   `ptr("literal")` can be passed directly.
 - A plain Marvin function (also a nested or anonymous one) can be passed where C expects a callback
-  (`fn(*u8, *u8) -> i32`) with scalar parameters and result on all native targets. It may also be called on a
+  (`fn(*void, *void) -> i32`) with scalar parameters and result on all native targets. It may also be called on a
   thread that the C library created: see [Threads](#threads).
 - **Variadic C functions.** The parameter list of an `extern` function may end in `...` after
   at least one named parameter: `extern "libc.so.6" fn printf(format: *u8, ...) -> i32`. The

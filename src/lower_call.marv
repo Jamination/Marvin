@@ -140,6 +140,7 @@ fn unify(self: *Fx, t: *TypeAst, ty: i64, tparams: []str, env: *Map[str, i64]) -
     if ty == T_ERR {
         return false
     }
+    if ty == T_VOID_PTR && ast_void_ptr(t) { return true }
     match (t, self.cx.types.k(ty)) {
         (Name(n, args, _), _) => {
             if args.len == 0 && contains(tparams, n) {
@@ -972,7 +973,7 @@ priv fn param_accepts_fits(s: *Fx, d: *FnDecl, base: *Map[str, i64], pt: *TypeAs
         return true
     }
     t := resolve_in(s, d, pt, &env)
-    return t == ty
+    return t == ty || s.cx.types.erases_to(ty, t)
 }
 
 // does parameter type `pt` of declaration `d` accept a value of type `ty`?
@@ -981,7 +982,7 @@ fn param_accepts(self: *Fx, d: *FnDecl, pt: *TypeAst, ty: i64, is_recv: bool, ex
     if d.tparams.len == 0 {
         empty := map[str, i64]()
         t := resolve_in(self, d, pt, &empty)
-        return t == ty || param_accepts_adjust(self, is_recv, ty, t)
+        return t == ty || self.cx.types.erases_to(ty, t) || param_accepts_adjust(self, is_recv, ty, t)
     }
     base := map[str, i64]()
     match explicit {
@@ -1039,7 +1040,7 @@ priv fn literal_fit(self: *Fx, d: *FnDecl, pi: i64, a: *Expr) -> Opt[i64] {
     match a.k {
         Nil => {
             return match k {
-                Ptr(_), Fn(_, _), Slice(_) => Some(0)
+                VoidPtr, Ptr(_), Fn(_, _), Slice(_) => Some(0)
                 _ => None
             }
         }
@@ -1181,6 +1182,27 @@ fn call_overloaded(self: *Fx, cands: []i64, explicit: Opt[Vec[i64]], recv: Opt[V
         if own.len != 0 {
             alive = own
         }
+    }
+    // A typed overload beats one that would erase its arguments, even
+    // when the latter is non-generic or has the expected result type.
+    if alive.len > 1 {
+        best := len(args) + 2
+        keep := vec[i64]()
+        for di in alive {
+            d := self.cx.fn_decls[di]
+            cost := 0
+            match recv {
+                Some(rv) if rv.ty != T_VOID_PTR && d.params.len > 0 && ast_void_ptr(&d.params[0].1) => cost += 1
+                _ => {}
+            }
+            for p in pre {
+                pi := off + p.0
+                if pi < d.params.len && p.1.ty != T_VOID_PTR && ast_void_ptr(&d.params[pi].1) { cost += 1 }
+            }
+            if cost < best { keep.clear(); best = cost }
+            if cost == best { keep.push(di) }
+        }
+        alive = keep
     }
     pick := alive[0]
     if alive.len > 1 {
@@ -1461,6 +1483,7 @@ fn call_fn(self: *Fx, d: *FnDecl, di: i64, nest: i64, explicit: Opt[Vec[i64]], r
     for i in 0..vals.len {
         v := unwrap(vals[i])
         pt := ptys[i]
+        if self.cx.types.erases_to(v.ty, pt) { v.ty = pt }
         if i == 0 && is_some(recv) && v.ty != pt {
             // method-call syntax: the receiver is referenced or dereferenced
             match (self.cx.types.k(pt), self.cx.types.k(v.ty)) {
@@ -1559,7 +1582,7 @@ priv fn vararg(self: *Fx, d: *FnDecl, pi: i64, a: *Expr, pv: Opt[Val], later: []
         Bool => return self.convert(v, T_I32, a.pos)
         Int(bits, _) if bits < 32 => return self.convert(v, T_I32, a.pos)
         F32 => return self.convert(v, T_F64, a.pos)
-        Int(_, _), F64, Ptr(_), Fn(_, _) => return self.stabilize(v, later)
+        Int(_, _), F64, VoidPtr, Ptr(_), Fn(_, _) => return self.stabilize(v, later)
         Enum(e) if self.cx.types.enums[e].simple => return self.stabilize(v, later)
         Slice(T_U8) => { hint = "pass `ptr(s)` for a C string (a literal is NUL-terminated; `cstr(s)` makes a NUL-terminated copy)" }
         Slice(_) => { hint = "pass `ptr(xs)` and the length" }
@@ -1574,14 +1597,14 @@ priv fn vararg(self: *Fx, d: *FnDecl, pi: i64, a: *Expr, pv: Opt[Val], later: []
 
 priv fn builtin_word(k: TyK) -> bool {
     return match k {
-        Ptr(_), Fn(_, _), Int(64, _) => true
+        VoidPtr, Ptr(_), Fn(_, _), Int(64, _) => true
         _ => false
     }
 }
 
 priv fn builtin_okp(k: TyK) -> bool {
     return match k {
-        Ptr(_), Int(64, _) => true
+        VoidPtr, Ptr(_), Int(64, _) => true
         _ => false
     }
 }
@@ -1619,7 +1642,7 @@ priv fn atomic(self: *Fx, name: str, args: []Expr, pos: Pos) -> Val {
     }
     arith := name != "atomic_load" && name != "atomic_store" && name != "atomic_swap" && name != "atomic_cas"
     ok := self.cx.types.is_int(et) || !arith && match self.cx.types.k(et) {
-        Bool, Ptr(_) => true
+        Bool, VoidPtr, Ptr(_) => true
         _ => false
     }
     if !ok {
@@ -1844,7 +1867,7 @@ priv fn builtin_cast(self: *Fx, targs: Opt[[]i64], args: []Expr, pos: Pos) -> Va
     if to < 0 {
         return val_err()
     }
-    v := self.expr(&args[0], None)
+    v := self.expr(&args[0], if to == T_VOID_PTR && args[0].k == Nil { Some(to) } else { None })
     if v.ty == T_ERR {
         return val_err()
     }
@@ -2294,7 +2317,7 @@ priv fn hash_val(self: *Fx, v: Val, pos: Pos) -> Opt[i64] {
             x := self.to_i64(v)
             return hash_u64(self, x, pos)
         }
-        Ptr(_), Fn(_, _) => {
+        VoidPtr, Ptr(_), Fn(_, _) => {
             x := self.scalar(v)
             return hash_u64(self, x, pos)
         }
@@ -2460,7 +2483,7 @@ priv fn put_val(self: *Fx, v: Val, pos: Pos, depth: i64) {
         Bool => {
             self.call_rt("__put_bool", vec[i64](), vec_one[Val](v), pos)
         }
-        Ptr(_), Fn(_, _) => {
+        VoidPtr, Ptr(_), Fn(_, _) => {
             s := self.scalar(v)
             a := self.sval(T_I64, s)
             self.call_rt("__put_ptr", vec[i64](), vec_one[Val](a), pos)

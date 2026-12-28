@@ -1018,6 +1018,9 @@ fn resolve(self: *Cx, t: *TypeAst, env: *Map[str, i64]) -> i64 {
             return T_ERR
         }
         Ptr(e) => {
+            if ast_void_ptr(t) && !env.has("void") && !is_some(self.find_struct("void")) && !is_some(self.find_enum("void")) {
+                return T_VOID_PTR
+            }
             et := self.resolve(e, env)
             if et == T_ERR {
                 return T_ERR
@@ -1674,7 +1677,10 @@ fn expr_type(self: *Cx, e: *Expr, env: *Map[str, i64]) -> Opt[i64] {
         Un(Deref, inner) => {
             match self.expr_type(inner, env) {
                 Some(t) => return Some(self.types.ptr_to(t))
-                None => return None
+                None => {
+                    if inner.k == Ident("void") { return Some(T_VOID_PTR) }
+                    return None
+                }
             }
         }
         Tuple(es) => {
@@ -2720,7 +2726,7 @@ priv fn const_init(self: *Cx, e: *Expr, ty: i64, off: i64, data: *Vec[u8], reloc
         }
         Nil => {
             match k {
-                Ptr(_), Fn(_, _) => return true
+                VoidPtr, Ptr(_), Fn(_, _) => return true
                 _ => {}
             }
         }

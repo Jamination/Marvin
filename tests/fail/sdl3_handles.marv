@@ -1,7 +1,7 @@
 // SDL handles are distinct even though each C pointer has the same size.
 use std.sdl3
 
-fn wrong_stream(data: *u8, stream: *SDL_IOStream, more: i32, total: i32) {}
+fn wrong_stream(data: *void, stream: *SDL_IOStream, more: i32, total: i32) {}
 
 fn main() {
     window: *SDL_Window

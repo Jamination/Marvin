@@ -559,6 +559,17 @@ vec_user.marv 6:11 E0406
 vec_user.marv 7:14 E0406
 vec_user.marv 8:13 E0406
 vec_user.marv 9:5 W0001
+void_ptr.marv 7:11 E0503
+void_ptr.marv 8:9 E0401
+void_ptr.marv 9:12 E0503
+void_ptr.marv 10:11 E0406
+void_ptr.marv 11:5 E0406
+void_ptr.marv 12:14 E0406
+void_ptr.marv 13:8 E0406
+void_ptr.marv 14:17 E0503
+void_ptr.marv 15:11 E0401
+void_ptr.marv 16:11 E0401
+void_ptr.marv 17:8 E0303
 wasm_extern_value.marv 6:10 E0901
 when_define_type.marv 2:1 E0704
 when_define_type.marv 3:1 E0704

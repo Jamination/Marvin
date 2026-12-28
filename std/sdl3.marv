@@ -1101,22 +1101,22 @@ const SDL_WINDOW_VULKAN: u64 = 268435456
 
 struct SDL_alignment_test {
     a: u8
-    b: *u8
+    b: *void
 }
 
 // SDL_DUMMY_ENUM
 const DUMMY_ENUM_VALUE: i32 = 0
 
 // SDL_stdinc.h
-extern SDL3_LIB fn SDL_malloc(size: u64) -> *u8
-extern SDL3_LIB fn SDL_calloc(nmemb: u64, size: u64) -> *u8
-extern SDL3_LIB fn SDL_realloc(mem: *u8, size: u64) -> *u8
-extern SDL3_LIB fn SDL_free(mem: *u8)
-extern SDL3_LIB fn SDL_GetOriginalMemoryFunctions(malloc_func: *fn(u64) -> *u8, calloc_func: *fn(u64, u64) -> *u8, realloc_func: *fn(*u8, u64) -> *u8, free_func: *fn(*u8))
-extern SDL3_LIB fn SDL_GetMemoryFunctions(malloc_func: *fn(u64) -> *u8, calloc_func: *fn(u64, u64) -> *u8, realloc_func: *fn(*u8, u64) -> *u8, free_func: *fn(*u8))
-extern SDL3_LIB fn SDL_SetMemoryFunctions(malloc_func: fn(u64) -> *u8, calloc_func: fn(u64, u64) -> *u8, realloc_func: fn(*u8, u64) -> *u8, free_func: fn(*u8)) -> bool
-extern SDL3_LIB fn SDL_aligned_alloc(alignment: u64, size: u64) -> *u8
-extern SDL3_LIB fn SDL_aligned_free(mem: *u8)
+extern SDL3_LIB fn SDL_malloc(size: u64) -> *void
+extern SDL3_LIB fn SDL_calloc(nmemb: u64, size: u64) -> *void
+extern SDL3_LIB fn SDL_realloc(mem: *void, size: u64) -> *void
+extern SDL3_LIB fn SDL_free(mem: *void)
+extern SDL3_LIB fn SDL_GetOriginalMemoryFunctions(malloc_func: *fn(u64) -> *void, calloc_func: *fn(u64, u64) -> *void, realloc_func: *fn(*void, u64) -> *void, free_func: *fn(*void))
+extern SDL3_LIB fn SDL_GetMemoryFunctions(malloc_func: *fn(u64) -> *void, calloc_func: *fn(u64, u64) -> *void, realloc_func: *fn(*void, u64) -> *void, free_func: *fn(*void))
+extern SDL3_LIB fn SDL_SetMemoryFunctions(malloc_func: fn(u64) -> *void, calloc_func: fn(u64, u64) -> *void, realloc_func: fn(*void, u64) -> *void, free_func: fn(*void)) -> bool
+extern SDL3_LIB fn SDL_aligned_alloc(alignment: u64, size: u64) -> *void
+extern SDL3_LIB fn SDL_aligned_free(mem: *void)
 extern SDL3_LIB fn SDL_GetNumAllocations() -> i32
 extern SDL3_LIB fn SDL_GetEnvironment() -> *SDL_Environment
 extern SDL3_LIB fn SDL_CreateEnvironment(populated: bool) -> *SDL_Environment
@@ -1129,10 +1129,10 @@ extern SDL3_LIB fn SDL_getenv(name: *u8) -> *u8
 extern SDL3_LIB fn SDL_getenv_unsafe(name: *u8) -> *u8
 extern SDL3_LIB fn SDL_setenv_unsafe(name: *u8, value: *u8, overwrite: i32) -> i32
 extern SDL3_LIB fn SDL_unsetenv_unsafe(name: *u8) -> i32
-extern SDL3_LIB fn SDL_qsort(base: *u8, nmemb: u64, size: u64, compare: fn(*u8, *u8) -> i32)
-extern SDL3_LIB fn SDL_bsearch(key: *u8, base: *u8, nmemb: u64, size: u64, compare: fn(*u8, *u8) -> i32) -> *u8
-extern SDL3_LIB fn SDL_qsort_r(base: *u8, nmemb: u64, size: u64, compare: fn(*u8, *u8, *u8) -> i32, userdata: *u8)
-extern SDL3_LIB fn SDL_bsearch_r(key: *u8, base: *u8, nmemb: u64, size: u64, compare: fn(*u8, *u8, *u8) -> i32, userdata: *u8) -> *u8
+extern SDL3_LIB fn SDL_qsort(base: *void, nmemb: u64, size: u64, compare: fn(*void, *void) -> i32)
+extern SDL3_LIB fn SDL_bsearch(key: *void, base: *void, nmemb: u64, size: u64, compare: fn(*void, *void) -> i32) -> *void
+extern SDL3_LIB fn SDL_qsort_r(base: *void, nmemb: u64, size: u64, compare: fn(*void, *void, *void) -> i32, userdata: *void)
+extern SDL3_LIB fn SDL_bsearch_r(key: *void, base: *void, nmemb: u64, size: u64, compare: fn(*void, *void, *void) -> i32, userdata: *void) -> *void
 extern SDL3_LIB fn SDL_abs(x: i32) -> i32
 extern SDL3_LIB fn SDL_isalpha(x: i32) -> i32
 extern SDL3_LIB fn SDL_isalnum(x: i32) -> i32
@@ -1148,14 +1148,14 @@ extern SDL3_LIB fn SDL_isprint(x: i32) -> i32
 extern SDL3_LIB fn SDL_isgraph(x: i32) -> i32
 extern SDL3_LIB fn SDL_toupper(x: i32) -> i32
 extern SDL3_LIB fn SDL_tolower(x: i32) -> i32
-extern SDL3_LIB fn SDL_crc16(crc: u16, data: *u8, len: u64) -> u16
-extern SDL3_LIB fn SDL_crc32(crc: u32, data: *u8, len: u64) -> u32
-extern SDL3_LIB fn SDL_murmur3_32(data: *u8, len: u64, seed: u32) -> u32
-extern SDL3_LIB fn SDL_memcpy(dst: *u8, src: *u8, len: u64) -> *u8
-extern SDL3_LIB fn SDL_memmove(dst: *u8, src: *u8, len: u64) -> *u8
-extern SDL3_LIB fn SDL_memset(dst: *u8, c: i32, len: u64) -> *u8
-extern SDL3_LIB fn SDL_memset4(dst: *u8, val: u32, dwords: u64) -> *u8
-extern SDL3_LIB fn SDL_memcmp(s1: *u8, s2: *u8, len: u64) -> i32
+extern SDL3_LIB fn SDL_crc16(crc: u16, data: *void, len: u64) -> u16
+extern SDL3_LIB fn SDL_crc32(crc: u32, data: *void, len: u64) -> u32
+extern SDL3_LIB fn SDL_murmur3_32(data: *void, len: u64, seed: u32) -> u32
+extern SDL3_LIB fn SDL_memcpy(dst: *void, src: *void, len: u64) -> *void
+extern SDL3_LIB fn SDL_memmove(dst: *void, src: *void, len: u64) -> *void
+extern SDL3_LIB fn SDL_memset(dst: *void, c: i32, len: u64) -> *void
+extern SDL3_LIB fn SDL_memset4(dst: *void, val: u32, dwords: u64) -> *void
+extern SDL3_LIB fn SDL_memcmp(s1: *void, s2: *void, len: u64) -> i32
 when TARGET_OS == Windows {
     extern SDL3_LIB fn SDL_wcslen(wstr: *u16) -> u64
 } else {
@@ -1366,9 +1366,9 @@ struct SDL_AssertData {
 
 // SDL_assert.h
 extern SDL3_LIB fn SDL_ReportAssertion(data: *SDL_AssertData, func: *u8, file: *u8, line: i32) -> i32
-extern SDL3_LIB fn SDL_SetAssertionHandler(handler: fn(*SDL_AssertData, *u8) -> i32, userdata: *u8)
-extern SDL3_LIB fn SDL_GetDefaultAssertionHandler() -> fn(*SDL_AssertData, *u8) -> i32
-extern SDL3_LIB fn SDL_GetAssertionHandler(puserdata: **u8) -> fn(*SDL_AssertData, *u8) -> i32
+extern SDL3_LIB fn SDL_SetAssertionHandler(handler: fn(*SDL_AssertData, *void) -> i32, userdata: *void)
+extern SDL3_LIB fn SDL_GetDefaultAssertionHandler() -> fn(*SDL_AssertData, *void) -> i32
+extern SDL3_LIB fn SDL_GetAssertionHandler(puserdata: **void) -> fn(*SDL_AssertData, *void) -> i32
 extern SDL3_LIB fn SDL_GetAssertionReport() -> *SDL_AssertData
 extern SDL3_LIB fn SDL_ResetAssertionReport()
 
@@ -1386,25 +1386,25 @@ struct SDL_AsyncIOOutcome {
     asyncio: *SDL_AsyncIO
     type: i32
     result: i32
-    buffer: *u8
+    buffer: *void
     offset: u64
     bytes_requested: u64
     bytes_transferred: u64
-    userdata: *u8
+    userdata: *void
 }
 
 // SDL_asyncio.h
 extern SDL3_LIB fn SDL_AsyncIOFromFile(file: *u8, mode: *u8) -> *SDL_AsyncIO
 extern SDL3_LIB fn SDL_GetAsyncIOSize(asyncio: *SDL_AsyncIO) -> i64
-extern SDL3_LIB fn SDL_ReadAsyncIO(asyncio: *SDL_AsyncIO, ptr: *u8, offset: u64, size: u64, queue: *SDL_AsyncIOQueue, userdata: *u8) -> bool
-extern SDL3_LIB fn SDL_WriteAsyncIO(asyncio: *SDL_AsyncIO, ptr: *u8, offset: u64, size: u64, queue: *SDL_AsyncIOQueue, userdata: *u8) -> bool
-extern SDL3_LIB fn SDL_CloseAsyncIO(asyncio: *SDL_AsyncIO, flush: bool, queue: *SDL_AsyncIOQueue, userdata: *u8) -> bool
+extern SDL3_LIB fn SDL_ReadAsyncIO(asyncio: *SDL_AsyncIO, ptr: *void, offset: u64, size: u64, queue: *SDL_AsyncIOQueue, userdata: *void) -> bool
+extern SDL3_LIB fn SDL_WriteAsyncIO(asyncio: *SDL_AsyncIO, ptr: *void, offset: u64, size: u64, queue: *SDL_AsyncIOQueue, userdata: *void) -> bool
+extern SDL3_LIB fn SDL_CloseAsyncIO(asyncio: *SDL_AsyncIO, flush: bool, queue: *SDL_AsyncIOQueue, userdata: *void) -> bool
 extern SDL3_LIB fn SDL_CreateAsyncIOQueue() -> *SDL_AsyncIOQueue
 extern SDL3_LIB fn SDL_DestroyAsyncIOQueue(queue: *SDL_AsyncIOQueue)
 extern SDL3_LIB fn SDL_GetAsyncIOResult(queue: *SDL_AsyncIOQueue, outcome: *SDL_AsyncIOOutcome) -> bool
 extern SDL3_LIB fn SDL_WaitAsyncIOResult(queue: *SDL_AsyncIOQueue, outcome: *SDL_AsyncIOOutcome, timeoutMS: i32) -> bool
 extern SDL3_LIB fn SDL_SignalAsyncIOQueue(queue: *SDL_AsyncIOQueue)
-extern SDL3_LIB fn SDL_LoadFileAsync(file: *u8, queue: *SDL_AsyncIOQueue, userdata: *u8) -> bool
+extern SDL3_LIB fn SDL_LoadFileAsync(file: *u8, queue: *SDL_AsyncIOQueue, userdata: *void) -> bool
 
 // SDL_atomic.h
 extern SDL3_LIB fn SDL_TryLockSpinlock(lock: *i32) -> bool
@@ -1428,9 +1428,9 @@ extern SDL3_LIB fn SDL_CompareAndSwapAtomicU32(a: *SDL_AtomicU32, oldval: u32, n
 extern SDL3_LIB fn SDL_SetAtomicU32(a: *SDL_AtomicU32, v: u32) -> u32
 extern SDL3_LIB fn SDL_GetAtomicU32(a: *SDL_AtomicU32) -> u32
 extern SDL3_LIB fn SDL_AddAtomicU32(a: *SDL_AtomicU32, v: i32) -> u32
-extern SDL3_LIB fn SDL_CompareAndSwapAtomicPointer(a: **u8, oldval: *u8, newval: *u8) -> bool
-extern SDL3_LIB fn SDL_SetAtomicPointer(a: **u8, v: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetAtomicPointer(a: **u8) -> *u8
+extern SDL3_LIB fn SDL_CompareAndSwapAtomicPointer(a: **void, oldval: *void, newval: *void) -> bool
+extern SDL3_LIB fn SDL_SetAtomicPointer(a: **void, v: *void) -> *void
+extern SDL3_LIB fn SDL_GetAtomicPointer(a: **void) -> *void
 
 // SDL_error.h
 extern SDL3_LIB fn SDL_SetError(fmt: *u8, ...) -> bool
@@ -1452,21 +1452,21 @@ extern SDL3_LIB fn SDL_CreateProperties() -> u32
 extern SDL3_LIB fn SDL_CopyProperties(src: u32, dst: u32) -> bool
 extern SDL3_LIB fn SDL_LockProperties(props: u32) -> bool
 extern SDL3_LIB fn SDL_UnlockProperties(props: u32)
-extern SDL3_LIB fn SDL_SetPointerPropertyWithCleanup(props: u32, name: *u8, value: *u8, cleanup: fn(*u8, *u8), userdata: *u8) -> bool
-extern SDL3_LIB fn SDL_SetPointerProperty(props: u32, name: *u8, value: *u8) -> bool
+extern SDL3_LIB fn SDL_SetPointerPropertyWithCleanup(props: u32, name: *u8, value: *void, cleanup: fn(*void, *void), userdata: *void) -> bool
+extern SDL3_LIB fn SDL_SetPointerProperty(props: u32, name: *u8, value: *void) -> bool
 extern SDL3_LIB fn SDL_SetStringProperty(props: u32, name: *u8, value: *u8) -> bool
 extern SDL3_LIB fn SDL_SetNumberProperty(props: u32, name: *u8, value: i64) -> bool
 extern SDL3_LIB fn SDL_SetFloatProperty(props: u32, name: *u8, value: f32) -> bool
 extern SDL3_LIB fn SDL_SetBooleanProperty(props: u32, name: *u8, value: bool) -> bool
 extern SDL3_LIB fn SDL_HasProperty(props: u32, name: *u8) -> bool
 extern SDL3_LIB fn SDL_GetPropertyType(props: u32, name: *u8) -> i32
-extern SDL3_LIB fn SDL_GetPointerProperty(props: u32, name: *u8, default_value: *u8) -> *u8
+extern SDL3_LIB fn SDL_GetPointerProperty(props: u32, name: *u8, default_value: *void) -> *void
 extern SDL3_LIB fn SDL_GetStringProperty(props: u32, name: *u8, default_value: *u8) -> *u8
 extern SDL3_LIB fn SDL_GetNumberProperty(props: u32, name: *u8, default_value: i64) -> i64
 extern SDL3_LIB fn SDL_GetFloatProperty(props: u32, name: *u8, default_value: f32) -> f32
 extern SDL3_LIB fn SDL_GetBooleanProperty(props: u32, name: *u8, default_value: bool) -> bool
 extern SDL3_LIB fn SDL_ClearProperty(props: u32, name: *u8) -> bool
-extern SDL3_LIB fn SDL_EnumerateProperties(props: u32, callback: fn(*u8, u32, *u8), userdata: *u8) -> bool
+extern SDL3_LIB fn SDL_EnumerateProperties(props: u32, callback: fn(*void, u32, *u8), userdata: *void) -> bool
 extern SDL3_LIB fn SDL_DestroyProperties(props: u32)
 
 // SDL_ThreadPriority
@@ -1482,7 +1482,7 @@ const SDL_THREAD_DETACHED: i32 = 2
 const SDL_THREAD_COMPLETE: i32 = 3
 
 // SDL_thread.h
-extern SDL3_LIB fn SDL_CreateThreadRuntime(fn_: fn(*u8) -> i32, name: *u8, data: *u8, pfnBeginThread: *u8, pfnEndThread: *u8) -> *SDL_Thread
+extern SDL3_LIB fn SDL_CreateThreadRuntime(fn_: fn(*void) -> i32, name: *u8, data: *void, pfnBeginThread: *u8, pfnEndThread: *u8) -> *SDL_Thread
 extern SDL3_LIB fn SDL_CreateThreadWithPropertiesRuntime(props: u32, pfnBeginThread: *u8, pfnEndThread: *u8) -> *SDL_Thread
 extern SDL3_LIB fn SDL_GetThreadName(thread: *SDL_Thread) -> *u8
 extern SDL3_LIB fn SDL_GetCurrentThreadID() -> u64
@@ -1491,8 +1491,8 @@ extern SDL3_LIB fn SDL_SetCurrentThreadPriority(priority: i32) -> bool
 extern SDL3_LIB fn SDL_WaitThread(thread: *SDL_Thread, status: *i32)
 extern SDL3_LIB fn SDL_GetThreadState(thread: *SDL_Thread) -> i32
 extern SDL3_LIB fn SDL_DetachThread(thread: *SDL_Thread)
-extern SDL3_LIB fn SDL_GetTLS(id: *SDL_AtomicInt) -> *u8
-extern SDL3_LIB fn SDL_SetTLS(id: *SDL_AtomicInt, value: *u8, destructor: fn(*u8)) -> bool
+extern SDL3_LIB fn SDL_GetTLS(id: *SDL_AtomicInt) -> *void
+extern SDL3_LIB fn SDL_SetTLS(id: *SDL_AtomicInt, value: *void, destructor: fn(*void)) -> bool
 extern SDL3_LIB fn SDL_CleanupTLS()
 
 // SDL_mutex.h
@@ -1531,7 +1531,7 @@ const SDL_INIT_STATUS_UNINITIALIZING: i32 = 3
 struct SDL_InitState {
     status: SDL_AtomicInt
     thread: u64
-    reserved: *u8
+    reserved: *void
 }
 extern SDL3_LIB fn SDL_ShouldInit(state: *SDL_InitState) -> bool
 extern SDL3_LIB fn SDL_ShouldQuit(state: *SDL_InitState) -> bool
@@ -1552,34 +1552,34 @@ const SDL_IO_SEEK_END: i32 = 2
 
 struct SDL_IOStreamInterface {
     version: u32
-    size: fn(*u8) -> i64
-    seek: fn(*u8, i64, i32) -> i64
-    read: fn(*u8, *u8, u64, *i32) -> u64
-    write: fn(*u8, *u8, u64, *i32) -> u64
-    flush: fn(*u8, *i32) -> bool
-    close: fn(*u8) -> bool
+    size: fn(*void) -> i64
+    seek: fn(*void, i64, i32) -> i64
+    read: fn(*void, *void, u64, *i32) -> u64
+    write: fn(*void, *void, u64, *i32) -> u64
+    flush: fn(*void, *i32) -> bool
+    close: fn(*void) -> bool
 }
 
 // SDL_iostream.h
 extern SDL3_LIB fn SDL_IOFromFile(file: *u8, mode: *u8) -> *SDL_IOStream
-extern SDL3_LIB fn SDL_IOFromMem(mem: *u8, size: u64) -> *SDL_IOStream
-extern SDL3_LIB fn SDL_IOFromConstMem(mem: *u8, size: u64) -> *SDL_IOStream
+extern SDL3_LIB fn SDL_IOFromMem(mem: *void, size: u64) -> *SDL_IOStream
+extern SDL3_LIB fn SDL_IOFromConstMem(mem: *void, size: u64) -> *SDL_IOStream
 extern SDL3_LIB fn SDL_IOFromDynamicMem() -> *SDL_IOStream
-extern SDL3_LIB fn SDL_OpenIO(iface: *SDL_IOStreamInterface, userdata: *u8) -> *SDL_IOStream
+extern SDL3_LIB fn SDL_OpenIO(iface: *SDL_IOStreamInterface, userdata: *void) -> *SDL_IOStream
 extern SDL3_LIB fn SDL_CloseIO(context: *SDL_IOStream) -> bool
 extern SDL3_LIB fn SDL_GetIOProperties(context: *SDL_IOStream) -> u32
 extern SDL3_LIB fn SDL_GetIOStatus(context: *SDL_IOStream) -> i32
 extern SDL3_LIB fn SDL_GetIOSize(context: *SDL_IOStream) -> i64
 extern SDL3_LIB fn SDL_SeekIO(context: *SDL_IOStream, offset: i64, whence: i32) -> i64
 extern SDL3_LIB fn SDL_TellIO(context: *SDL_IOStream) -> i64
-extern SDL3_LIB fn SDL_ReadIO(context: *SDL_IOStream, ptr: *u8, size: u64) -> u64
-extern SDL3_LIB fn SDL_WriteIO(context: *SDL_IOStream, ptr: *u8, size: u64) -> u64
+extern SDL3_LIB fn SDL_ReadIO(context: *SDL_IOStream, ptr: *void, size: u64) -> u64
+extern SDL3_LIB fn SDL_WriteIO(context: *SDL_IOStream, ptr: *void, size: u64) -> u64
 extern SDL3_LIB fn SDL_IOprintf(context: *SDL_IOStream, fmt: *u8, ...) -> u64
 extern SDL3_LIB fn SDL_FlushIO(context: *SDL_IOStream) -> bool
-extern SDL3_LIB fn SDL_LoadFile_IO(src: *SDL_IOStream, datasize: *u64, closeio: bool) -> *u8
-extern SDL3_LIB fn SDL_LoadFile(file: *u8, datasize: *u64) -> *u8
-extern SDL3_LIB fn SDL_SaveFile_IO(src: *SDL_IOStream, data: *u8, datasize: u64, closeio: bool) -> bool
-extern SDL3_LIB fn SDL_SaveFile(file: *u8, data: *u8, datasize: u64) -> bool
+extern SDL3_LIB fn SDL_LoadFile_IO(src: *SDL_IOStream, datasize: *u64, closeio: bool) -> *void
+extern SDL3_LIB fn SDL_LoadFile(file: *u8, datasize: *u64) -> *void
+extern SDL3_LIB fn SDL_SaveFile_IO(src: *SDL_IOStream, data: *void, datasize: u64, closeio: bool) -> bool
+extern SDL3_LIB fn SDL_SaveFile(file: *u8, data: *void, datasize: u64) -> bool
 extern SDL3_LIB fn SDL_ReadU8(src: *SDL_IOStream, value: *u8) -> bool
 extern SDL3_LIB fn SDL_ReadS8(src: *SDL_IOStream, value: *i8) -> bool
 extern SDL3_LIB fn SDL_ReadU16LE(src: *SDL_IOStream, value: *u16) -> bool
@@ -1664,10 +1664,10 @@ extern SDL3_LIB fn SDL_GetAudioStreamInputChannelMap(stream: *SDL_AudioStream, c
 extern SDL3_LIB fn SDL_GetAudioStreamOutputChannelMap(stream: *SDL_AudioStream, count: *i32) -> *i32
 extern SDL3_LIB fn SDL_SetAudioStreamInputChannelMap(stream: *SDL_AudioStream, chmap: *i32, count: i32) -> bool
 extern SDL3_LIB fn SDL_SetAudioStreamOutputChannelMap(stream: *SDL_AudioStream, chmap: *i32, count: i32) -> bool
-extern SDL3_LIB fn SDL_PutAudioStreamData(stream: *SDL_AudioStream, buf: *u8, len: i32) -> bool
-extern SDL3_LIB fn SDL_PutAudioStreamDataNoCopy(stream: *SDL_AudioStream, buf: *u8, len: i32, callback: fn(*u8, *u8, i32), userdata: *u8) -> bool
-extern SDL3_LIB fn SDL_PutAudioStreamPlanarData(stream: *SDL_AudioStream, channel_buffers: **u8, num_channels: i32, num_samples: i32) -> bool
-extern SDL3_LIB fn SDL_GetAudioStreamData(stream: *SDL_AudioStream, buf: *u8, len: i32) -> i32
+extern SDL3_LIB fn SDL_PutAudioStreamData(stream: *SDL_AudioStream, buf: *void, len: i32) -> bool
+extern SDL3_LIB fn SDL_PutAudioStreamDataNoCopy(stream: *SDL_AudioStream, buf: *void, len: i32, callback: fn(*void, *void, i32), userdata: *void) -> bool
+extern SDL3_LIB fn SDL_PutAudioStreamPlanarData(stream: *SDL_AudioStream, channel_buffers: **void, num_channels: i32, num_samples: i32) -> bool
+extern SDL3_LIB fn SDL_GetAudioStreamData(stream: *SDL_AudioStream, buf: *void, len: i32) -> i32
 extern SDL3_LIB fn SDL_GetAudioStreamAvailable(stream: *SDL_AudioStream) -> i32
 extern SDL3_LIB fn SDL_GetAudioStreamQueued(stream: *SDL_AudioStream) -> i32
 extern SDL3_LIB fn SDL_FlushAudioStream(stream: *SDL_AudioStream) -> bool
@@ -1677,11 +1677,11 @@ extern SDL3_LIB fn SDL_ResumeAudioStreamDevice(stream: *SDL_AudioStream) -> bool
 extern SDL3_LIB fn SDL_AudioStreamDevicePaused(stream: *SDL_AudioStream) -> bool
 extern SDL3_LIB fn SDL_LockAudioStream(stream: *SDL_AudioStream) -> bool
 extern SDL3_LIB fn SDL_UnlockAudioStream(stream: *SDL_AudioStream) -> bool
-extern SDL3_LIB fn SDL_SetAudioStreamGetCallback(stream: *SDL_AudioStream, callback: fn(*u8, *SDL_AudioStream, i32, i32), userdata: *u8) -> bool
-extern SDL3_LIB fn SDL_SetAudioStreamPutCallback(stream: *SDL_AudioStream, callback: fn(*u8, *SDL_AudioStream, i32, i32), userdata: *u8) -> bool
+extern SDL3_LIB fn SDL_SetAudioStreamGetCallback(stream: *SDL_AudioStream, callback: fn(*void, *SDL_AudioStream, i32, i32), userdata: *void) -> bool
+extern SDL3_LIB fn SDL_SetAudioStreamPutCallback(stream: *SDL_AudioStream, callback: fn(*void, *SDL_AudioStream, i32, i32), userdata: *void) -> bool
 extern SDL3_LIB fn SDL_DestroyAudioStream(stream: *SDL_AudioStream)
-extern SDL3_LIB fn SDL_OpenAudioDeviceStream(devid: u32, spec: *SDL_AudioSpec, callback: fn(*u8, *SDL_AudioStream, i32, i32), userdata: *u8) -> *SDL_AudioStream
-extern SDL3_LIB fn SDL_SetAudioPostmixCallback(devid: u32, callback: fn(*u8, *SDL_AudioSpec, *f32, i32), userdata: *u8) -> bool
+extern SDL3_LIB fn SDL_OpenAudioDeviceStream(devid: u32, spec: *SDL_AudioSpec, callback: fn(*void, *SDL_AudioStream, i32, i32), userdata: *void) -> *SDL_AudioStream
+extern SDL3_LIB fn SDL_SetAudioPostmixCallback(devid: u32, callback: fn(*void, *SDL_AudioSpec, *f32, i32), userdata: *void) -> bool
 extern SDL3_LIB fn SDL_LoadWAV_IO(src: *SDL_IOStream, closeio: bool, spec: *SDL_AudioSpec, audio_buf: **u8, audio_len: *u32) -> bool
 extern SDL3_LIB fn SDL_LoadWAV(path: *u8, spec: *SDL_AudioSpec, audio_buf: **u8, audio_len: *u32) -> bool
 extern SDL3_LIB fn SDL_MixAudio(dst: *u8, src: *u8, format: i32, len: u32, volume: f32) -> bool
@@ -2029,14 +2029,14 @@ struct SDL_Surface {
     w: i32
     h: i32
     pitch: i32
-    pixels: *u8
+    pixels: *void
     refcount: i32
-    reserved: *u8
+    reserved: *void
 }
 
 // SDL_surface.h
 extern SDL3_LIB fn SDL_CreateSurface(width: i32, height: i32, format: i32) -> *SDL_Surface
-extern SDL3_LIB fn SDL_CreateSurfaceFrom(width: i32, height: i32, format: i32, pixels: *u8, pitch: i32) -> *SDL_Surface
+extern SDL3_LIB fn SDL_CreateSurfaceFrom(width: i32, height: i32, format: i32, pixels: *void, pitch: i32) -> *SDL_Surface
 extern SDL3_LIB fn SDL_DestroySurface(surface: *SDL_Surface)
 extern SDL3_LIB fn SDL_GetSurfaceProperties(surface: *SDL_Surface) -> u32
 extern SDL3_LIB fn SDL_SetSurfaceColorspace(surface: *SDL_Surface, colorspace: i32) -> bool
@@ -2079,9 +2079,9 @@ extern SDL3_LIB fn SDL_DuplicateSurface(surface: *SDL_Surface) -> *SDL_Surface
 extern SDL3_LIB fn SDL_ScaleSurface(surface: *SDL_Surface, width: i32, height: i32, scaleMode: i32) -> *SDL_Surface
 extern SDL3_LIB fn SDL_ConvertSurface(surface: *SDL_Surface, format: i32) -> *SDL_Surface
 extern SDL3_LIB fn SDL_ConvertSurfaceAndColorspace(surface: *SDL_Surface, format: i32, palette: *SDL_Palette, colorspace: i32, props: u32) -> *SDL_Surface
-extern SDL3_LIB fn SDL_ConvertPixels(width: i32, height: i32, src_format: i32, src: *u8, src_pitch: i32, dst_format: i32, dst: *u8, dst_pitch: i32) -> bool
-extern SDL3_LIB fn SDL_ConvertPixelsAndColorspace(width: i32, height: i32, src_format: i32, src_colorspace: i32, src_properties: u32, src: *u8, src_pitch: i32, dst_format: i32, dst_colorspace: i32, dst_properties: u32, dst: *u8, dst_pitch: i32) -> bool
-extern SDL3_LIB fn SDL_PremultiplyAlpha(width: i32, height: i32, src_format: i32, src: *u8, src_pitch: i32, dst_format: i32, dst: *u8, dst_pitch: i32, linear: bool) -> bool
+extern SDL3_LIB fn SDL_ConvertPixels(width: i32, height: i32, src_format: i32, src: *void, src_pitch: i32, dst_format: i32, dst: *void, dst_pitch: i32) -> bool
+extern SDL3_LIB fn SDL_ConvertPixelsAndColorspace(width: i32, height: i32, src_format: i32, src_colorspace: i32, src_properties: u32, src: *void, src_pitch: i32, dst_format: i32, dst_colorspace: i32, dst_properties: u32, dst: *void, dst_pitch: i32) -> bool
+extern SDL3_LIB fn SDL_PremultiplyAlpha(width: i32, height: i32, src_format: i32, src: *void, src_pitch: i32, dst_format: i32, dst: *void, dst_pitch: i32, linear: bool) -> bool
 extern SDL3_LIB fn SDL_PremultiplySurfaceAlpha(surface: *SDL_Surface, linear: bool) -> bool
 extern SDL3_LIB fn SDL_ClearSurface(surface: *SDL_Surface, r: f32, g: f32, b: f32, a: f32) -> bool
 extern SDL3_LIB fn SDL_FillSurfaceRect(dst: *SDL_Surface, rect: *SDL_Rect, color: u32) -> bool
@@ -2144,9 +2144,9 @@ extern SDL3_LIB fn SDL_HasClipboardText() -> bool
 extern SDL3_LIB fn SDL_SetPrimarySelectionText(text: *u8) -> bool
 extern SDL3_LIB fn SDL_GetPrimarySelectionText() -> *u8
 extern SDL3_LIB fn SDL_HasPrimarySelectionText() -> bool
-extern SDL3_LIB fn SDL_SetClipboardData(callback: fn(*u8, *u8, *u64) -> *u8, cleanup: fn(*u8), userdata: *u8, mime_types: **u8, num_mime_types: u64) -> bool
+extern SDL3_LIB fn SDL_SetClipboardData(callback: fn(*void, *u8, *u64) -> *void, cleanup: fn(*void), userdata: *void, mime_types: **u8, num_mime_types: u64) -> bool
 extern SDL3_LIB fn SDL_ClearClipboardData() -> bool
-extern SDL3_LIB fn SDL_GetClipboardData(mime_type: *u8, size: *u64) -> *u8
+extern SDL3_LIB fn SDL_GetClipboardData(mime_type: *u8, size: *u64) -> *void
 extern SDL3_LIB fn SDL_HasClipboardData(mime_type: *u8) -> bool
 extern SDL3_LIB fn SDL_GetClipboardMimeTypes(num_mime_types: *u64) -> **u8
 
@@ -2263,7 +2263,7 @@ extern SDL3_LIB fn SDL_GetWindowPixelDensity(window: *SDL_Window) -> f32
 extern SDL3_LIB fn SDL_GetWindowDisplayScale(window: *SDL_Window) -> f32
 extern SDL3_LIB fn SDL_SetWindowFullscreenMode(window: *SDL_Window, mode: *SDL_DisplayMode) -> bool
 extern SDL3_LIB fn SDL_GetWindowFullscreenMode(window: *SDL_Window) -> *SDL_DisplayMode
-extern SDL3_LIB fn SDL_GetWindowICCProfile(window: *SDL_Window, size: *u64) -> *u8
+extern SDL3_LIB fn SDL_GetWindowICCProfile(window: *SDL_Window, size: *u64) -> *void
 extern SDL3_LIB fn SDL_GetWindowPixelFormat(window: *SDL_Window) -> i32
 extern SDL3_LIB fn SDL_GetWindows(count: *i32) -> **SDL_Window
 extern SDL3_LIB fn SDL_CreateWindow(title: *u8, w: i32, h: i32, flags: u64) -> *SDL_Window
@@ -2334,7 +2334,7 @@ const SDL_HITTEST_RESIZE_BOTTOMRIGHT: i32 = 6
 const SDL_HITTEST_RESIZE_BOTTOM: i32 = 7
 const SDL_HITTEST_RESIZE_BOTTOMLEFT: i32 = 8
 const SDL_HITTEST_RESIZE_LEFT: i32 = 9
-extern SDL3_LIB fn SDL_SetWindowHitTest(window: *SDL_Window, callback: fn(*SDL_Window, *SDL_Point, *u8) -> i32, callback_data: *u8) -> bool
+extern SDL3_LIB fn SDL_SetWindowHitTest(window: *SDL_Window, callback: fn(*SDL_Window, *SDL_Point, *void) -> i32, callback_data: *void) -> bool
 extern SDL3_LIB fn SDL_SetWindowShape(window: *SDL_Window, shape: *SDL_Surface) -> bool
 extern SDL3_LIB fn SDL_FlashWindow(window: *SDL_Window, operation: i32) -> bool
 extern SDL3_LIB fn SDL_SetWindowProgressState(window: *SDL_Window, state: i32) -> bool
@@ -2360,7 +2360,7 @@ extern SDL3_LIB fn SDL_GL_GetCurrentContext() -> *SDL_GLContext
 extern SDL3_LIB fn SDL_EGL_GetCurrentDisplay() -> *SDL_EGLDisplay
 extern SDL3_LIB fn SDL_EGL_GetCurrentConfig() -> *SDL_EGLConfig
 extern SDL3_LIB fn SDL_EGL_GetWindowSurface(window: *SDL_Window) -> *SDL_EGLSurface
-extern SDL3_LIB fn SDL_EGL_SetAttributeCallbacks(platformAttribCallback: fn(*u8) -> *i64, surfaceAttribCallback: fn(*u8, *SDL_EGLDisplay, *SDL_EGLConfig) -> *i32, contextAttribCallback: fn(*u8, *SDL_EGLDisplay, *SDL_EGLConfig) -> *i32, userdata: *u8)
+extern SDL3_LIB fn SDL_EGL_SetAttributeCallbacks(platformAttribCallback: fn(*void) -> *i64, surfaceAttribCallback: fn(*void, *SDL_EGLDisplay, *SDL_EGLConfig) -> *i32, contextAttribCallback: fn(*void, *SDL_EGLDisplay, *SDL_EGLConfig) -> *i32, userdata: *void)
 extern SDL3_LIB fn SDL_GL_SetSwapInterval(interval: i32) -> bool
 extern SDL3_LIB fn SDL_GL_GetSwapInterval(interval: *i32) -> bool
 extern SDL3_LIB fn SDL_GL_SwapWindow(window: *SDL_Window) -> bool
@@ -2372,15 +2372,15 @@ struct SDL_DialogFileFilter {
 }
 
 // SDL_dialog.h
-extern SDL3_LIB fn SDL_ShowOpenFileDialog(callback: fn(*u8, **u8, i32), userdata: *u8, window: *SDL_Window, filters: *SDL_DialogFileFilter, nfilters: i32, default_location: *u8, allow_many: bool)
-extern SDL3_LIB fn SDL_ShowSaveFileDialog(callback: fn(*u8, **u8, i32), userdata: *u8, window: *SDL_Window, filters: *SDL_DialogFileFilter, nfilters: i32, default_location: *u8)
-extern SDL3_LIB fn SDL_ShowOpenFolderDialog(callback: fn(*u8, **u8, i32), userdata: *u8, window: *SDL_Window, default_location: *u8, allow_many: bool)
+extern SDL3_LIB fn SDL_ShowOpenFileDialog(callback: fn(*void, **u8, i32), userdata: *void, window: *SDL_Window, filters: *SDL_DialogFileFilter, nfilters: i32, default_location: *u8, allow_many: bool)
+extern SDL3_LIB fn SDL_ShowSaveFileDialog(callback: fn(*void, **u8, i32), userdata: *void, window: *SDL_Window, filters: *SDL_DialogFileFilter, nfilters: i32, default_location: *u8)
+extern SDL3_LIB fn SDL_ShowOpenFolderDialog(callback: fn(*void, **u8, i32), userdata: *void, window: *SDL_Window, default_location: *u8, allow_many: bool)
 
 // SDL_FileDialogType
 const SDL_FILEDIALOG_OPENFILE: i32 = 0
 const SDL_FILEDIALOG_SAVEFILE: i32 = 1
 const SDL_FILEDIALOG_OPENFOLDER: i32 = 2
-extern SDL3_LIB fn SDL_ShowFileDialogWithProperties(type: i32, callback: fn(*u8, **u8, i32), userdata: *u8, props: u32)
+extern SDL3_LIB fn SDL_ShowFileDialogWithProperties(type: i32, callback: fn(*void, **u8, i32), userdata: *void, props: u32)
 
 struct SDL_GUID {
     data: [16]u8
@@ -2498,15 +2498,15 @@ struct SDL_VirtualJoystickDesc {
     name: *u8
     touchpads: *SDL_VirtualJoystickTouchpadDesc
     sensors: *SDL_VirtualJoystickSensorDesc
-    userdata: *u8
-    Update: fn(*u8)
-    SetPlayerIndex: fn(*u8, i32)
-    Rumble: fn(*u8, u16, u16) -> bool
-    RumbleTriggers: fn(*u8, u16, u16) -> bool
-    SetLED: fn(*u8, u8, u8, u8) -> bool
-    SendEffect: fn(*u8, *u8, i32) -> bool
-    SetSensorsEnabled: fn(*u8, bool) -> bool
-    Cleanup: fn(*u8)
+    userdata: *void
+    Update: fn(*void)
+    SetPlayerIndex: fn(*void, i32)
+    Rumble: fn(*void, u16, u16) -> bool
+    RumbleTriggers: fn(*void, u16, u16) -> bool
+    SetLED: fn(*void, u8, u8, u8) -> bool
+    SendEffect: fn(*void, *void, i32) -> bool
+    SetSensorsEnabled: fn(*void, bool) -> bool
+    Cleanup: fn(*void)
 }
 extern SDL3_LIB fn SDL_AttachVirtualJoystick(desc: *SDL_VirtualJoystickDesc) -> u32
 extern SDL3_LIB fn SDL_DetachVirtualJoystick(instance_id: u32) -> bool
@@ -2551,7 +2551,7 @@ extern SDL3_LIB fn SDL_GetJoystickButton(joystick: *SDL_Joystick, button: i32) -
 extern SDL3_LIB fn SDL_RumbleJoystick(joystick: *SDL_Joystick, low_frequency_rumble: u16, high_frequency_rumble: u16, duration_ms: u32) -> bool
 extern SDL3_LIB fn SDL_RumbleJoystickTriggers(joystick: *SDL_Joystick, left_rumble: u16, right_rumble: u16, duration_ms: u32) -> bool
 extern SDL3_LIB fn SDL_SetJoystickLED(joystick: *SDL_Joystick, red: u8, green: u8, blue: u8) -> bool
-extern SDL3_LIB fn SDL_SendJoystickEffect(joystick: *SDL_Joystick, data: *u8, size: i32) -> bool
+extern SDL3_LIB fn SDL_SendJoystickEffect(joystick: *SDL_Joystick, data: *void, size: i32) -> bool
 extern SDL3_LIB fn SDL_CloseJoystick(joystick: *SDL_Joystick)
 extern SDL3_LIB fn SDL_GetJoystickConnectionState(joystick: *SDL_Joystick) -> i32
 extern SDL3_LIB fn SDL_GetJoystickPowerInfo(joystick: *SDL_Joystick, percent: *i32) -> i32
@@ -2710,7 +2710,7 @@ extern SDL3_LIB fn SDL_GetGamepadSensorData(gamepad: *SDL_Gamepad, type: i32, da
 extern SDL3_LIB fn SDL_RumbleGamepad(gamepad: *SDL_Gamepad, low_frequency_rumble: u16, high_frequency_rumble: u16, duration_ms: u32) -> bool
 extern SDL3_LIB fn SDL_RumbleGamepadTriggers(gamepad: *SDL_Gamepad, left_rumble: u16, right_rumble: u16, duration_ms: u32) -> bool
 extern SDL3_LIB fn SDL_SetGamepadLED(gamepad: *SDL_Gamepad, red: u8, green: u8, blue: u8) -> bool
-extern SDL3_LIB fn SDL_SendGamepadEffect(gamepad: *SDL_Gamepad, data: *u8, size: i32) -> bool
+extern SDL3_LIB fn SDL_SendGamepadEffect(gamepad: *SDL_Gamepad, data: *void, size: i32) -> bool
 extern SDL3_LIB fn SDL_CloseGamepad(gamepad: *SDL_Gamepad)
 extern SDL3_LIB fn SDL_GetGamepadAppleSFSymbolsNameForButton(gamepad: *SDL_Gamepad, button: i32) -> *u8
 extern SDL3_LIB fn SDL_GetGamepadAppleSFSymbolsNameForAxis(gamepad: *SDL_Gamepad, axis: i32) -> *u8
@@ -3052,7 +3052,7 @@ extern SDL3_LIB fn SDL_GetGlobalMouseState(x: *f32, y: *f32) -> u32
 extern SDL3_LIB fn SDL_GetRelativeMouseState(x: *f32, y: *f32) -> u32
 extern SDL3_LIB fn SDL_WarpMouseInWindow(window: *SDL_Window, x: f32, y: f32)
 extern SDL3_LIB fn SDL_WarpMouseGlobal(x: f32, y: f32) -> bool
-extern SDL3_LIB fn SDL_SetRelativeMouseTransform(callback: fn(*u8, u64, *SDL_Window, u32, *f32, *f32), userdata: *u8) -> bool
+extern SDL3_LIB fn SDL_SetRelativeMouseTransform(callback: fn(*void, u64, *SDL_Window, u32, *f32, *f32), userdata: *void) -> bool
 extern SDL3_LIB fn SDL_SetWindowRelativeMouseMode(window: *SDL_Window, enabled: bool) -> bool
 extern SDL3_LIB fn SDL_GetWindowRelativeMouseMode(window: *SDL_Window) -> bool
 extern SDL3_LIB fn SDL_CaptureMouse(enabled: bool) -> bool
@@ -3627,8 +3627,8 @@ struct SDL_UserEvent {
     timestamp: u64
     windowID: u32
     code: i32
-    data1: *u8
-    data2: *u8
+    data1: *void
+    data2: *void
 }
 
 struct SDL_Event { type: u32, reserved_bytes: [4]u8, payload: [15]u64 }
@@ -3687,11 +3687,11 @@ extern SDL3_LIB fn SDL_PollEvent(event: *SDL_Event) -> bool
 extern SDL3_LIB fn SDL_WaitEvent(event: *SDL_Event) -> bool
 extern SDL3_LIB fn SDL_WaitEventTimeout(event: *SDL_Event, timeoutMS: i32) -> bool
 extern SDL3_LIB fn SDL_PushEvent(event: *SDL_Event) -> bool
-extern SDL3_LIB fn SDL_SetEventFilter(filter: fn(*u8, *SDL_Event) -> bool, userdata: *u8)
-extern SDL3_LIB fn SDL_GetEventFilter(filter: *fn(*u8, *SDL_Event) -> bool, userdata: **u8) -> bool
-extern SDL3_LIB fn SDL_AddEventWatch(filter: fn(*u8, *SDL_Event) -> bool, userdata: *u8) -> bool
-extern SDL3_LIB fn SDL_RemoveEventWatch(filter: fn(*u8, *SDL_Event) -> bool, userdata: *u8)
-extern SDL3_LIB fn SDL_FilterEvents(filter: fn(*u8, *SDL_Event) -> bool, userdata: *u8)
+extern SDL3_LIB fn SDL_SetEventFilter(filter: fn(*void, *SDL_Event) -> bool, userdata: *void)
+extern SDL3_LIB fn SDL_GetEventFilter(filter: *fn(*void, *SDL_Event) -> bool, userdata: **void) -> bool
+extern SDL3_LIB fn SDL_AddEventWatch(filter: fn(*void, *SDL_Event) -> bool, userdata: *void) -> bool
+extern SDL3_LIB fn SDL_RemoveEventWatch(filter: fn(*void, *SDL_Event) -> bool, userdata: *void)
+extern SDL3_LIB fn SDL_FilterEvents(filter: fn(*void, *SDL_Event) -> bool, userdata: *void)
 extern SDL3_LIB fn SDL_SetEventEnabled(type: u32, enabled: bool)
 extern SDL3_LIB fn SDL_EventEnabled(type: u32) -> bool
 extern SDL3_LIB fn SDL_RegisterEvents(numevents: i32) -> u32
@@ -3736,7 +3736,7 @@ extern SDL3_LIB fn SDL_CreateDirectory(path: *u8) -> bool
 const SDL_ENUM_CONTINUE: i32 = 0
 const SDL_ENUM_SUCCESS: i32 = 1
 const SDL_ENUM_FAILURE: i32 = 2
-extern SDL3_LIB fn SDL_EnumerateDirectory(path: *u8, callback: fn(*u8, *u8, *u8) -> i32, userdata: *u8) -> bool
+extern SDL3_LIB fn SDL_EnumerateDirectory(path: *u8, callback: fn(*void, *u8, *u8) -> i32, userdata: *void) -> bool
 extern SDL3_LIB fn SDL_RemovePath(path: *u8) -> bool
 extern SDL3_LIB fn SDL_RenamePath(oldpath: *u8, newpath: *u8) -> bool
 extern SDL3_LIB fn SDL_CopyFile(oldpath: *u8, newpath: *u8) -> bool
@@ -4362,8 +4362,8 @@ extern SDL3_LIB fn SDL_CreateGPUDeviceWithProperties(props: u32) -> *SDL_GPUDevi
 
 struct SDL_GPUVulkanOptions {
     vulkan_api_version: u32
-    feature_list: *u8
-    vulkan_10_physical_device_features: *u8
+    feature_list: *void
+    vulkan_10_physical_device_features: *void
     device_extension_count: u32
     device_extension_names: **u8
     instance_extension_count: u32
@@ -4395,9 +4395,9 @@ extern SDL3_LIB fn SDL_ReleaseGPUComputePipeline(device: *SDL_GPUDevice, compute
 extern SDL3_LIB fn SDL_ReleaseGPUShader(device: *SDL_GPUDevice, shader: *SDL_GPUShader)
 extern SDL3_LIB fn SDL_ReleaseGPUGraphicsPipeline(device: *SDL_GPUDevice, graphics_pipeline: *SDL_GPUGraphicsPipeline)
 extern SDL3_LIB fn SDL_AcquireGPUCommandBuffer(device: *SDL_GPUDevice) -> *SDL_GPUCommandBuffer
-extern SDL3_LIB fn SDL_PushGPUVertexUniformData(command_buffer: *SDL_GPUCommandBuffer, slot_index: u32, data: *u8, length: u32)
-extern SDL3_LIB fn SDL_PushGPUFragmentUniformData(command_buffer: *SDL_GPUCommandBuffer, slot_index: u32, data: *u8, length: u32)
-extern SDL3_LIB fn SDL_PushGPUComputeUniformData(command_buffer: *SDL_GPUCommandBuffer, slot_index: u32, data: *u8, length: u32)
+extern SDL3_LIB fn SDL_PushGPUVertexUniformData(command_buffer: *SDL_GPUCommandBuffer, slot_index: u32, data: *void, length: u32)
+extern SDL3_LIB fn SDL_PushGPUFragmentUniformData(command_buffer: *SDL_GPUCommandBuffer, slot_index: u32, data: *void, length: u32)
+extern SDL3_LIB fn SDL_PushGPUComputeUniformData(command_buffer: *SDL_GPUCommandBuffer, slot_index: u32, data: *void, length: u32)
 extern SDL3_LIB fn SDL_BeginGPURenderPass(command_buffer: *SDL_GPUCommandBuffer, color_target_infos: *SDL_GPUColorTargetInfo, num_color_targets: u32, depth_stencil_target_info: *SDL_GPUDepthStencilTargetInfo) -> *SDL_GPURenderPass
 extern SDL3_LIB fn SDL_BindGPUGraphicsPipeline(render_pass: *SDL_GPURenderPass, graphics_pipeline: *SDL_GPUGraphicsPipeline)
 extern SDL3_LIB fn SDL_SetGPUViewport(render_pass: *SDL_GPURenderPass, viewport: *SDL_GPUViewport)
@@ -4427,7 +4427,7 @@ extern SDL3_LIB fn SDL_BindGPUComputeStorageBuffers(compute_pass: *SDL_GPUComput
 extern SDL3_LIB fn SDL_DispatchGPUCompute(compute_pass: *SDL_GPUComputePass, groupcount_x: u32, groupcount_y: u32, groupcount_z: u32)
 extern SDL3_LIB fn SDL_DispatchGPUComputeIndirect(compute_pass: *SDL_GPUComputePass, buffer: *SDL_GPUBuffer, offset: u32)
 extern SDL3_LIB fn SDL_EndGPUComputePass(compute_pass: *SDL_GPUComputePass)
-extern SDL3_LIB fn SDL_MapGPUTransferBuffer(device: *SDL_GPUDevice, transfer_buffer: *SDL_GPUTransferBuffer, cycle: bool) -> *u8
+extern SDL3_LIB fn SDL_MapGPUTransferBuffer(device: *SDL_GPUDevice, transfer_buffer: *SDL_GPUTransferBuffer, cycle: bool) -> *void
 extern SDL3_LIB fn SDL_UnmapGPUTransferBuffer(device: *SDL_GPUDevice, transfer_buffer: *SDL_GPUTransferBuffer)
 extern SDL3_LIB fn SDL_BeginGPUCopyPass(command_buffer: *SDL_GPUCommandBuffer) -> *SDL_GPUCopyPass
 extern SDL3_LIB fn SDL_UploadToGPUTexture(copy_pass: *SDL_GPUCopyPass, source: *SDL_GPUTextureTransferInfo, destination: *SDL_GPUTextureRegion, cycle: bool)
@@ -4676,8 +4676,8 @@ extern SDL3_LIB fn SDL_ResetHint(name: *u8) -> bool
 extern SDL3_LIB fn SDL_ResetHints()
 extern SDL3_LIB fn SDL_GetHint(name: *u8) -> *u8
 extern SDL3_LIB fn SDL_GetHintBoolean(name: *u8, default_value: bool) -> bool
-extern SDL3_LIB fn SDL_AddHintCallback(name: *u8, callback: fn(*u8, *u8, *u8, *u8), userdata: *u8) -> bool
-extern SDL3_LIB fn SDL_RemoveHintCallback(name: *u8, callback: fn(*u8, *u8, *u8, *u8), userdata: *u8)
+extern SDL3_LIB fn SDL_AddHintCallback(name: *u8, callback: fn(*void, *u8, *u8, *u8), userdata: *void) -> bool
+extern SDL3_LIB fn SDL_RemoveHintCallback(name: *u8, callback: fn(*void, *u8, *u8, *u8), userdata: *void)
 
 // SDL_AppResult
 const SDL_APP_CONTINUE: i32 = 0
@@ -4691,7 +4691,7 @@ extern SDL3_LIB fn SDL_QuitSubSystem(flags: u32)
 extern SDL3_LIB fn SDL_WasInit(flags: u32) -> u32
 extern SDL3_LIB fn SDL_Quit()
 extern SDL3_LIB fn SDL_IsMainThread() -> bool
-extern SDL3_LIB fn SDL_RunOnMainThread(callback: fn(*u8), userdata: *u8, wait_complete: bool) -> bool
+extern SDL3_LIB fn SDL_RunOnMainThread(callback: fn(*void), userdata: *void, wait_complete: bool) -> bool
 extern SDL3_LIB fn SDL_SetAppMetadata(appname: *u8, appversion: *u8, appidentifier: *u8) -> bool
 extern SDL3_LIB fn SDL_SetAppMetadataProperty(name: *u8, value: *u8) -> bool
 extern SDL3_LIB fn SDL_GetAppMetadataProperty(name: *u8) -> *u8
@@ -4757,9 +4757,9 @@ extern SDL3_LIB fn SDL_LogWarn(category: i32, fmt: *u8, ...)
 extern SDL3_LIB fn SDL_LogError(category: i32, fmt: *u8, ...)
 extern SDL3_LIB fn SDL_LogCritical(category: i32, fmt: *u8, ...)
 extern SDL3_LIB fn SDL_LogMessage(category: i32, priority: i32, fmt: *u8, ...)
-extern SDL3_LIB fn SDL_GetDefaultLogOutputFunction() -> fn(*u8, i32, i32, *u8)
-extern SDL3_LIB fn SDL_GetLogOutputFunction(callback: *fn(*u8, i32, i32, *u8), userdata: **u8)
-extern SDL3_LIB fn SDL_SetLogOutputFunction(callback: fn(*u8, i32, i32, *u8), userdata: *u8)
+extern SDL3_LIB fn SDL_GetDefaultLogOutputFunction() -> fn(*void, i32, i32, *u8)
+extern SDL3_LIB fn SDL_GetLogOutputFunction(callback: *fn(*void, i32, i32, *u8), userdata: **void)
+extern SDL3_LIB fn SDL_SetLogOutputFunction(callback: fn(*void, i32, i32, *u8), userdata: *void)
 
 struct SDL_MessageBoxButtonData {
     flags: u32
@@ -4802,7 +4802,7 @@ extern SDL3_LIB fn SDL_ShowSimpleMessageBox(flags: u32, title: *u8, message: *u8
 // SDL_metal.h
 extern SDL3_LIB fn SDL_Metal_CreateView(window: *SDL_Window) -> *SDL_MetalView
 extern SDL3_LIB fn SDL_Metal_DestroyView(view: *SDL_MetalView)
-extern SDL3_LIB fn SDL_Metal_GetLayer(view: *SDL_MetalView) -> *u8
+extern SDL3_LIB fn SDL_Metal_GetLayer(view: *SDL_MetalView) -> *void
 
 // SDL_misc.h
 extern SDL3_LIB fn SDL_OpenURL(url: *u8) -> bool
@@ -4820,7 +4820,7 @@ const SDL_PROCESS_STDIO_APP: i32 = 2
 const SDL_PROCESS_STDIO_REDIRECT: i32 = 3
 extern SDL3_LIB fn SDL_CreateProcessWithProperties(props: u32) -> *SDL_Process
 extern SDL3_LIB fn SDL_GetProcessProperties(process: *SDL_Process) -> u32
-extern SDL3_LIB fn SDL_ReadProcess(process: *SDL_Process, datasize: *u64, exitcode: *i32) -> *u8
+extern SDL3_LIB fn SDL_ReadProcess(process: *SDL_Process, datasize: *u64, exitcode: *i32) -> *void
 extern SDL3_LIB fn SDL_GetProcessInput(process: *SDL_Process) -> *SDL_IOStream
 extern SDL3_LIB fn SDL_GetProcessOutput(process: *SDL_Process) -> *SDL_IOStream
 extern SDL3_LIB fn SDL_KillProcess(process: *SDL_Process, force: bool) -> bool
@@ -4893,10 +4893,10 @@ extern SDL3_LIB fn SDL_SetTextureBlendMode(texture: *SDL_Texture, blendMode: u32
 extern SDL3_LIB fn SDL_GetTextureBlendMode(texture: *SDL_Texture, blendMode: *u32) -> bool
 extern SDL3_LIB fn SDL_SetTextureScaleMode(texture: *SDL_Texture, scaleMode: i32) -> bool
 extern SDL3_LIB fn SDL_GetTextureScaleMode(texture: *SDL_Texture, scaleMode: *i32) -> bool
-extern SDL3_LIB fn SDL_UpdateTexture(texture: *SDL_Texture, rect: *SDL_Rect, pixels: *u8, pitch: i32) -> bool
+extern SDL3_LIB fn SDL_UpdateTexture(texture: *SDL_Texture, rect: *SDL_Rect, pixels: *void, pitch: i32) -> bool
 extern SDL3_LIB fn SDL_UpdateYUVTexture(texture: *SDL_Texture, rect: *SDL_Rect, Yplane: *u8, Ypitch: i32, Uplane: *u8, Upitch: i32, Vplane: *u8, Vpitch: i32) -> bool
 extern SDL3_LIB fn SDL_UpdateNVTexture(texture: *SDL_Texture, rect: *SDL_Rect, Yplane: *u8, Ypitch: i32, UVplane: *u8, UVpitch: i32) -> bool
-extern SDL3_LIB fn SDL_LockTexture(texture: *SDL_Texture, rect: *SDL_Rect, pixels: **u8, pitch: *i32) -> bool
+extern SDL3_LIB fn SDL_LockTexture(texture: *SDL_Texture, rect: *SDL_Rect, pixels: **void, pitch: *i32) -> bool
 extern SDL3_LIB fn SDL_LockTextureToSurface(texture: *SDL_Texture, rect: *SDL_Rect, surface: **SDL_Surface) -> bool
 extern SDL3_LIB fn SDL_UnlockTexture(texture: *SDL_Texture)
 extern SDL3_LIB fn SDL_SetRenderTarget(renderer: *SDL_Renderer, texture: *SDL_Texture) -> bool
@@ -4940,7 +4940,7 @@ extern SDL3_LIB fn SDL_RenderTextureTiled(renderer: *SDL_Renderer, texture: *SDL
 extern SDL3_LIB fn SDL_RenderTexture9Grid(renderer: *SDL_Renderer, texture: *SDL_Texture, srcrect: *SDL_FRect, left_width: f32, right_width: f32, top_height: f32, bottom_height: f32, scale: f32, dstrect: *SDL_FRect) -> bool
 extern SDL3_LIB fn SDL_RenderTexture9GridTiled(renderer: *SDL_Renderer, texture: *SDL_Texture, srcrect: *SDL_FRect, left_width: f32, right_width: f32, top_height: f32, bottom_height: f32, scale: f32, dstrect: *SDL_FRect, tileScale: f32) -> bool
 extern SDL3_LIB fn SDL_RenderGeometry(renderer: *SDL_Renderer, texture: *SDL_Texture, vertices: *SDL_Vertex, num_vertices: i32, indices: *i32, num_indices: i32) -> bool
-extern SDL3_LIB fn SDL_RenderGeometryRaw(renderer: *SDL_Renderer, texture: *SDL_Texture, xy: *f32, xy_stride: i32, color: *SDL_FColor, color_stride: i32, uv: *f32, uv_stride: i32, num_vertices: i32, indices: *u8, num_indices: i32, size_indices: i32) -> bool
+extern SDL3_LIB fn SDL_RenderGeometryRaw(renderer: *SDL_Renderer, texture: *SDL_Texture, xy: *f32, xy_stride: i32, color: *SDL_FColor, color_stride: i32, uv: *f32, uv_stride: i32, num_vertices: i32, indices: *void, num_indices: i32, size_indices: i32) -> bool
 extern SDL3_LIB fn SDL_SetRenderTextureAddressMode(renderer: *SDL_Renderer, u_mode: i32, v_mode: i32) -> bool
 extern SDL3_LIB fn SDL_GetRenderTextureAddressMode(renderer: *SDL_Renderer, u_mode: *i32, v_mode: *i32) -> bool
 extern SDL3_LIB fn SDL_RenderReadPixels(renderer: *SDL_Renderer, rect: *SDL_Rect) -> *SDL_Surface
@@ -4948,8 +4948,8 @@ extern SDL3_LIB fn SDL_RenderPresent(renderer: *SDL_Renderer) -> bool
 extern SDL3_LIB fn SDL_DestroyTexture(texture: *SDL_Texture)
 extern SDL3_LIB fn SDL_DestroyRenderer(renderer: *SDL_Renderer)
 extern SDL3_LIB fn SDL_FlushRenderer(renderer: *SDL_Renderer) -> bool
-extern SDL3_LIB fn SDL_GetRenderMetalLayer(renderer: *SDL_Renderer) -> *u8
-extern SDL3_LIB fn SDL_GetRenderMetalCommandEncoder(renderer: *SDL_Renderer) -> *u8
+extern SDL3_LIB fn SDL_GetRenderMetalLayer(renderer: *SDL_Renderer) -> *void
+extern SDL3_LIB fn SDL_GetRenderMetalCommandEncoder(renderer: *SDL_Renderer) -> *void
 extern SDL3_LIB fn SDL_AddVulkanRenderSemaphores(renderer: *SDL_Renderer, wait_stage_mask: u32, wait_semaphore: i64, signal_semaphore: i64) -> bool
 extern SDL3_LIB fn SDL_SetRenderVSync(renderer: *SDL_Renderer, vsync: i32) -> bool
 extern SDL3_LIB fn SDL_GetRenderVSync(renderer: *SDL_Renderer, vsync: *i32) -> bool
@@ -4969,37 +4969,37 @@ struct SDL_GPURenderStateCreateInfo {
     props: u32
 }
 extern SDL3_LIB fn SDL_CreateGPURenderState(renderer: *SDL_Renderer, createinfo: *SDL_GPURenderStateCreateInfo) -> *SDL_GPURenderState
-extern SDL3_LIB fn SDL_SetGPURenderStateFragmentUniforms(state: *SDL_GPURenderState, slot_index: u32, data: *u8, length: u32) -> bool
+extern SDL3_LIB fn SDL_SetGPURenderStateFragmentUniforms(state: *SDL_GPURenderState, slot_index: u32, data: *void, length: u32) -> bool
 extern SDL3_LIB fn SDL_SetGPURenderState(renderer: *SDL_Renderer, state: *SDL_GPURenderState) -> bool
 extern SDL3_LIB fn SDL_DestroyGPURenderState(state: *SDL_GPURenderState)
 
 struct SDL_StorageInterface {
     version: u32
-    close: fn(*u8) -> bool
-    ready: fn(*u8) -> bool
-    enumerate: fn(*u8, *u8, fn(*u8, *u8, *u8) -> i32, *u8) -> bool
-    info: fn(*u8, *u8, *SDL_PathInfo) -> bool
-    read_file: fn(*u8, *u8, *u8, u64) -> bool
-    write_file: fn(*u8, *u8, *u8, u64) -> bool
-    mkdir: fn(*u8, *u8) -> bool
-    remove: fn(*u8, *u8) -> bool
-    rename: fn(*u8, *u8, *u8) -> bool
-    copy: fn(*u8, *u8, *u8) -> bool
-    space_remaining: fn(*u8) -> u64
+    close: fn(*void) -> bool
+    ready: fn(*void) -> bool
+    enumerate: fn(*void, *u8, fn(*void, *u8, *u8) -> i32, *void) -> bool
+    info: fn(*void, *u8, *SDL_PathInfo) -> bool
+    read_file: fn(*void, *u8, *void, u64) -> bool
+    write_file: fn(*void, *u8, *void, u64) -> bool
+    mkdir: fn(*void, *u8) -> bool
+    remove: fn(*void, *u8) -> bool
+    rename: fn(*void, *u8, *u8) -> bool
+    copy: fn(*void, *u8, *u8) -> bool
+    space_remaining: fn(*void) -> u64
 }
 
 // SDL_storage.h
 extern SDL3_LIB fn SDL_OpenTitleStorage(override: *u8, props: u32) -> *SDL_Storage
 extern SDL3_LIB fn SDL_OpenUserStorage(org: *u8, app: *u8, props: u32) -> *SDL_Storage
 extern SDL3_LIB fn SDL_OpenFileStorage(path: *u8) -> *SDL_Storage
-extern SDL3_LIB fn SDL_OpenStorage(iface: *SDL_StorageInterface, userdata: *u8) -> *SDL_Storage
+extern SDL3_LIB fn SDL_OpenStorage(iface: *SDL_StorageInterface, userdata: *void) -> *SDL_Storage
 extern SDL3_LIB fn SDL_CloseStorage(storage: *SDL_Storage) -> bool
 extern SDL3_LIB fn SDL_StorageReady(storage: *SDL_Storage) -> bool
 extern SDL3_LIB fn SDL_GetStorageFileSize(storage: *SDL_Storage, path: *u8, length: *u64) -> bool
-extern SDL3_LIB fn SDL_ReadStorageFile(storage: *SDL_Storage, path: *u8, destination: *u8, length: u64) -> bool
-extern SDL3_LIB fn SDL_WriteStorageFile(storage: *SDL_Storage, path: *u8, source: *u8, length: u64) -> bool
+extern SDL3_LIB fn SDL_ReadStorageFile(storage: *SDL_Storage, path: *u8, destination: *void, length: u64) -> bool
+extern SDL3_LIB fn SDL_WriteStorageFile(storage: *SDL_Storage, path: *u8, source: *void, length: u64) -> bool
 extern SDL3_LIB fn SDL_CreateStorageDirectory(storage: *SDL_Storage, path: *u8) -> bool
-extern SDL3_LIB fn SDL_EnumerateStorageDirectory(storage: *SDL_Storage, path: *u8, callback: fn(*u8, *u8, *u8) -> i32, userdata: *u8) -> bool
+extern SDL3_LIB fn SDL_EnumerateStorageDirectory(storage: *SDL_Storage, path: *u8, callback: fn(*void, *u8, *u8) -> i32, userdata: *void) -> bool
 extern SDL3_LIB fn SDL_RemoveStoragePath(storage: *SDL_Storage, path: *u8) -> bool
 extern SDL3_LIB fn SDL_RenameStoragePath(storage: *SDL_Storage, oldpath: *u8, newpath: *u8) -> bool
 extern SDL3_LIB fn SDL_CopyStorageFile(storage: *SDL_Storage, oldpath: *u8, newpath: *u8) -> bool
@@ -5009,7 +5009,7 @@ extern SDL3_LIB fn SDL_GlobStorageDirectory(storage: *SDL_Storage, path: *u8, pa
 
 // SDL_system.h
 when TARGET_OS == Linux {
-    extern SDL3_LIB fn SDL_SetX11EventHook(callback: fn(*u8, *u8) -> bool, userdata: *u8)
+    extern SDL3_LIB fn SDL_SetX11EventHook(callback: fn(*void, *u8) -> bool, userdata: *void)
 }
 when TARGET_OS == Linux {
     extern SDL3_LIB fn SDL_SetLinuxThreadPriority(threadID: i64, priority: i32) -> bool
@@ -5074,8 +5074,8 @@ extern SDL3_LIB fn SDL_GetPerformanceFrequency() -> u64
 extern SDL3_LIB fn SDL_Delay(ms: u32)
 extern SDL3_LIB fn SDL_DelayNS(ns: u64)
 extern SDL3_LIB fn SDL_DelayPrecise(ns: u64)
-extern SDL3_LIB fn SDL_AddTimer(interval: u32, callback: fn(*u8, u32, u32) -> u32, userdata: *u8) -> u32
-extern SDL3_LIB fn SDL_AddTimerNS(interval: u64, callback: fn(*u8, u32, u64) -> u64, userdata: *u8) -> u32
+extern SDL3_LIB fn SDL_AddTimer(interval: u32, callback: fn(*void, u32, u32) -> u32, userdata: *void) -> u32
+extern SDL3_LIB fn SDL_AddTimerNS(interval: u64, callback: fn(*void, u32, u64) -> u64, userdata: *void) -> u32
 extern SDL3_LIB fn SDL_RemoveTimer(id: u32) -> bool
 
 // SDL_tray.h
@@ -5095,7 +5095,7 @@ extern SDL3_LIB fn SDL_SetTrayEntryChecked(entry: *SDL_TrayEntry, checked: bool)
 extern SDL3_LIB fn SDL_GetTrayEntryChecked(entry: *SDL_TrayEntry) -> bool
 extern SDL3_LIB fn SDL_SetTrayEntryEnabled(entry: *SDL_TrayEntry, enabled: bool)
 extern SDL3_LIB fn SDL_GetTrayEntryEnabled(entry: *SDL_TrayEntry) -> bool
-extern SDL3_LIB fn SDL_SetTrayEntryCallback(entry: *SDL_TrayEntry, callback: fn(*u8, *SDL_TrayEntry), userdata: *u8)
+extern SDL3_LIB fn SDL_SetTrayEntryCallback(entry: *SDL_TrayEntry, callback: fn(*void, *SDL_TrayEntry), userdata: *void)
 extern SDL3_LIB fn SDL_ClickTrayEntry(entry: *SDL_TrayEntry)
 extern SDL3_LIB fn SDL_DestroyTray(tray: *SDL_Tray)
 extern SDL3_LIB fn SDL_GetTrayEntryParent(entry: *SDL_TrayEntry) -> *SDL_TrayMenu
@@ -5109,8 +5109,8 @@ extern SDL3_LIB fn SDL_GetRevision() -> *u8
 
 // SDL_main.h
 extern SDL3_LIB fn SDL_SetMainReady()
-extern SDL3_LIB fn SDL_RunApp(argc: i32, argv: **u8, mainFunction: fn(i32, **u8) -> i32, reserved: *u8) -> i32
-extern SDL3_LIB fn SDL_EnterAppMainCallbacks(argc: i32, argv: **u8, appinit: fn(**u8, i32, **u8) -> i32, appiter: fn(*u8) -> i32, appevent: fn(*u8, *SDL_Event) -> i32, appquit: fn(*u8, i32)) -> i32
+extern SDL3_LIB fn SDL_RunApp(argc: i32, argv: **u8, mainFunction: fn(i32, **u8) -> i32, reserved: *void) -> i32
+extern SDL3_LIB fn SDL_EnterAppMainCallbacks(argc: i32, argv: **u8, appinit: fn(**void, i32, **u8) -> i32, appiter: fn(*void) -> i32, appevent: fn(*void, *SDL_Event) -> i32, appquit: fn(*void, i32)) -> i32
 extern SDL3_LIB fn SDL_GDKSuspendComplete()
 
 // SDL_vulkan.h
@@ -5137,7 +5137,7 @@ fn SDL_BUTTON_MASK(button: u8) -> u32 {
 fn SDL_AUDIO_BITSIZE(format: i32) -> i32 { return format & 255 }
 fn SDL_AUDIO_BYTESIZE(format: i32) -> i32 { return SDL_AUDIO_BITSIZE(format) / 8 }
 fn SDL_AUDIO_FRAMESIZE(spec: *SDL_AudioSpec) -> i32 { return SDL_AUDIO_BYTESIZE(spec.format) * spec.channels }
-fn SDL_CreateThread(entry: fn(*u8) -> i32, name: *u8, data: *u8) -> *SDL_Thread {
+fn SDL_CreateThread(entry: fn(*void) -> i32, name: *u8, data: *void) -> *SDL_Thread {
     return SDL_CreateThreadRuntime(entry, name, data, nil, nil)
 }
 fn SDL_CreateThreadWithProperties(props: u32) -> *SDL_Thread {

@@ -304,6 +304,7 @@ priv fn cv_type(cv: *Cv, t: i64) -> i64 {
         Int(32, s) => return if s { 0x74 } else { 0x75 }
         Int(_, s) => return if s { 0x76 } else { 0x77 }
         F32 => return 0x40
+        VoidPtr => return 0x603
         F64 => return 0x41
         Err, Unit, Never => return 0
         _ => {}

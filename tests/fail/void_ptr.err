@@ -1,0 +1,11 @@
+argument `p` of `typed`: expected *i32, found *void
+type mismatch: expected *i32, found *void
+argument `p` of `output`: expected **void, found **i32
+cannot dereference *void
+cannot dereference *void
+cannot index *void
+cannot index *void
+argument 1 of `deref` has type *void, which does not match the parameter type
+type mismatch: expected *void, found fn(*i32)
+type mismatch: expected *void, found i64
+unknown type `void` (omit the result type instead)

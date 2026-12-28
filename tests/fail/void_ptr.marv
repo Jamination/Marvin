@@ -1,0 +1,18 @@
+fn typed(p: *i32) {}
+fn output(p: **void) {}
+fn deref[T](p: *T) -> T { return *p }
+fn main() {
+    raw: *void = nil
+    p: *i32
+    typed(raw)
+    p = raw
+    output(&p)
+    print(*raw)
+    *raw = 1
+    print(raw[0])
+    raw[0] = 1
+    print(deref(raw))
+    raw = typed
+    raw = 42
+    x: void
+}

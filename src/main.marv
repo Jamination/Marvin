@@ -532,6 +532,7 @@ priv fn capabilities_json() -> str {
             types.push(t)
         }
     }
+    types.push("*void")
     mods := vec[str]()
     for m in STD_MODULES {
         note := ""

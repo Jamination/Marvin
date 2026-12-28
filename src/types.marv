@@ -11,6 +11,7 @@ enum TyK {
     Quat,
     Mat4, // four vec4 columns
     Ptr(i64),
+    VoidPtr, // erased object pointer, with no element type
     Slice(i64),
     Array(i64, i64),
     Struct(i64),
@@ -40,6 +41,7 @@ const T_VEC3 = 16
 const T_VEC4 = 17
 const T_QUAT = 18
 const T_MAT4 = 19
+const T_VOID_PTR = 20
 
 struct BitField {
     width: i64
@@ -163,6 +165,7 @@ priv fn key3(k: *TyK) -> (i64, i64, i64) {
         Struct(s) => (12, s, 0)
         Enum(e) => (13, e, 0)
         Never => (16, 0, 0)
+        VoidPtr => (17, 0, 0)
         Tuple(_), Fn(_, _) => (-1, 0, 0)
     }
 }
@@ -210,6 +213,8 @@ fn types_new() -> Types {
     t.intern(Quat)
     t.intern(Mat4)
     assert t.intern(Mat4) == T_MAT4
+    t.intern(VoidPtr)
+    assert t.intern(VoidPtr) == T_VOID_PTR
     return t
 }
 
@@ -327,8 +332,18 @@ fn is_signed(self: *Types, t: i64) -> bool {
 
 fn is_scalar(self: *Types, t: i64) -> bool {
     match self.k(t) {
-        Bool, F64, F32, Quat, Int(_, _), Vec(_), Ptr(_), Fn(_, _) => true
+        Bool, F64, F32, Quat, Int(_, _), Vec(_), VoidPtr, Ptr(_), Fn(_, _) => true
         Enum(e) => self.enums[e].simple
+        _ => false
+    }
+}
+
+// Only the outer pointer can be erased. In particular **T cannot
+// become **void: the recipient could then overwrite a typed pointer.
+fn erases_to(self: *Types, from: i64, to: i64) -> bool {
+    if to != T_VOID_PTR { return false }
+    match self.k(from) {
+        Ptr(_) => true
         _ => false
     }
 }
@@ -336,7 +351,7 @@ fn is_scalar(self: *Types, t: i64) -> bool {
 // a pointer or a function value
 fn is_address(self: *Types, t: i64) -> bool {
     match self.k(t) {
-        Ptr(_), Fn(_, _) => true
+        VoidPtr, Ptr(_), Fn(_, _) => true
         _ => false
     }
 }
@@ -361,6 +376,7 @@ fn name(self: *Types, t: i64) -> str {
         Vec(n) => fmt("vec", n)
         Quat => "quat"
         Mat4 => "mat4"
+        VoidPtr => "*void"
         Ptr(e) => concat("*", self.name(e))
         Slice(T_U8) => "str"
         Slice(e) => concat("[]", self.name(e))
@@ -578,7 +594,7 @@ fn size_of(self: *Types, t: i64) -> i64 {
         Err, Unit, Never => return 0
         Bool => return 1
         Int(b, _) => return b / 8
-        F64, Ptr(_), Fn(_, _) => return 8
+        F64, VoidPtr, Ptr(_), Fn(_, _) => return 8
         F32 => return 4
         Vec(n) => return 4 * n
         Quat => return 16
@@ -608,7 +624,7 @@ fn align_of(self: *Types, t: i64) -> i64 {
     match self.k(t) {
         Err, Unit, Never, Bool => 1
         Int(b, _) => b / 8
-        F64, Ptr(_), Fn(_, _), Slice(_) => 8
+        F64, VoidPtr, Ptr(_), Fn(_, _), Slice(_) => 8
         Enum(e) => {
             self.layout_enum(e)
             self.enums[e].align
@@ -664,7 +680,7 @@ fn scalar_ir(self: *Types, t: i64) -> (T, i64) {
         Vec(2) => (V2, AK_VEC)
         Vec(3) => (V3, AK_VEC)
         Vec(_), Quat => (V4, AK_VEC)
-        Ptr(_), Fn(_, _) => (I64, AK_PTR)
+        VoidPtr, Ptr(_), Fn(_, _) => (I64, AK_PTR)
         _ => (I64, AK_ANY)
     }
 }
@@ -718,7 +734,7 @@ priv fn leaves(self: *Types, t: i64, base: i64, out: *Vec[Leaf]) {
                 out.push(Leaf{off: base + 16 * c, t: V4, alias: AK_VEC})
             }
         }
-        Bool, F64, F32, Quat, Int(_, _), Vec(_), Ptr(_), Fn(_, _) => leaves_scalar(self, t, base, out)
+        Bool, F64, F32, Quat, Int(_, _), Vec(_), VoidPtr, Ptr(_), Fn(_, _) => leaves_scalar(self, t, base, out)
         Slice(e) => {
             f0 := self.field_id(t, 0)
             f1 := self.field_id(t, 1)

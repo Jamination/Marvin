@@ -41,9 +41,10 @@ test "area" { assert area(Empty) == 0.0 }
   start with one.
 - **`:=` declares, `=` assigns.** `x: T` declares a zeroed variable. Variables are mutable.
   There is no `let`, `var`, `mut` or `;`.
-- **No implicit conversions.** `i + f` is an error: write `f64(i) + f`. Types: `i8`..`i64`,
+- **No implicit numeric conversions.** `i + f` is an error: write `f64(i) + f`. Types: `i8`..`i64`,
   `u8`..`u64`, `f32`, `f64`, `bool`, `str` (which is `[]u8`), `*T`, `[]T`, `[N]T`, tuples,
   `fn(A) -> R`. There is no `int`, `float`, `string` or `char`.
+- Any `*T` converts to `*void`. Use `cast[*T](p)` to recover the typed pointer.
 - **Conditions are `bool`.** `if n { }` is an error: write `if n != 0 { }`. No parentheses
   around conditions; braces always.
 - **Loops:** `for x in items`, `for i in a..b`, `while cond`, `loop`. There is no C-style `for`.

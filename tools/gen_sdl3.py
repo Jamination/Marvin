@@ -80,6 +80,8 @@ def marv(t, windows=False):
     if t.kind == T.POINTER:
         inner = t.get_pointee()
         canon = inner.get_canonical()
+        if canon.kind == T.VOID:
+            return '*void'
         if canon.kind == T.FUNCTIONPROTO:
             # Canonical function types erase typedefs such as SDL_EGLDisplay.
             proto = inner if inner.kind == T.FUNCTIONPROTO else canon
@@ -90,7 +92,7 @@ def marv(t, windows=False):
             tag = canon.get_declaration().spelling
             # Foreign records (notably Vulkan) keep their existing std.vk ABI.
             return '*' + tag if tag.startswith('SDL_') else '*u8'
-        return '*' + (marv(inner, windows) or 'u8')
+        return '*' + marv(inner, windows)
     if t.kind == T.INCOMPLETEARRAY:
         return "*" + marv(t.element_type, windows)
     if t.kind == T.CONSTANTARRAY:
@@ -248,7 +250,7 @@ fn SDL_BUTTON_MASK(button: u8) -> u32 {
 fn SDL_AUDIO_BITSIZE(format: i32) -> i32 { return format & 255 }
 fn SDL_AUDIO_BYTESIZE(format: i32) -> i32 { return SDL_AUDIO_BITSIZE(format) / 8 }
 fn SDL_AUDIO_FRAMESIZE(spec: *SDL_AudioSpec) -> i32 { return SDL_AUDIO_BYTESIZE(spec.format) * spec.channels }
-fn SDL_CreateThread(entry: fn(*u8) -> i32, name: *u8, data: *u8) -> *SDL_Thread {
+fn SDL_CreateThread(entry: fn(*void) -> i32, name: *u8, data: *void) -> *SDL_Thread {
     return SDL_CreateThreadRuntime(entry, name, data, nil, nil)
 }
 fn SDL_CreateThreadWithProperties(props: u32) -> *SDL_Thread {

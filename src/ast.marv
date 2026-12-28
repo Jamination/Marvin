@@ -257,6 +257,17 @@ priv fn type_str_list(ts: *Vec[TypeAst]) -> str {
     return join(parts.items(), ", ")
 }
 
+// The special spelling *void is recognised only in a type context.
+fn ast_void_ptr(t: *TypeAst) -> bool {
+    match *t {
+        Ptr(e) => match *e {
+            Name("void", args, _) => args.len == 0
+            _ => false
+        }
+        _ => false
+    }
+}
+
 // source form of a type (for signatures in diagnostics and `marvin sigs`)
 fn ast_type_str(t: *TypeAst) -> str {
     match *t {

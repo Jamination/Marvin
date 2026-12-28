@@ -332,6 +332,7 @@ priv fn type_die(d: *Dw, t: i64) {
         }
         Quat => struct_die(d, "quat", 16, [](str, i64, i64){("x", T_F32, 0), ("y", T_F32, 4), ("z", T_F32, 8), ("w", T_F32, 12)})
         Mat4 => struct_die(d, "mat4", 64, [](str, i64, i64){("cols", ty.intern(Array(T_VEC4, 4)), 0)})
+        VoidPtr => { uleb(&d.info, AB_PTR_VOID); d.info.push(8) }
         Ptr(e) => {
             if has_die(e) {
                 uleb(&d.info, AB_PTR)
