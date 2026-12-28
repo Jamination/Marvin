@@ -144,12 +144,12 @@ for (const [name, s] of structs) {
 M += `// ---- functions ----
 // Releases the handle of an object (the object itself lives as long as the browser needs it).
 // Every wgpu...Create... and wgpuSurfaceGetCurrentTexture hands out a handle to release.
-priv extern "marvin_webgpu.mjs" fn wgpu_js_release(object: *u8)
+priv extern "marvin_webgpu.mjs" fn wgpu_js_release(object: *void)
 
 `;
 for (const o of [...objects].sort()) {
   if (o === "Device" || o === "Queue" || o === "Surface") continue;
-  M += `inline fn wgpu${o}Release(object: *WGPU${o}) { wgpu_js_release(cast[*u8](object)) }\n`;
+  M += `inline fn wgpu${o}Release(object: *WGPU${o}) { wgpu_js_release(object) }\n`;
 }
 M += "\n";
 // how a parameter crosses: [extern parameter list, call arguments]
@@ -158,7 +158,7 @@ function cross(p) {
   switch (p.kind) {
     case "str": return [[`${n}: *u8`, `${n}_len: i32`], [`ptr(${n})`, `i32(len(${n}))`], "str"];
     case "bytes": return [[`${n}: *u8`, `${n}_size: i32`], [`ptr(${n})`, `i32(len(${n}))`], "[]u8"];
-    case "arr": return [[`${n}: *u8`, `${n}_len: i32`], [`cast[*u8](ptr(${n}))`, `i32(len(${n}))`], mfield(p)];
+    case "arr": return [[`${n}: *${mtype(p.elem.kind, p.elem.type)}`, `${n}_len: i32`], [`ptr(${n})`, `i32(len(${n}))`], mfield(p)];
     case "u64": case "u64z": case "flags": return [[`${n}: f64`], [`f64(${n})`], "u64"];
     case "bool": return [[`${n}: u32`], [`if ${n} { u32(1) } else { u32(0) }`], "bool"];
     default: return [[`${n}: ${mtype(p.kind, p.type)}`], [n], mtype(p.kind, p.type)];

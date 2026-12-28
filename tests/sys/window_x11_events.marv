@@ -6,10 +6,10 @@
 // XTEST, then the fallback without that extension, pointer motion) and takes the focus away.
 use std.window
 
-d2: *u8
+d2: *XDisplay
 win: u64
 
-extern "libXtst.so.6" fn XTestFakeRelativeMotionEvent(dpy: *u8, dx: i32, dy: i32, delay: u64) -> i32
+extern "libXtst.so.6" fn XTestFakeRelativeMotionEvent(dpy: *XDisplay, dx: i32, dy: i32, delay: u64) -> i32
 
 // the user moves the mouse by (dx, dy) counts
 fn mouse(dx: i32, dy: i32) {

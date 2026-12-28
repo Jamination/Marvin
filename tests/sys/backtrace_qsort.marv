@@ -6,14 +6,14 @@ fn check(x: i32, y: i32) {
     assert x != 3 && y != 3, "comparing 3"
 }
 
-fn by_value(a: *u8, b: *u8) -> i32 {
+fn by_value(a: *void, b: *void) -> i32 {
     x := cast[*i32](a)[0]
     check(x, cast[*i32](b)[0])
     return x - cast[*i32](b)[0]
 }
 
 noinline fn sort(a: *[6]i32) {
-    qsort(cast[*u8](ptr(*a)), 6, 4, by_value)
+    qsort(ptr(*a), 6, 4, by_value)
 }
 
 fn main() {

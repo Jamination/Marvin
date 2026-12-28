@@ -558,7 +558,7 @@ priv fn interface_decls(out: *Vec[str], f: *Iface) {
         for i in 0..f.events.len {
             m := &f.events[i]
             names := vec_of([]str{"data", self})
-            types := vec_of([]str{"*u8", concat("*", ty)})
+            types := vec_of([]str{"*void", concat("*", ty)})
             for k in 0..m.args.len {
                 a := &m.args[k]
                 note := arg_note(a)
@@ -571,15 +571,15 @@ priv fn interface_decls(out: *Vec[str], f: *Iface) {
         }
         out.push("}")
         out.push(fmt("// Sets the event handlers of a ", f.name, " (see `Listeners` at the top of this file)."))
-        out.push(fmt("fn ", self, "_add_listener(", self, ": *", ty, ", listener: *", ty, "Listener, data: *u8) -> i32 {"))
-        out.push(fmt("    wl_listen(cast[*u8](", self, "), cast[*u8](listener), ", f.events.len, ", data)"))
+        out.push(fmt("fn ", self, "_add_listener(", self, ": *", ty, ", listener: *", ty, "Listener, data: *void) -> i32 {"))
+        out.push(fmt("    wl_listen(cast[*u8](", self, "), listener, ", f.events.len, ", data)"))
         out.push("}")
     } else if is_display {
         out.push("// (the events of wl_display, error and delete_id, are handled by libwayland itself)")
     }
 
-    out.push(fmt("fn ", self, "_set_user_data(", self, ": *", ty, ", data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](", self, "), data) }"))
-    out.push(fmt("fn ", self, "_get_user_data(", self, ": *", ty, ") -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](", self, ")) }"))
+    out.push(fmt("fn ", self, "_set_user_data(", self, ": *", ty, ", data: *void) { wl_dl().proxy_set_user_data(cast[*u8](", self, "), data) }"))
+    out.push(fmt("fn ", self, "_get_user_data(", self, ": *", ty, ") -> *void { wl_dl().proxy_get_user_data(cast[*u8](", self, ")) }"))
     out.push(fmt("fn ", self, "_get_version(", self, ": *", ty, ") -> u32 { wl_dl().proxy_get_version(cast[*u8](", self, ")) }"))
     has_destroy := false
     for m in f.requests {
@@ -703,7 +703,7 @@ priv fn bindings(all: []Iface) -> str {
 // a C string (*u8: from_cstr) in an event handler.
 //
 // Listeners: an event handler is a plain function
-//     fn(data: *u8, object: *WlSurface, <the arguments of the event>)
+//     fn(data: *void, object: *WlSurface, <the arguments of the event>)
 // (any function, also a nested one: it sees no local variables). The listener struct has one
 // field per event; fields left nil are set to a handler that ignores the event when the
 // listener is added. libwayland keeps the pointer to the struct: it must stay alive and in
@@ -814,8 +814,8 @@ total: i64`)
             for v in e.entries { out.push(fmt("    total += i64(", prefix(f), "_", to_upper(e.name), "_", to_upper(v.name), ")")) }
         }
         for m in f.requests { out.push(fmt("    total += i64(", prefix(f), "_", to_upper(m.name), ")")) }
-        out.push(call_line(fmt(f.name, "_set_user_data"), []str{self_t, "*u8"}, ""))
-        out.push(call_line(fmt(f.name, "_get_user_data"), []str{self_t}, "*u8"))
+        out.push(call_line(fmt(f.name, "_set_user_data"), []str{self_t, "*void"}, ""))
+        out.push(call_line(fmt(f.name, "_get_user_data"), []str{self_t}, "*void"))
         out.push(call_line(fmt(f.name, "_get_version"), []str{self_t}, "u32"))
         has_destroy := false
         for m in f.requests {
@@ -845,7 +845,7 @@ total: i64`)
             out.push(fmt("    l := new[", ty, "Listener]()"))
             for k in 0..f.events.len {
                 m := &f.events[k]
-                params := vec_of([]str{"data: *u8", fmt("object: ", self_t)})
+                params := vec_of([]str{"data: *void", fmt("object: ", self_t)})
                 for a in m.args { params.push(fmt("a_", al_name(a.name), ": ", al_type(&a, false))) }
                 out.push(fmt("    l.", al_name(m.name), " = fn(", join(params[..], ", "), ") {}"))
             }

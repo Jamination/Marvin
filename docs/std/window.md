@@ -90,7 +90,7 @@ got.
 | `present(w, pixels: []u8, pw, ph) -> bool` | show an RGBA8 framebuffer of `pw` x `ph` pixels |
 | `mouse_in_frame(w, pw, ph) -> vec2` | mouse position in pixels of a framebuffer shown with `present` |
 | `close(w)` | destroy the window and disconnect |
-| `x11_display(w) -> *u8` | Linux: the Xlib `Display*` (nil after `close` and for a Wayland window) |
+| `x11_display(w) -> *XDisplay` | Linux: the Xlib `Display*` (nil after `close` and for a Wayland window) |
 | `x11_window(w) -> u64` | Linux: the X11 window id (0 for a Wayland window) |
 | `wayland_display(w) -> *u8` | Linux: the `wl_display*` (nil after `close` and for an X11 window) |
 | `wayland_surface(w) -> *u8` | Linux: the `wl_surface*` of the window (nil after `close` and for an X11 window) |
@@ -281,8 +281,8 @@ aspect-preserving rectangle) and `blit_fit(dst: []u32, dw, dh, src: []u8, sw, sh
 
 ### Vulkan
 
-For `VK_KHR_xlib_surface`, pass `x11_display(w)` as `dpy` and `x11_window(w)` as `window` of
-`VkXlibSurfaceCreateInfoKHR` (the types match: `dpy` is a `*u8`, `window` a `u64`; enable
+For `VK_KHR_xlib_surface`, pass `cast[*u8](x11_display(w))` as `dpy` and `x11_window(w)` as `window` of
+`VkXlibSurfaceCreateInfoKHR` (`dpy` is a `*u8`, `window` a `u64`; enable
 `VK_KHR_surface` and `VK_KHR_xlib_surface` on the instance). For a window of the experimental
 Wayland backend (`wayland_display(w) != nil`) use `VK_KHR_wayland_surface` instead: `wayland_display(w)` is
 `VkWaylandSurfaceCreateInfoKHR.display`, `wayland_surface(w)` its `surface`. On Wayland the
@@ -323,8 +323,9 @@ both modules.
 `x_event_property_atom`, `x_event_cookie_data`, ... ), `XSizeHints`,
 `XColor`, and constants with an `X_` prefix (`X_KEY_PRESS`, `X_STRUCTURE_NOTIFY_MASK`,
 `X_PROPERTY_NOTIFY`, `X_GRAB_SUCCESS`, ...). Use it for anything this module does not cover;
-the display and window id of a `Window` are valid arguments for all of it (`XIconifyWindow`
-minimizes the window, for example).
+the display and window ID of a `Window` can be passed directly. Xlib uses distinct
+pointer types for `XDisplay`, `XVisual`, `XGC`, `XImage`, `XIM` and `XIC`. Event cookie
+data is `*void`. Check the event type before casting it and release it with `XFreeEventData`.
 
 ### Wayland helpers (Linux)
 

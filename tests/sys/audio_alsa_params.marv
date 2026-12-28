@@ -12,9 +12,9 @@ fn check(what: str, err: i32) {
 }
 
 fn main() {
-    pcm: *u8 = nil
+    pcm: *snd_pcm_t = nil
     check("open", snd_pcm_open(&pcm, ptr("null"), SND_PCM_STREAM_PLAYBACK, 0))
-    hw: *u8 = nil
+    hw: *snd_pcm_hw_params_t = nil
     check("hw malloc", snd_pcm_hw_params_malloc(&hw))
     check("any", snd_pcm_hw_params_any(pcm, hw))
     check("access", snd_pcm_hw_params_set_access(pcm, hw, SND_PCM_ACCESS_RW_INTERLEAVED))
@@ -42,7 +42,7 @@ fn main() {
     print("rate", got_rate, "period", got_period, "periods", got_periods, "buffer", got_buffer)
     snd_pcm_hw_params_free(hw)
     // wake up per period, start once one period is queued
-    sw: *u8 = nil
+    sw: *snd_pcm_sw_params_t = nil
     check("sw malloc", snd_pcm_sw_params_malloc(&sw))
     check("sw current", snd_pcm_sw_params_current(pcm, sw))
     check("avail min", snd_pcm_sw_params_set_avail_min(pcm, sw, got_period))
@@ -52,7 +52,7 @@ fn main() {
     n := snd_pcm_poll_descriptors_count(pcm)
     print("poll descriptors:", n >= 0)
     silence := alloc[f32](i64(got_period) * 2)
-    print("written:", snd_pcm_writei(pcm, cast[*u8](ptr(silence)), got_period), "state running:", snd_pcm_state(pcm) == SND_PCM_STATE_RUNNING)
+    print("written:", snd_pcm_writei(pcm, ptr(silence), got_period), "state running:", snd_pcm_state(pcm) == SND_PCM_STATE_RUNNING)
     snd_pcm_drop(pcm)
     snd_pcm_close(pcm)
 

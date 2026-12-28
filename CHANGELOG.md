@@ -9,6 +9,13 @@ can break a program is listed under **Breaking**. A patch version never breaks o
 ## [Unreleased]
 
 ### Breaking
+- C `void *` parameters, results and fields now use `*void` across libc, Vulkan, Direct3D, Wayland, Metal,
+  ALSA and shaderc. Update comparator, listener, audio stream and RUDP context
+  parameters to `*void`. Pass object addresses directly and cast back when reading.
+  Use a `*void` variable for mapped memory returned through `**void`.
+- Vulkan dispatchable handles, ALSA PCM and parameter objects, and X11 display,
+  visual, GC, input and image handles have distinct pointer types. For example,
+  declare a Vulkan device as `*VkDevice` and its queue as `*VkQueue`.
 - `std.sdl3` now uses distinct pointer types for opaque SDL handles. Replace explicit
   `*u8` handle declarations with types such as `*SDL_Window` and `*SDL_Renderer`,
   including in callbacks and output parameters. C `void *` parameters and results

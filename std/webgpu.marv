@@ -562,23 +562,23 @@ struct WGPUQuerySetDescriptor {
 // ---- functions ----
 // Releases the handle of an object (the object itself lives as long as the browser needs it).
 // Every wgpu...Create... and wgpuSurfaceGetCurrentTexture hands out a handle to release.
-priv extern "marvin_webgpu.mjs" fn wgpu_js_release(object: *u8)
+priv extern "marvin_webgpu.mjs" fn wgpu_js_release(object: *void)
 
-inline fn wgpuBindGroupRelease(object: *WGPUBindGroup) { wgpu_js_release(cast[*u8](object)) }
-inline fn wgpuBindGroupLayoutRelease(object: *WGPUBindGroupLayout) { wgpu_js_release(cast[*u8](object)) }
-inline fn wgpuBufferRelease(object: *WGPUBuffer) { wgpu_js_release(cast[*u8](object)) }
-inline fn wgpuCommandBufferRelease(object: *WGPUCommandBuffer) { wgpu_js_release(cast[*u8](object)) }
-inline fn wgpuCommandEncoderRelease(object: *WGPUCommandEncoder) { wgpu_js_release(cast[*u8](object)) }
-inline fn wgpuComputePassEncoderRelease(object: *WGPUComputePassEncoder) { wgpu_js_release(cast[*u8](object)) }
-inline fn wgpuComputePipelineRelease(object: *WGPUComputePipeline) { wgpu_js_release(cast[*u8](object)) }
-inline fn wgpuPipelineLayoutRelease(object: *WGPUPipelineLayout) { wgpu_js_release(cast[*u8](object)) }
-inline fn wgpuQuerySetRelease(object: *WGPUQuerySet) { wgpu_js_release(cast[*u8](object)) }
-inline fn wgpuRenderPassEncoderRelease(object: *WGPURenderPassEncoder) { wgpu_js_release(cast[*u8](object)) }
-inline fn wgpuRenderPipelineRelease(object: *WGPURenderPipeline) { wgpu_js_release(cast[*u8](object)) }
-inline fn wgpuSamplerRelease(object: *WGPUSampler) { wgpu_js_release(cast[*u8](object)) }
-inline fn wgpuShaderModuleRelease(object: *WGPUShaderModule) { wgpu_js_release(cast[*u8](object)) }
-inline fn wgpuTextureRelease(object: *WGPUTexture) { wgpu_js_release(cast[*u8](object)) }
-inline fn wgpuTextureViewRelease(object: *WGPUTextureView) { wgpu_js_release(cast[*u8](object)) }
+inline fn wgpuBindGroupRelease(object: *WGPUBindGroup) { wgpu_js_release(object) }
+inline fn wgpuBindGroupLayoutRelease(object: *WGPUBindGroupLayout) { wgpu_js_release(object) }
+inline fn wgpuBufferRelease(object: *WGPUBuffer) { wgpu_js_release(object) }
+inline fn wgpuCommandBufferRelease(object: *WGPUCommandBuffer) { wgpu_js_release(object) }
+inline fn wgpuCommandEncoderRelease(object: *WGPUCommandEncoder) { wgpu_js_release(object) }
+inline fn wgpuComputePassEncoderRelease(object: *WGPUComputePassEncoder) { wgpu_js_release(object) }
+inline fn wgpuComputePipelineRelease(object: *WGPUComputePipeline) { wgpu_js_release(object) }
+inline fn wgpuPipelineLayoutRelease(object: *WGPUPipelineLayout) { wgpu_js_release(object) }
+inline fn wgpuQuerySetRelease(object: *WGPUQuerySet) { wgpu_js_release(object) }
+inline fn wgpuRenderPassEncoderRelease(object: *WGPURenderPassEncoder) { wgpu_js_release(object) }
+inline fn wgpuRenderPipelineRelease(object: *WGPURenderPipeline) { wgpu_js_release(object) }
+inline fn wgpuSamplerRelease(object: *WGPUSampler) { wgpu_js_release(object) }
+inline fn wgpuShaderModuleRelease(object: *WGPUShaderModule) { wgpu_js_release(object) }
+inline fn wgpuTextureRelease(object: *WGPUTexture) { wgpu_js_release(object) }
+inline fn wgpuTextureViewRelease(object: *WGPUTextureView) { wgpu_js_release(object) }
 
 // ---- the device, its queue and the canvas ----
 priv extern "marvin_webgpu.mjs" fn wgpu_js_GetDevice() -> *WGPUDevice
@@ -692,8 +692,8 @@ priv extern "marvin_webgpu.mjs" fn wgpu_js_QuerySetDestroy(querySet: *WGPUQueryS
 inline fn wgpuQuerySetDestroy(querySet: *WGPUQuerySet) { wgpu_js_QuerySetDestroy(querySet) }
 
 // ---- the queue ----
-priv extern "marvin_webgpu.mjs" fn wgpu_js_QueueSubmit(queue: *WGPUQueue, commands: *u8, commands_len: i32)
-inline fn wgpuQueueSubmit(queue: *WGPUQueue, commands: []*WGPUCommandBuffer) { wgpu_js_QueueSubmit(queue, cast[*u8](ptr(commands)), i32(len(commands))) }
+priv extern "marvin_webgpu.mjs" fn wgpu_js_QueueSubmit(queue: *WGPUQueue, commands: **WGPUCommandBuffer, commands_len: i32)
+inline fn wgpuQueueSubmit(queue: *WGPUQueue, commands: []*WGPUCommandBuffer) { wgpu_js_QueueSubmit(queue, ptr(commands), i32(len(commands))) }
 
 priv extern "marvin_webgpu.mjs" fn wgpu_js_QueueWriteBuffer(queue: *WGPUQueue, buffer: *WGPUBuffer, bufferOffset: f64, data: *u8, data_size: i32)
 inline fn wgpuQueueWriteBuffer(queue: *WGPUQueue, buffer: *WGPUBuffer, bufferOffset: u64, data: []u8) { wgpu_js_QueueWriteBuffer(queue, buffer, f64(bufferOffset), ptr(data), i32(len(data))) }
@@ -732,8 +732,8 @@ inline fn wgpuCommandEncoderFinish(encoder: *WGPUCommandEncoder) -> *WGPUCommand
 priv extern "marvin_webgpu.mjs" fn wgpu_js_RenderPassEncoderSetPipeline(pass: *WGPURenderPassEncoder, pipeline: *WGPURenderPipeline)
 inline fn wgpuRenderPassEncoderSetPipeline(pass: *WGPURenderPassEncoder, pipeline: *WGPURenderPipeline) { wgpu_js_RenderPassEncoderSetPipeline(pass, pipeline) }
 
-priv extern "marvin_webgpu.mjs" fn wgpu_js_RenderPassEncoderSetBindGroup(pass: *WGPURenderPassEncoder, groupIndex: u32, group: *WGPUBindGroup, dynamicOffsets: *u8, dynamicOffsets_len: i32)
-inline fn wgpuRenderPassEncoderSetBindGroup(pass: *WGPURenderPassEncoder, groupIndex: u32, group: *WGPUBindGroup, dynamicOffsets: []u32) { wgpu_js_RenderPassEncoderSetBindGroup(pass, groupIndex, group, cast[*u8](ptr(dynamicOffsets)), i32(len(dynamicOffsets))) }
+priv extern "marvin_webgpu.mjs" fn wgpu_js_RenderPassEncoderSetBindGroup(pass: *WGPURenderPassEncoder, groupIndex: u32, group: *WGPUBindGroup, dynamicOffsets: *u32, dynamicOffsets_len: i32)
+inline fn wgpuRenderPassEncoderSetBindGroup(pass: *WGPURenderPassEncoder, groupIndex: u32, group: *WGPUBindGroup, dynamicOffsets: []u32) { wgpu_js_RenderPassEncoderSetBindGroup(pass, groupIndex, group, ptr(dynamicOffsets), i32(len(dynamicOffsets))) }
 
 priv extern "marvin_webgpu.mjs" fn wgpu_js_RenderPassEncoderSetVertexBuffer(pass: *WGPURenderPassEncoder, slot: u32, buffer: *WGPUBuffer, offset: f64, size: f64)
 inline fn wgpuRenderPassEncoderSetVertexBuffer(pass: *WGPURenderPassEncoder, slot: u32, buffer: *WGPUBuffer, offset: u64, size: u64) { wgpu_js_RenderPassEncoderSetVertexBuffer(pass, slot, buffer, f64(offset), f64(size)) }
@@ -777,8 +777,8 @@ inline fn wgpuRenderPassEncoderEnd(pass: *WGPURenderPassEncoder) { wgpu_js_Rende
 priv extern "marvin_webgpu.mjs" fn wgpu_js_ComputePassEncoderSetPipeline(pass: *WGPUComputePassEncoder, pipeline: *WGPUComputePipeline)
 inline fn wgpuComputePassEncoderSetPipeline(pass: *WGPUComputePassEncoder, pipeline: *WGPUComputePipeline) { wgpu_js_ComputePassEncoderSetPipeline(pass, pipeline) }
 
-priv extern "marvin_webgpu.mjs" fn wgpu_js_ComputePassEncoderSetBindGroup(pass: *WGPUComputePassEncoder, groupIndex: u32, group: *WGPUBindGroup, dynamicOffsets: *u8, dynamicOffsets_len: i32)
-inline fn wgpuComputePassEncoderSetBindGroup(pass: *WGPUComputePassEncoder, groupIndex: u32, group: *WGPUBindGroup, dynamicOffsets: []u32) { wgpu_js_ComputePassEncoderSetBindGroup(pass, groupIndex, group, cast[*u8](ptr(dynamicOffsets)), i32(len(dynamicOffsets))) }
+priv extern "marvin_webgpu.mjs" fn wgpu_js_ComputePassEncoderSetBindGroup(pass: *WGPUComputePassEncoder, groupIndex: u32, group: *WGPUBindGroup, dynamicOffsets: *u32, dynamicOffsets_len: i32)
+inline fn wgpuComputePassEncoderSetBindGroup(pass: *WGPUComputePassEncoder, groupIndex: u32, group: *WGPUBindGroup, dynamicOffsets: []u32) { wgpu_js_ComputePassEncoderSetBindGroup(pass, groupIndex, group, ptr(dynamicOffsets), i32(len(dynamicOffsets))) }
 
 priv extern "marvin_webgpu.mjs" fn wgpu_js_ComputePassEncoderDispatchWorkgroups(pass: *WGPUComputePassEncoder, x: u32, y: u32, z: u32)
 inline fn wgpuComputePassEncoderDispatchWorkgroups(pass: *WGPUComputePassEncoder, x: u32, y: u32, z: u32) { wgpu_js_ComputePassEncoderDispatchWorkgroups(pass, x, y, z) }

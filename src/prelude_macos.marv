@@ -15,14 +15,14 @@ priv const SYS = "/usr/lib/libSystem.B.dylib"
 
 priv extern SYS fn __error() -> *i32
 priv extern SYS fn _exit(code: i32)
-priv extern SYS fn write(fd: i32, p: i64, n: u64) -> i64
-priv extern SYS fn read(fd: i32, p: i64, n: u64) -> i64
+priv extern SYS fn write(fd: i32, p: *void, n: u64) -> i64
+priv extern SYS fn read(fd: i32, p: *void, n: u64) -> i64
 priv extern SYS fn open(path: *u8, flags: i32, ...) -> i32
 priv extern SYS fn close(fd: i32) -> i32
 priv extern SYS fn fstat(fd: i32, st: *u8) -> i32
 priv extern SYS fn stat(path: *u8, st: *u8) -> i32
-priv extern SYS fn mmap(addr: i64, n: u64, prot: i32, flags: i32, fd: i32, off: i64) -> i64
-priv extern SYS fn munmap(addr: i64, n: u64) -> i32
+priv extern SYS fn mmap(addr: *void, n: u64, prot: i32, flags: i32, fd: i32, off: i64) -> *void
+priv extern SYS fn munmap(addr: *void, n: u64) -> i32
 priv extern SYS fn fork() -> i32
 priv extern SYS fn waitpid(pid: i32, status: *i32, options: i32) -> i32
 priv extern SYS fn kill(pid: i32, sig: i32) -> i32
@@ -53,8 +53,8 @@ priv extern SYS fn poll(fds: *i32, n: u32, timeout_ms: i32) -> i32
 priv extern SYS fn pthread_attr_init(attr: *i64) -> i32
 priv extern SYS fn pthread_attr_setstacksize(attr: *i64, size: u64) -> i32
 priv extern SYS fn pthread_attr_destroy(attr: *i64) -> i32
-priv extern SYS fn pthread_create(t: *i64, attr: *i64, f: fn(i64) -> i64, arg: i64) -> i32
-priv extern SYS fn pthread_join(t: i64, ret: i64) -> i32
+priv extern SYS fn pthread_create(t: *i64, attr: *i64, f: fn(*void) -> *void, arg: *void) -> i32
+priv extern SYS fn pthread_join(t: i64, ret: **void) -> i32
 priv extern SYS fn __ulock_wait(op: u32, addr: *u32, value: u64, timeout_us: u32) -> i32
 priv extern SYS fn __ulock_wake(op: u32, addr: *u32, value: u64) -> i32
 
@@ -171,7 +171,7 @@ fn __os_page_size() -> i64 {
 
 fn __os_page_off(p: i64, n: i64) {
     // PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED | MAP_NORESERVE
-    mmap(p, u64(n), 0, 0x2 | 0x1000 | 0x10 | 0x40, -1, 0)
+    mmap(cast[*void](p), u64(n), 0, 0x2 | 0x1000 | 0x10 | 0x40, -1, 0)
 }
 
 // ---------- stack traces through C libraries: not yet (the trace ends at a C frame) ----------
@@ -197,7 +197,7 @@ inline fn __os_panic(kind: str, loc: str, msg: str) {}
 
 fn __write_all(fd: i64, p: i64, n: i64) -> i64 {
     while n > 0 {
-        r := sys(write(i32(fd), p, u64(n)))
+        r := sys(write(i32(fd), cast[*void](p), u64(n)))
         if r == -4 {
             continue
         }
@@ -223,7 +223,7 @@ fn __write_all(fd: i64, p: i64, n: i64) -> i64 {
 
 inline fn __os_read(fd: i64, p: i64, n: i64) -> i64 {
     loop {
-        r := sys(read(i32(fd), p, u64(n)))
+        r := sys(read(i32(fd), cast[*void](p), u64(n)))
         if r != -4 {
             return r
         }
@@ -257,7 +257,7 @@ noinline fn __heap_grow(n: i64) -> i64 {
         size := if __region_depth == 0 && __tls_id == 1 { 1 << 36 } else { 1 << 34 }
         while size >= (1 << 24) {
             // PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE
-            p := mmap(0, u64(size), 3, 0x2 | 0x1000 | 0x40, -1, 0)
+            p := cast[i64](mmap(nil, u64(size), 3, 0x2 | 0x1000 | 0x40, -1, 0))
             if p != -1 {
                 __heap_base = p
                 __heap_cur = p
@@ -276,11 +276,11 @@ noinline fn __heap_grow(n: i64) -> i64 {
 }
 
 inline fn __os_map(n: i64) -> i64 {
-    return sys(mmap(0, u64(n), 3, 0x2 | 0x1000, -1, 0))
+    return sys(cast[i64](mmap(nil, u64(n), 3, 0x2 | 0x1000, -1, 0)))
 }
 
 inline fn __os_unmap(p: i64, n: i64) -> i64 {
-    return sys(i64(munmap(p, u64(n))))
+    return sys(i64(munmap(cast[*void](p), u64(n))))
 }
 
 inline fn __os_test(f: fn()) -> i64 {
@@ -489,7 +489,7 @@ fn __os_spawn(argv: []str, capture: i64) -> (i64, i64, i64) {
         execve(cfile, &cargs[0], envp)
         failed: [1]i64
         failed[0] = linux_errno(i64(*__error()))
-        write(note_w, cast[i64](ptr(failed)), 8)
+        write(note_w, ptr(failed), 8)
         _exit(127)
     }
     close(note_w)
@@ -562,9 +562,9 @@ fn __os_shm_create(size: i64) -> i64 {
 
 fn __os_map_fd(fd: i64, size: i64, write: bool) -> i64 {
     if write {
-        return sys(mmap(0, u64(size), 3, 1, i32(fd), 0))      // MAP_SHARED
+        return sys(cast[i64](mmap(nil, u64(size), 3, 1, i32(fd), 0)))      // MAP_SHARED
     }
-    return sys(mmap(0, u64(size), 1, 2, i32(fd), 0))          // MAP_PRIVATE
+    return sys(cast[i64](mmap(nil, u64(size), 1, 2, i32(fd), 0)))          // MAP_PRIVATE
 }
 
 fn __os_process_id() -> i64 {
@@ -642,23 +642,23 @@ fn __os_cpu_count() -> i64 {
 }
 
 // threads are the C library's: pthread_create (c.os: [0] the pthread_t, [3] 1)
-priv fn thread_entry(c: i64) -> i64 {
+priv fn thread_entry(c: *void) -> *void {
     __thread_main(cast[*__ThreadCtl](c))
-    return 0
+    return nil
 }
 
 fn __os_thread_create(c: *__ThreadCtl) -> i64 {
     attr: [16]i64
     pthread_attr_init(&attr[0])
     pthread_attr_setstacksize(&attr[0], u64(c.stack))
-    r := pthread_create(&c.os[0], &attr[0], thread_entry, cast[i64](c))
+    r := pthread_create(&c.os[0], &attr[0], thread_entry, c)
     pthread_attr_destroy(&attr[0])
     c.os[3] = 1
     return -linux_errno(i64(r))
 }
 
 fn __os_thread_join(c: *__ThreadCtl) {
-    pthread_join(c.os[0], 0)
+    pthread_join(c.os[0], nil)
 }
 
 __tls_sigstack: i64
@@ -785,7 +785,7 @@ fn __os_spawn_files(argv: []str, sin: str, sout: str, serr: str, env: []str, gro
             execve(cfile, &cargs[0], envp)
             failed: [1]i64
             failed[0] = linux_errno(i64(*__error()))
-            write(note[1], cast[i64](ptr(failed)), 8)
+            write(note[1], ptr(failed), 8)
             _exit(127)
         }
         close(note[1])
@@ -844,7 +844,7 @@ const TARGET_ARCH = Arch.Arm64
 
 // ---------- std.asset: open files and file information; std.os: a pipe to a child ----------
 // (as in src/prelude_linux.marv, where each function is described)
-priv extern SYS fn pwrite(fd: i32, p: i64, n: u64, off: i64) -> i64
+priv extern SYS fn pwrite(fd: i32, p: *void, n: u64, off: i64) -> i64
 priv extern SYS fn fsync(fd: i32) -> i32
 priv extern SYS fn lstat(path: *u8, st: *u8) -> i32
 priv extern SYS fn chmod(path: *u8, mode: u16) -> i32
@@ -875,7 +875,7 @@ fn __os_open_as(path: *u8, how: i64, perm: i64) -> i64 {
 
 fn __os_pwrite(fd: i64, p: i64, n: i64, off: i64) -> i64 {
     while n > 0 {
-        r := sys(pwrite(i32(fd), p, u64(n), off))
+        r := sys(pwrite(i32(fd), cast[*void](p), u64(n), off))
         if r == -4 {
             continue
         }

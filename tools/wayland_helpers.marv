@@ -27,7 +27,7 @@ struct WlInterface {
 struct WlArray {
     size: u64
     alloc: u64
-    data: *u8
+    data: *void
 }
 
 // flag of wl_proxy_marshal_array_flags: the request destroys the object
@@ -74,11 +74,11 @@ extern "libwayland-client.so.0" fn wl_display_prepare_read_queue(display: *WlDis
 extern "libwayland-client.so.0" fn wl_proxy_marshal_array_flags(proxy: *u8, opcode: u32, interface: *WlInterface, version: u32, flags: u32, args: *u64) -> *u8
 // `implementation` points to a table of handlers, one per event in protocol order. -1 if the
 // object already has one.
-extern "libwayland-client.so.0" fn wl_proxy_add_listener(proxy: *u8, implementation: *u8, data: *u8) -> i32
-extern "libwayland-client.so.0" fn wl_proxy_get_listener(proxy: *u8) -> *u8
+extern "libwayland-client.so.0" fn wl_proxy_add_listener(proxy: *u8, implementation: *void, data: *void) -> i32
+extern "libwayland-client.so.0" fn wl_proxy_get_listener(proxy: *u8) -> *void
 extern "libwayland-client.so.0" fn wl_proxy_destroy(proxy: *u8)
-extern "libwayland-client.so.0" fn wl_proxy_set_user_data(proxy: *u8, data: *u8)
-extern "libwayland-client.so.0" fn wl_proxy_get_user_data(proxy: *u8) -> *u8
+extern "libwayland-client.so.0" fn wl_proxy_set_user_data(proxy: *u8, data: *void)
+extern "libwayland-client.so.0" fn wl_proxy_get_user_data(proxy: *u8) -> *void
 extern "libwayland-client.so.0" fn wl_proxy_get_version(proxy: *u8) -> u32
 extern "libwayland-client.so.0" fn wl_proxy_get_id(proxy: *u8) -> u32
 // The interface name of the object, a C string.
@@ -143,23 +143,23 @@ struct WlClientLib {
     display_read_events: fn(*WlDisplay) -> i32
     display_cancel_read: fn(*WlDisplay)
     proxy_marshal_array_flags: fn(*u8, u32, *WlInterface, u32, u32, *u64) -> *u8
-    proxy_add_listener: fn(*u8, *u8, *u8) -> i32
+    proxy_add_listener: fn(*u8, *void, *void) -> i32
     proxy_destroy: fn(*u8)
-    proxy_set_user_data: fn(*u8, *u8)
-    proxy_get_user_data: fn(*u8) -> *u8
+    proxy_set_user_data: fn(*u8, *void)
+    proxy_get_user_data: fn(*u8) -> *void
     proxy_get_version: fn(*u8) -> u32
 }
 
 // (libdl.so.2 holds these before glibc 2.34, the C library itself since)
-priv extern "libdl.so.2" fn dlopen(path: *u8, flags: i32) -> *u8
-priv extern "libdl.so.2" fn dlsym(handle: *u8, name: *u8) -> *u8
+priv extern "libdl.so.2" fn dlopen(path: *u8, flags: i32) -> *void
+priv extern "libdl.so.2" fn dlsym(handle: *void, name: *u8) -> *void
 
 priv wl_client: WlClientLib
 priv wl_client_state: i64                       // 0: not tried, 1: loaded, -1: not available
 priv wl_core_tables: [WL_CORE_TABLE_COUNT]*WlInterface
 
 // A symbol of the library; nil (and *missing set) if it has none of that name.
-priv fn wl_sym(lib: *u8, name: *u8, missing: *bool) -> *u8 {
+priv fn wl_sym(lib: *void, name: *u8, missing: *bool) -> *void {
     p := dlsym(lib, name)
     if p == nil {
         *missing = true
@@ -189,10 +189,10 @@ fn wl_client_lib() -> *WlClientLib {
         c.display_read_events = cast[fn(*WlDisplay) -> i32](wl_sym(lib, ptr("wl_display_read_events"), &m))
         c.display_cancel_read = cast[fn(*WlDisplay)](wl_sym(lib, ptr("wl_display_cancel_read"), &m))
         c.proxy_marshal_array_flags = cast[fn(*u8, u32, *WlInterface, u32, u32, *u64) -> *u8](wl_sym(lib, ptr("wl_proxy_marshal_array_flags"), &m))
-        c.proxy_add_listener = cast[fn(*u8, *u8, *u8) -> i32](wl_sym(lib, ptr("wl_proxy_add_listener"), &m))
+        c.proxy_add_listener = cast[fn(*u8, *void, *void) -> i32](wl_sym(lib, ptr("wl_proxy_add_listener"), &m))
         c.proxy_destroy = cast[fn(*u8)](wl_sym(lib, ptr("wl_proxy_destroy"), &m))
-        c.proxy_set_user_data = cast[fn(*u8, *u8)](wl_sym(lib, ptr("wl_proxy_set_user_data"), &m))
-        c.proxy_get_user_data = cast[fn(*u8) -> *u8](wl_sym(lib, ptr("wl_proxy_get_user_data"), &m))
+        c.proxy_set_user_data = cast[fn(*u8, *void)](wl_sym(lib, ptr("wl_proxy_set_user_data"), &m))
+        c.proxy_get_user_data = cast[fn(*u8) -> *void](wl_sym(lib, ptr("wl_proxy_get_user_data"), &m))
         c.proxy_get_version = cast[fn(*u8) -> u32](wl_sym(lib, ptr("wl_proxy_get_version"), &m))
         for i, name in WL_CORE_TABLES {
             wl_core_tables[i] = cast[*WlInterface](wl_sym(lib, ptr(name), &m))
@@ -303,7 +303,7 @@ priv wl_ignore: WlHandler
 // What the `*_add_listener` functions do: every nil field among the `count` handlers of
 // `listener` is set to a handler that ignores the event (libwayland would call the nil
 // pointer), then the table is registered.
-priv fn wl_listen(proxy: *u8, listener: *u8, count: i64, data: *u8) -> i32 {
+priv fn wl_listen(proxy: *u8, listener: *void, count: i64, data: *void) -> i32 {
     wl_ignore.f = wl_ignore_event
     slots := mkslice[u8](listener, count * 8)
     for i in 0..count {
@@ -314,7 +314,7 @@ priv fn wl_listen(proxy: *u8, listener: *u8, count: i64, data: *u8) -> i32 {
             }
         }
         if unset {
-            memcopy(ptr(slots[i * 8..]), cast[*u8](&wl_ignore), 8)
+            memcopy(ptr(slots[i * 8..]), &wl_ignore, 8)
         }
     }
     wl_dl().proxy_add_listener(proxy, listener, data)

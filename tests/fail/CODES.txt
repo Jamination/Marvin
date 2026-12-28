@@ -232,6 +232,8 @@ lexer_errors.marv 8:10 E0203
 lexer_errors.marv 9:10 E0104
 lexer_errors.marv 10:10 E0104
 lexer_errors.marv 11:11 E0104
+linux_handles.marv 7:19 E0503
+linux_handles.marv 8:19 E0503
 long_line.marv 2:70011 E0402
 main_signature.marv 3:1 E1001
 main_signature.marv 4:1 E1001
@@ -265,6 +267,10 @@ mulhi.marv 7:16 E0501
 mulhi.marv 8:17 E0402
 mulhi.marv 9:20 E0403
 mulhi.marv 11:20 E0402
+native_handles.marv 10:21 E0503
+native_handles.marv 11:22 E0503
+native_handles.marv 12:38 E0503
+native_handles.marv 13:24 E0503
 nested_fn.marv 4:5 E0204
 nested_fn.marv 9:34 E0309
 nested_fn.marv 10:41 E0309

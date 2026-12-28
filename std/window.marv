@@ -140,7 +140,7 @@ priv struct FrameJob[C] {
     ctx: C
 }
 
-priv fn frame_step[C](p: i64) {
+priv fn frame_step[C](p: *void) {
     j := cast[*FrameJob[C]](p)
     if !j.frame(j.ctx) {
         exit(0)
@@ -148,7 +148,7 @@ priv fn frame_step[C](p: i64) {
 }
 
 when TARGET_OS == Wasm {
-    priv extern "marvin" fn __js_frames(step: fn(i64), job: *u8)
+    priv extern "marvin" fn __js_frames(step: fn(*void), job: *void)
 }
 
 // Calls `frame(ctx)` again and again until it returns false, then ends the program (exit
@@ -163,7 +163,7 @@ fn run_frames[C](frame: fn(C) -> bool, ctx: C) -> never {
         j := new[FrameJob[C]]()
         j.frame = frame
         j.ctx = ctx
-        __js_frames(frame_step[C], cast[*u8](j))
+        __js_frames(frame_step[C], j)
         // (the host took over: this is not reached)
         loop {
             exit(0)

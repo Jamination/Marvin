@@ -81,7 +81,7 @@ are built in Marvin with the C layout on the first call of an `..._interface()` 
 
 ## Listeners
 
-An event handler is a plain function `fn(data: *u8, object: *WlSurface, <the arguments of the
+An event handler is a plain function `fn(data: *void, object: *WlSurface, <the arguments of the
 event>)`; a nested function works too, since it sees no local variables. Fields of a listener
 struct that are left `nil` are set to a handler that ignores the event when the listener is
 added, so a listener names only the events the program wants:

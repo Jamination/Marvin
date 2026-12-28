@@ -5,12 +5,12 @@ use std.window
 use std.vk
 
 priv struct GfxSlot {
-    cmd: *u8
+    cmd: *VkCommandBuffer
     acquired: u64
     fence: u64
     buffer: u64
     host: u64
-    mapped: *u8
+    mapped: *void
     image: u64
     local: u64
 }
@@ -20,12 +20,12 @@ struct GfxPresenter {
     width: i64
     height: i64
     device_name: str
-    instance: *u8
+    instance: *VkInstance
     surface: u64
-    physical: *u8
+    physical: *VkPhysicalDevice
     family: u32
-    device: *u8
-    queue: *u8
+    device: *VkDevice
+    queue: *VkQueue
     pool: u64
     slots: [2]GfxSlot
     slot: i64
@@ -62,7 +62,7 @@ priv fn gfx_surface(g: *GfxPresenter) -> bool {
             return vkCreateWaylandSurfaceKHR(g.instance, &ci, nil, &g.surface) == VK_SUCCESS
         }
         ci := vk_xlib_surface_create_info_khr()
-        ci.dpy = w.x11_display()
+        ci.dpy = cast[*u8](w.x11_display())
         ci.window = w.x11_window()
         return vkCreateXlibSurfaceKHR(g.instance, &ci, nil, &g.surface) == VK_SUCCESS
     }
@@ -71,7 +71,7 @@ priv fn gfx_surface(g: *GfxPresenter) -> bool {
 priv fn gfx_pick(g: *GfxPresenter) -> bool {
     n: u32
     if vkEnumeratePhysicalDevices(g.instance, &n, nil) != VK_SUCCESS || n == 0 { return false }
-    devices := alloc[*u8](i64(n))
+    devices := alloc[*VkPhysicalDevice](i64(n))
     if vkEnumeratePhysicalDevices(g.instance, &n, ptr(devices)) != VK_SUCCESS { return false }
     best := -1
     for d in devices {
@@ -273,7 +273,7 @@ fn gfx_open(w: *Window, width: i64, height: i64) -> *GfxPresenter {
     return g
 }
 
-priv fn gfx_barrier(cmd: *u8, image: u64, old: i32, next: i32, src: u32, dst: u32) {
+priv fn gfx_barrier(cmd: *VkCommandBuffer, image: u64, old: i32, next: i32, src: u32, dst: u32) {
     b := vk_image_memory_barrier()
     b.image = image
     b.oldLayout = old

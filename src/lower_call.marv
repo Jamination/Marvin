@@ -1554,7 +1554,7 @@ fn call_fn(self: *Fx, d: *FnDecl, di: i64, nest: i64, explicit: Opt[Vec[i64]], r
 // for its `...`: evaluated without a parameter type (`pv`: already evaluated by overload
 // resolution) and promoted as C promotes the arguments of a variadic function. Untyped
 // integer literals are `i32` if they fit, else `i64` (`u64` beyond it), untyped float literals
-// `f64`, `nil` a `*u8`; integers narrower than 32 bits and `bool` widen to `i32` (sign- or
+// `f64`, `nil` a `*void`; integers narrower than 32 bits and `bool` widen to `i32` (sign- or
 // zero-extended as the source type is signed), `f32` to `f64`; 32- and 64-bit integers, `f64`,
 // pointers, function values and enums without data (a C int) pass as they are.
 priv fn vararg(self: *Fx, d: *FnDecl, pi: i64, a: *Expr, pv: Opt[Val], later: []Expr) -> Val {
@@ -1564,7 +1564,7 @@ priv fn vararg(self: *Fx, d: *FnDecl, pi: i64, a: *Expr, pv: Opt[Val], later: []
             exp: Opt[i64] = None
             if self.is_untyped(a) {
                 match (a.k, self.cx.const_eval(a)) {
-                    (Nil, _) => { exp = Some(self.cx.types.ptr_to(T_U8)) }
+                    (Nil, _) => { exp = Some(T_VOID_PTR) }
                     (_, Some(Float(_))) => { exp = Some(T_F64) }
                     (Int(_, _), Some(Int(n))) if n < 0 => { exp = Some(T_U64) }
                     (_, Some(Int(n))) => { exp = Some(if n >= -0x80000000 && n <= 0x7FFFFFFF { T_I32 } else { T_I64 }) }

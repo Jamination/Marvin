@@ -44,8 +44,8 @@ struct Vertex { pos: vec2, uv: vec2 }
 
 // What one frame in flight owns. The slot is reused once its fence has signalled.
 struct Frame {
-    compute_cmd: *u8
-    graphics_cmd: *u8
+    compute_cmd: *VkCommandBuffer
+    graphics_cmd: *VkCommandBuffer
     fence: u64              // signalled when the graphics submission (and so the compute one) is done
     compute_done: u64       // binary semaphore: compute submission -> graphics submission
     uniforms: GpuBuffer        // host-visible, mapped
@@ -263,7 +263,7 @@ fn frame_begin(r: *Renderer, g: *Gpu) -> i64 {
     gpu_check(vkWaitForFences(g.device, 1, &f.fence, VK_TRUE, GPU_FOREVER), "vkWaitForFences")
     if f.submitted {
         stamps: [2]u64
-        gpu_check(vkGetQueryPoolResults(g.device, r.query_pool, u32(slot * 2), 2, 16, cast[*u8](&stamps), 8,
+        gpu_check(vkGetQueryPoolResults(g.device, r.query_pool, u32(slot * 2), 2, 16, &stamps, 8,
             VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT), "vkGetQueryPoolResults")
         ticks := if stamps[1] >= stamps[0] { stamps[1] - stamps[0] } else { 0 }
         r.gpu_ms.push(f64(ticks) * f64(g.props.limits.timestampPeriod) / 1e6)
@@ -289,7 +289,7 @@ fn frame_render(r: *Renderer, g: *Gpu, slot: i64, t: Target) {
     f := &r.frames[slot]
     seconds := f32(f64(clock_ns() - r.start_ns) / 1e9)
     u := FrameUniforms{r.view_proj, vec4(seconds, 0.0, 0.0, 0.0)}
-    memcopy(f.uniforms.mapped, cast[*u8](&u), sizeof[FrameUniforms]())
+    memcopy(f.uniforms.mapped, &u, sizeof[FrameUniforms]())
 
     // compute: the instances of this frame
     begin := vk_command_buffer_begin_info()
@@ -300,7 +300,7 @@ fn frame_render(r: *Renderer, g: *Gpu, slot: i64, t: Target) {
     vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, r.compute_pipeline)
     vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_COMPUTE, r.compute_layout, 0, 1, &f.compute_set, 0, nil)
     push := ComputePush{u32(r.frame), INSTANCE_COUNT, if r.animate { 1 } else { 0 }, seconds}
-    vkCmdPushConstants(c, r.compute_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, u32(sizeof[ComputePush]()), cast[*u8](&push))
+    vkCmdPushConstants(c, r.compute_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, u32(sizeof[ComputePush]()), &push)
     vkCmdDispatch(c, (INSTANCE_COUNT + 63) / 64, 1, 1)
     gpu_check(vkEndCommandBuffer(c), "vkEndCommandBuffer")
     compute_cmd := vk_command_buffer_submit_info()
@@ -365,7 +365,7 @@ fn frame_render(r: *Renderer, g: *Gpu, slot: i64, t: Target) {
     vkCmdBindVertexBuffers(cmd, 0, 1, &r.vertices.buffer, &offset)
     vkCmdBindIndexBuffer(cmd, r.indices.buffer, 0, VK_INDEX_TYPE_UINT16)
     tint := vec4(1.0, 0.5, 1.0, 1.0)
-    vkCmdPushConstants(cmd, r.pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, u32(sizeof[vec4]()), cast[*u8](&tint))
+    vkCmdPushConstants(cmd, r.pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, u32(sizeof[vec4]()), &tint)
     vkCmdDrawIndexed(cmd, 6, INSTANCE_COUNT, 0, 0, 0)
     vkCmdEndRendering(cmd)
 

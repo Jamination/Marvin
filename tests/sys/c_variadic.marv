@@ -46,7 +46,7 @@ fn main() {
     show(va_report(&buf[0], ptr("dddd"), f, f64(1.1), g, f32(-0.0)))
 
     // pointers and function values
-    show(va_report(&buf[0], ptr("pfpf"), cast[*u8](0x1234), twice, cast[*u8](u64(0xFFFFFFFFFFFF0000)), fn(x: i32) -> i32 { x * x }))
+    show(va_report(&buf[0], ptr("pfpf"), cast[*void](0x1234), twice, cast[*u8](u64(0xFFFFFFFFFFFF0000)), fn(x: i32) -> i32 { x * x }))
 
     // more than 6 integer and 8 float arguments: the rest in stack slots, mixed
     show(va_report(&buf[0], ptr("ididididididididididid"), 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5,

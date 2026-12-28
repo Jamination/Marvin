@@ -18,9 +18,9 @@ fn chk(got: i64, want: i64, what: str) {
 // A COM object implemented in Marvin: the vtable layout of ID3DBlob with a reference count.
 struct FakeBlob { vt: *ID3DBlobVtbl, refs: u32, data: str }
 
-fn fake_query(self: *ID3DBlob, riid: *GUID, out: **u8) -> i32 {
+fn fake_query(self: *ID3DBlob, riid: *GUID, out: **void) -> i32 {
     if *riid == IID_ID3DBlob || *riid == IID_IUnknown {
-        *out = cast[*u8](self)
+        *out = self
         cast[*FakeBlob](self).refs += 1
         return S_OK
     }
@@ -40,7 +40,7 @@ fn fake_release(self: *ID3DBlob) -> u32 {
     b.refs
 }
 
-fn fake_pointer(self: *ID3DBlob) -> *u8 { ptr(cast[*FakeBlob](self).data) }
+fn fake_pointer(self: *ID3DBlob) -> *void { ptr(cast[*FakeBlob](self).data) }
 
 fn fake_size(self: *ID3DBlob) -> u64 { u64(len(cast[*FakeBlob](self).data)) }
 

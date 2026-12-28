@@ -14,10 +14,10 @@ const FORMAT: i32 = VK_FORMAT_R8G8B8A8_UNORM
 
 // The device and what is needed to allocate from it and submit to it.
 struct Gpu {
-    instance: *u8
-    physical: *u8
-    device: *u8
-    queue: *u8
+    instance: *VkInstance
+    physical: *VkPhysicalDevice
+    device: *VkDevice
+    queue: *VkQueue
     family: u32
     memory: VkPhysicalDeviceMemoryProperties
 }
@@ -45,7 +45,7 @@ fn open_gpu() -> (Gpu, str) {
         return (g, fmt("vkCreateInstance: ", vk_result_name(r)))
     }
 
-    devices: [8]*u8
+    devices: [8]*VkPhysicalDevice
     count: u32 = 8
     vkEnumeratePhysicalDevices(g.instance, &count, ptr(devices))
     for d in 0..i64(count) {
@@ -321,7 +321,7 @@ fn main() -> i64 {
     }
     vertex_bytes := u64(sizeof[[15]f32]())
     vertex_buffer, vertex_memory := create_buffer(&g, vertex_bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)
-    mapped: *u8
+    mapped: *void
     check(vkMapMemory(g.device, vertex_memory, 0, VK_WHOLE_SIZE, 0, &mapped), "vkMapMemory")
     memcopy(mapped, ptr(vertices), i64(vertex_bytes))
     vkUnmapMemory(g.device, vertex_memory)
@@ -337,7 +337,7 @@ fn main() -> i64 {
     alloc_info.commandPool = pool
     alloc_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY
     alloc_info.commandBufferCount = 1
-    cmd: *u8
+    cmd: *VkCommandBuffer
     check(vkAllocateCommandBuffers(g.device, &alloc_info, &cmd), "vkAllocateCommandBuffers")
 
     // record: clear, draw the triangle, copy the image into the read-back buffer

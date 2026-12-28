@@ -254,7 +254,7 @@ fn main() {
     want = mixf(want, 2.5)
     want = mix(want, i64(u8b))
     want = mix(want, 0x1234)
-    check("va_hash", va_hash(ptr("ildip"), i32(-5), i64(1) << 40, 2.5, u8b, cast[*u8](0x1234)), i64(want))
+    check("va_hash", va_hash(ptr("ildip"), i32(-5), i64(1) << 40, 2.5, u8b, cast[*void](0x1234)), i64(want))
     want = H0
     for j in 0..12 {
         want = mix(want, j * k)

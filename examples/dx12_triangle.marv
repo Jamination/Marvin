@@ -172,7 +172,7 @@ fn render(app: *App, seconds: f32, sync: u32) -> i32 {
 
     list.SetGraphicsRootSignature(app.root)
     params := [2]f32{seconds, f32(app.width) / f32(app.height)}
-    list.SetGraphicsRoot32BitConstants(0, 2, cast[*u8](ptr(params)), 0)
+    list.SetGraphicsRoot32BitConstants(0, 2, ptr(params), 0)
     list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST)
     list.IASetVertexBuffers(0, 1, &app.vertex_view)
     list.DrawInstanced(3, 1, 0, 0)

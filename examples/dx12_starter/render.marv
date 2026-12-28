@@ -236,7 +236,7 @@ priv fn upload_texture(g: *Gpu, img: Image) -> *ID3D12Resource {
     total: u64
     g.device.GetCopyableFootprints(&desc, 0, 1, 0, &footprint, nil, nil, &total)
     staging := gpu_buffer(g, D3D12_HEAP_TYPE_UPLOAD, i64(total), D3D12_RESOURCE_STATE_GENERIC_READ)
-    mapped: *u8
+    mapped: *void
     none := D3D12_RANGE{0, 0}
     dx_check(staging.Map(0, &none, &mapped), "ID3D12Resource::Map (texture upload)")
     rows := mkslice[u8](mapped, i64(total))
@@ -338,7 +338,7 @@ priv fn renderer_setup(r: *Renderer, art: *Art, debug: bool) -> str {
     none := D3D12_RANGE{0, 0}
     count := r.frames * SPRITE_CAP * 4
     r.vertices = gpu_buffer(g, D3D12_HEAP_TYPE_UPLOAD, count * sizeof[GlowVertex](), D3D12_RESOURCE_STATE_GENERIC_READ)
-    vmapped: *u8
+    vmapped: *void
     dx_check(r.vertices.Map(0, &none, &vmapped), "ID3D12Resource::Map (sprite vertices)")
     r.mapped = mkslice[GlowVertex](cast[*GlowVertex](vmapped), count)
     quads := alloc[u16](SPRITE_CAP * 6)
@@ -656,7 +656,7 @@ priv fn set_area(list: *ID3D12GraphicsCommandList, x: i64, y: i64, w: i64, h: i6
 }
 
 priv fn constants(list: *ID3D12GraphicsCommandList, c: PassConsts) {
-    list.SetGraphicsRoot32BitConstants(0, u32(PASS_VALUES), cast[*u8](&c), 0)
+    list.SetGraphicsRoot32BitConstants(0, u32(PASS_VALUES), &c, 0)
 }
 
 // A full-screen pass: `target` (bloom texture k) from the views of `slot`.

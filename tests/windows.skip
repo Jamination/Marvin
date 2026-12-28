@@ -21,6 +21,7 @@ sys/vk_triangle an X11 window and Vulkan surface (Linux); its prerequisite check
 sys/gpu_scene requires a Vulkan 1.3 device and a display driver, exercised separately from the Wine suite
 sys/vk_renderer needs a Vulkan driver, which Wine does not have; its prerequisite check is a Linux command (on Windows: marvin run examples/vk_renderer/offscreen.marv)
 sys/vk_present std.wayland is Linux only
+fail/linux_handles uses the Linux-only ALSA and X11 modules
 fail/extern_aggregate Windows uses the same convention for C and Marvin function values
 sys/shader_runtime requires a Vulkan 1.3 device and a display driver, exercised separately from the Wine suite
 sys/shader_batches requires a Vulkan 1.3 device, exercised separately from the Wine suite

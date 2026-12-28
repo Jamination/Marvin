@@ -1,0 +1,14 @@
+// A generic payload may be any object pointer, but handles cannot be exchanged.
+use std.vk
+use std.libc
+
+fn byte_compare(a: *u8, b: *u8) -> i32 { return 0 }
+fn main() {
+    device: *VkDevice
+    queue: *VkQueue
+    bytes: *u8
+    vkQueueWaitIdle(device)
+    vkDeviceWaitIdle(queue)
+    vkMapMemory(device, 0, 0, 64, 0, &bytes)
+    qsort(bytes, 1, 1, byte_compare)
+}

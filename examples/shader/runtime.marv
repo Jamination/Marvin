@@ -53,8 +53,8 @@ fn check_material(watch: bool) -> i64 {
     defer { buffer_destroy(g, &tint) }
     colour := vec4(0.5, 1.0, 0.75, 1.0)
     matrix := mat4_identity()
-    memcopy(camera.mapped, cast[*u8](&matrix), 64)
-    memcopy(tint.mapped, cast[*u8](&colour), 16)
+    memcopy(camera.mapped, &matrix, 64)
+    memcopy(tint.mapped, &colour, 16)
     img := image_new(2, 2, 4)
     img.pix = []u8{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 0}
     texture, err := texture_load(g, r.pool, png_encode(img))
@@ -193,8 +193,8 @@ fn check_filtered() -> i64 {
     defer { buffer_destroy(&r.gpu, &light) }
     params := buffer_create(&r.gpu, 16, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, HOST_FLAGS)
     defer { buffer_destroy(&r.gpu, &params) }
-    memcopy(light.mapped, cast[*u8](&matrix), 64)
-    memcopy(params.mapped, cast[*u8](&config), 16)
+    memcopy(light.mapped, &matrix, 64)
+    memcopy(params.mapped, &config, 16)
     assert (gpu_shadow_draw(&shadow, &mesh, []GpuRange{GpuRange{3, 3}}, matrix))
     assert (gpu_scene_bind(r, []GpuResource{gpu_uniform(&light), gpu_shadow(&shadow), gpu_uniform(&params)}))
     pixels := alloc[u8](16 * 8 * 4)

@@ -190,7 +190,7 @@ priv fn upload_texture(g: *Gpu, subs: []Image, layers: i64, mips: i64) -> *ID3D1
     total: u64
     g.device.GetCopyableFootprints(&desc, 0, u32(n), 0, ptr(layouts), nil, nil, &total)
     staging := gpu_buffer(g, D3D12_HEAP_TYPE_UPLOAD, i64(total), D3D12_RESOURCE_STATE_GENERIC_READ)
-    mapped: *u8
+    mapped: *void
     none := D3D12_RANGE{0, 0}
     gpu_check(g, staging.Map(0, &none, &mapped), "ID3D12Resource::Map (staging)")
     mem := mkslice[u8](mapped, i64(total))
@@ -286,7 +286,7 @@ priv fn renderer_setup(r: *Renderer) -> str {
     if !g.warp {
         // 4x MSAA if the format allows it (every Direct3D 12 device should)
         q := D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS{Format: SCENE_FORMAT, SampleCount: 4}
-        hr := g.device.CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, cast[*u8](&q),
+        hr := g.device.CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &q,
             u32(sizeof[D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS]()))
         r.samples = if SUCCEEDED(hr) && q.NumQualityLevels > 0 { 4 } else { 1 }
     } else {
@@ -412,11 +412,11 @@ priv fn renderer_setup(r: *Renderer) -> str {
     // per-frame memory, mapped once: the frame's constants and its effect quads
     none := D3D12_RANGE{0, 0}
     r.frame_cb = gpu_buffer(g, D3D12_HEAP_TYPE_UPLOAD, MAX_FRAMES * FRAME_CB, D3D12_RESOURCE_STATE_GENERIC_READ)
-    cb: *u8
+    cb: *void
     gpu_check(g, r.frame_cb.Map(0, &none, &cb), "ID3D12Resource::Map (frame constants)")
     r.frame_mem = mkslice[u8](cb, MAX_FRAMES * FRAME_CB)
     r.fx_buffer = gpu_buffer(g, D3D12_HEAP_TYPE_UPLOAD, MAX_FRAMES * FX_QUADS * 6 * sizeof[FxVertex](), D3D12_RESOURCE_STATE_GENERIC_READ)
-    fxm: *u8
+    fxm: *void
     gpu_check(g, r.fx_buffer.Map(0, &none, &fxm), "ID3D12Resource::Map (effects)")
     r.fx_mem = mkslice[FxVertex](cast[*FxVertex](fxm), MAX_FRAMES * FX_QUADS * 6)
 
@@ -736,7 +736,7 @@ priv fn lantern_frame(g: *Game, cam: mat4) -> mat4 {
 // ---- the frame -------------------------------------------------------------------------------
 
 priv fn draw(list: *ID3D12GraphicsCommandList, c: *DrawConsts, m: Mesh) {
-    list.SetGraphicsRoot32BitConstants(0, DRAW_VALUES, cast[*u8](c), 0)
+    list.SetGraphicsRoot32BitConstants(0, DRAW_VALUES, c, 0)
     list.DrawInstanced(u32(m.count), 1, u32(m.first), 0)
 }
 
@@ -817,7 +817,7 @@ priv fn post(r: *Renderer, pso: *ID3D12PipelineState, src_slot: i64, dst: i64, w
     list.RSSetScissorRects(1, &scissor)
     list.SetPipelineState(pso)
     list.SetGraphicsRootSignature(r.post_root)
-    list.SetGraphicsRoot32BitConstants(0, POST_VALUES, cast[*u8](&k), 0)
+    list.SetGraphicsRoot32BitConstants(0, POST_VALUES, &k, 0)
     list.SetGraphicsRootDescriptorTable(1, srv_gpu(r, src_slot))
     list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST)
     list.DrawInstanced(3, 1, 0, 0)

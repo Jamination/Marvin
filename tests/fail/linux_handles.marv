@@ -1,0 +1,9 @@
+use std.alsa
+use std.x11
+
+fn main() {
+    hw: *snd_pcm_hw_params_t
+    visual: *XVisual
+    snd_pcm_close(hw)
+    XCloseDisplay(visual)
+}

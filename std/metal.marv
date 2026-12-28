@@ -75,7 +75,7 @@ inline fn msg_id_u[O, R](obj: *O, s: *u8, a: u64) -> *R { cast[*R](cast[fn(*u8, 
 // Sends `id (NSUInteger, NSUInteger)`.
 inline fn msg_id_uu[O, R](obj: *O, s: *u8, a: u64, b: u64) -> *R { cast[*R](cast[fn(*u8, *u8, u64, u64) -> *u8](objc_msgSend)(cast[*u8](obj), s, a, b)) }
 // Sends `id (pointer, NSUInteger, NSUInteger)`.
-inline fn msg_id_puu[O, A, R](obj: *O, s: *u8, a: *A, b: u64, c: u64) -> *R { cast[*R](cast[fn(*u8, *u8, *u8, u64, u64) -> *u8](objc_msgSend)(cast[*u8](obj), s, cast[*u8](a), b, c)) }
+inline fn msg_id_puu[O, R](obj: *O, s: *u8, a: *void, b: u64, c: u64) -> *R { cast[*R](cast[fn(*u8, *u8, *void, u64, u64) -> *u8](objc_msgSend)(cast[*u8](obj), s, a, b, c)) }
 // Sends `id (NSUInteger, NSUInteger, NSUInteger, BOOL)`.
 inline fn msg_id_uuub[O, R](obj: *O, s: *u8, a: u64, b: u64, c: u64, d: bool) -> *R { cast[*R](cast[fn(*u8, *u8, u64, u64, u64, bool) -> *u8](objc_msgSend)(cast[*u8](obj), s, a, b, c, d)) }
 // Sends `id (NSUInteger, id, id, BOOL)`.
@@ -91,9 +91,9 @@ inline fn msg_void_pp[O, A, B](obj: *O, s: *u8, a: *A, b: *B) { cast[fn(*u8, *u8
 // Sends `void (id, NSUInteger)`.
 inline fn msg_void_pu[O, A](obj: *O, s: *u8, a: *A, b: u64) { cast[fn(*u8, *u8, *u8, u64)](objc_msgSend)(cast[*u8](obj), s, cast[*u8](a), b) }
 // Sends `void (id, NSUInteger, NSUInteger)`.
-inline fn msg_void_puu[O, A](obj: *O, s: *u8, a: *A, b: u64, c: u64) { cast[fn(*u8, *u8, *u8, u64, u64)](objc_msgSend)(cast[*u8](obj), s, cast[*u8](a), b, c) }
+inline fn msg_void_puu[O](obj: *O, s: *u8, a: *void, b: u64, c: u64) { cast[fn(*u8, *u8, *void, u64, u64)](objc_msgSend)(cast[*u8](obj), s, a, b, c) }
 // Sends `void (pointer, NSUInteger, pointer, NSUInteger)`.
-inline fn msg_void_pupu[O, A, B](obj: *O, s: *u8, a: *A, b: u64, c: *B, d: u64) { cast[fn(*u8, *u8, *u8, u64, *u8, u64)](objc_msgSend)(cast[*u8](obj), s, cast[*u8](a), b, cast[*u8](c), d) }
+inline fn msg_void_pupu[O](obj: *O, s: *u8, a: *void, b: u64, c: *void, d: u64) { cast[fn(*u8, *u8, *void, u64, *void, u64)](objc_msgSend)(cast[*u8](obj), s, a, b, c, d) }
 // Sends `void (id, NSUInteger, id, NSUInteger, NSUInteger)`.
 inline fn msg_void_pupuu[O, A, B](obj: *O, s: *u8, a: *A, b: u64, c: *B, d: u64, e: u64) { cast[fn(*u8, *u8, *u8, u64, *u8, u64, u64)](objc_msgSend)(cast[*u8](obj), s, cast[*u8](a), b, cast[*u8](c), d, e) }
 // Sends `void (id, NSUInteger, NSUInteger, pointer, pointer, id, NSUInteger, NSUInteger, pointer)`.
@@ -700,7 +700,7 @@ fn mtl_new_buffer_with_length(device: *MTLDevice, length: u64, options: u64) -> 
 }
 
 // A buffer initialised with a copy of `length` bytes.
-fn mtl_new_buffer_with_bytes(device: *MTLDevice, bytes: *u8, length: u64, options: u64) -> *MTLBuffer {
+fn mtl_new_buffer_with_bytes(device: *MTLDevice, bytes: *void, length: u64, options: u64) -> *MTLBuffer {
     msg_id_puu(device, sel(&sel_newBufferWithBytes_length_options_, "newBufferWithBytes:length:options:"), bytes, length, options)
 }
 
@@ -760,7 +760,7 @@ sel_length: *u8
 sel_didModifyRange_: *u8
 
 // The buffer's memory (shared and managed storage modes; nil for private).
-fn mtl_contents(buffer: *MTLBuffer) -> *u8 { msg_id(buffer, sel(&sel_contents, "contents")) }
+fn mtl_contents(buffer: *MTLBuffer) -> *void { cast[fn(*MTLBuffer, *u8) -> *void](objc_msgSend)(buffer, sel(&sel_contents, "contents")) }
 
 // Size of the buffer in bytes.
 fn mtl_length(buffer: *MTLBuffer) -> u64 { msg_u64(buffer, sel(&sel_length, "length")) }
@@ -832,12 +832,12 @@ fn mtl_height(texture: *MTLTexture) -> u64 { msg_u64(texture, sel(&sel_height, "
 fn mtl_pixel_format(texture: *MTLTexture) -> u64 { msg_u64(texture, sel(&sel_pixelFormat, "pixelFormat")) }
 
 // Copies pixels from memory into a region of one mip level (slice 0).
-fn mtl_replace_region(texture: *MTLTexture, region: MTLRegion, level: u64, bytes: *u8, bytes_per_row: u64) {
+fn mtl_replace_region(texture: *MTLTexture, region: MTLRegion, level: u64, bytes: *void, bytes_per_row: u64) {
     msg_void_pupu(texture, sel(&sel_replaceRegion_mipmapLevel_withBytes_bytesPerRow_, "replaceRegion:mipmapLevel:withBytes:bytesPerRow:"), &region, level, bytes, bytes_per_row)
 }
 
 // Copies a region of one mip level (slice 0) into memory.
-fn mtl_get_bytes(texture: *MTLTexture, bytes: *u8, bytes_per_row: u64, region: MTLRegion, level: u64) {
+fn mtl_get_bytes(texture: *MTLTexture, bytes: *void, bytes_per_row: u64, region: MTLRegion, level: u64) {
     msg_void_pupu(texture, sel(&sel_getBytes_bytesPerRow_fromRegion_mipmapLevel_, "getBytes:bytesPerRow:fromRegion:mipmapLevel:"), bytes, bytes_per_row, &region, level)
 }
 
@@ -1222,7 +1222,7 @@ fn mtl_set_vertex_buffer_offset(encoder: *MTLRenderCommandEncoder, offset: u64, 
 }
 
 // Copies up to 4 KB of data (uniforms) into a temporary buffer bound to vertex-stage slot `index`.
-fn mtl_set_vertex_bytes(encoder: *MTLRenderCommandEncoder, bytes: *u8, length: u64, index: u64) {
+fn mtl_set_vertex_bytes(encoder: *MTLRenderCommandEncoder, bytes: *void, length: u64, index: u64) {
     msg_void_puu(encoder, sel(&sel_setVertexBytes_length_atIndex_, "setVertexBytes:length:atIndex:"), bytes, length, index)
 }
 
@@ -1238,7 +1238,7 @@ fn mtl_set_fragment_buffer(encoder: *MTLRenderCommandEncoder, buffer: *MTLBuffer
 }
 
 // Copies up to 4 KB of data (uniforms) into a temporary buffer bound to fragment-stage slot `index`.
-fn mtl_set_fragment_bytes(encoder: *MTLRenderCommandEncoder, bytes: *u8, length: u64, index: u64) {
+fn mtl_set_fragment_bytes(encoder: *MTLRenderCommandEncoder, bytes: *void, length: u64, index: u64) {
     msg_void_puu(encoder, sel(&sel_setFragmentBytes_length_atIndex_, "setFragmentBytes:length:atIndex:"), bytes, length, index)
 }
 
@@ -1309,7 +1309,7 @@ fn mtl_set_buffer(encoder: *MTLComputeCommandEncoder, buffer: *MTLBuffer, offset
 fn mtl_set_texture(encoder: *MTLComputeCommandEncoder, texture: *MTLTexture, index: u64) { msg_void_pu(encoder, sel(&sel_setTexture_atIndex_, "setTexture:atIndex:"), texture, index) }
 
 // Copies up to 4 KB of data into a temporary buffer bound to buffer slot `index` of the kernel.
-fn mtl_set_bytes(encoder: *MTLComputeCommandEncoder, bytes: *u8, length: u64, index: u64) { msg_void_puu(encoder, sel(&sel_setBytes_length_atIndex_, "setBytes:length:atIndex:"), bytes, length, index) }
+fn mtl_set_bytes(encoder: *MTLComputeCommandEncoder, bytes: *void, length: u64, index: u64) { msg_void_puu(encoder, sel(&sel_setBytes_length_atIndex_, "setBytes:length:atIndex:"), bytes, length, index) }
 
 // Runs the kernel on a grid of thread groups, each of `threads_per_group` threads.
 fn mtl_dispatch_threadgroups(encoder: *MTLComputeCommandEncoder, groups: MTLSize, threads_per_group: MTLSize) {

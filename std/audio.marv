@@ -244,11 +244,11 @@ struct VoiceId {
 // voice's window of read-ahead frames (at least 2 frames, typically 1024 or more; Ogg streams
 // bring their own); the mixer calls read and rewind from `mix`, so they must not allocate.
 struct AudioStream {
-    ctx: *u8
+    ctx: *void
     rate: i64
     channels: i64
-    read: fn(*u8, []f32, i64) -> i64
-    rewind: fn(*u8) -> bool
+    read: fn(*void, []f32, i64) -> i64
+    rewind: fn(*void) -> bool
     buf: []f32
 }
 
@@ -631,7 +631,6 @@ struct AudioDevice {
 fn audio_open(rate: i64, channels: i64) -> (*AudioDevice, bool) {
     audio_open("default", rate, channels, 50)
 }
-
 
 // Ogg Vorbis decoding (pure Marvin)
 use std.audio_vorbis

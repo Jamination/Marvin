@@ -2,9 +2,9 @@
 // flips and swapped channels. Resize to test both directions of letterboxing.
 use std.gfx
 
-extern "libX11.so.6" fn XGetImage(d: *u8, id: u64, x: i32, y: i32, width: u32, height: u32, mask: u64, format: i32) -> *u8
-extern "libX11.so.6" fn XGetPixel(image: *u8, x: i32, y: i32) -> u64
-extern "libX11.so.6" fn XDestroyImage(image: *u8) -> i32
+extern "libX11.so.6" fn XGetImage(d: *XDisplay, id: u64, x: i32, y: i32, width: u32, height: u32, mask: u64, format: i32) -> *XImage
+extern "libX11.so.6" fn XGetPixel(image: *XImage, x: i32, y: i32) -> u64
+extern "libX11.so.6" fn XDestroyImage(image: *XImage) -> i32
 
 fn sample(w: *Window, x: i32, y: i32) -> u64 {
     image := XGetImage(w.x11_display(), w.x11_window(), x, y, 1, 1, 0xffffffff, 2)

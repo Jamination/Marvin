@@ -164,11 +164,11 @@ Behaviour:
 
 ```
 struct AudioStream {
-    ctx: *u8                              // handed to read and rewind
+    ctx: *void                              // handed to read and rewind
     rate: i64
     channels: i64
-    read: fn(*u8, []f32, i64) -> i64      // read(ctx, out, n): up to n interleaved frames into out; 0 at the end
-    rewind: fn(*u8) -> bool               // back to the start (looping); false: cannot
+    read: fn(*void, []f32, i64) -> i64      // read(ctx, out, n): up to n interleaved frames into out; 0 at the end
+    rewind: fn(*void) -> bool               // back to the start (looping); false: cannot
     buf: []f32                            // the voice's read-ahead window, at least 2 frames
 }
 ```
@@ -187,7 +187,7 @@ and should be quick.
 `audio_stream(st)` makes the `AudioStream` of an `OggStream` (`buf`: 1024 frames allocated
 by `ogg_open`), and `play_stream(m, st: *OggStream, ...)` is short for
 `play_stream(m, audio_stream(st), ...)`. A program can stream its own sources the same way
-(a synthesizer, a network stream): `ctx` points at its state (`cast[*u8](p)`, back with
+(a synthesizer, a network stream): `ctx` points at its state (pass `p` directly and recover it with
 `cast[*State](ctx)`).
 
 Music in a game: the frame loop stays the same, the stream decodes about 23 ms of audio per
@@ -392,7 +392,7 @@ time, `get_*` of what was granted, `snd_pcm_hw_params_current`), the poll descri
 (`snd_pcm_poll_descriptors_count`, `snd_pcm_poll_descriptors`),
 `snd_strerror`, and the device name hints (`snd_device_name_hint`,
 `snd_device_name_get_hint`, `snd_device_name_free_hint`); constants `SND_PCM_STREAM_*`, `SND_PCM_NONBLOCK`, `SND_PCM_FORMAT_*`,
-`SND_PCM_ACCESS_RW_INTERLEAVED`, `SND_PCM_STATE_*`. Handles are `*u8`, frame counts `i64` /
+`SND_PCM_ACCESS_RW_INTERLEAVED`, `SND_PCM_STATE_*`. Handles are `*snd_pcm_t`, `*snd_pcm_hw_params_t` and `*snd_pcm_sw_params_t`. Sample buffers accept `*void`. Frame counts are `i64` /
 `u64`, results are negative `errno` values on failure. The `snd_pcm_hw_params_set_*_near` and
 `snd_pcm_hw_params_get_*` functions that libasound exports in two symbol versions are bound to
 the current API (pointer arguments, error code result), not to the pre-1.0 one that an

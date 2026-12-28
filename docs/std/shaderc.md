@@ -43,7 +43,7 @@ comments in `shaderc.h`) applies directly.
 | `int` / `uint32_t` / `size_t` / `bool` | `i32` / `u32` / `u64` / `bool` |
 | `const char*` | `*u8`: `ptr("main")` (literals are NUL-terminated), `cstr(s)`; read with `from_cstr` |
 | `shaderc_include_result` | struct of the same name and layout |
-| the include callbacks `shaderc_include_resolve_fn`, `shaderc_include_result_release_fn` | Marvin functions passed as `cast[*u8](f)` |
+| the include callbacks `shaderc_include_resolve_fn`, `shaderc_include_result_release_fn` | typed Marvin callbacks with a `*void` user argument |
 
 The source text is passed as pointer and length (`ptr(src), u64(src.len)`) and need not be
 NUL-terminated. The library allocates the results; nothing of it uses the Marvin arena. Release
@@ -134,15 +134,15 @@ The resolver is called for each `#include` with the requested name and returns a
 ```
 included: shaderc_include_result     // one global is enough when includes are not nested
 
-fn resolve(user: *u8, requested: *u8, kind: i32, requesting: *u8, depth: u64) -> *shaderc_include_result {
+fn resolve(user: *void, requested: *u8, kind: i32, requesting: *u8, depth: u64) -> *shaderc_include_result {
     name := from_cstr(requested)     // kind: shaderc_include_type_relative ("x") or _standard (<x>)
     text, _ := read_file(concat("shaders/", name))
     included = shaderc_include_result{cstr(name), u64(name.len), ptr(text), u64(text.len), nil}
     &included
 }
-fn release_include(user: *u8, result: *shaderc_include_result) {}
+fn release_include(user: *void, result: *shaderc_include_result) {}
 
-shaderc_compile_options_set_include_callbacks(options, cast[*u8](resolve), cast[*u8](release_include), nil)
+shaderc_compile_options_set_include_callbacks(options, resolve, release_include, nil)
 ```
 
 `tests/sys/shaderc.marv` compiles GLSL (checking the SPIR-V magic number `0x07230203` and the

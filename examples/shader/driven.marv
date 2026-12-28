@@ -55,8 +55,8 @@ fn main() -> i64 {
     defer { buffer_destroy(g, &extent) }
     matrix := mat4_identity()
     dims := vec4(32, 16, 0, 0)
-    memcopy(camera.mapped, cast[*u8](&matrix), 64)
-    memcopy(extent.mapped, cast[*u8](&dims), 16)
+    memcopy(camera.mapped, &matrix, 64)
+    memcopy(extent.mapped, &dims, 16)
     pixels := buffer_create(g, gpu_image_bytes(&final_image), VK_BUFFER_USAGE_TRANSFER_DST_BIT, HOST)
     defer { buffer_destroy(g, &pixels) }
     batch := gpu_batch_create(g)

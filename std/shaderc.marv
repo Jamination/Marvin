@@ -228,7 +228,7 @@ struct shaderc_include_result {
     source_name_length: u64     // size_t
     content: *u8                // const char*
     content_length: u64         // size_t
-    user_data: *u8              // void*
+    user_data: *void              // void*
 }
 
 // ---- compiler ----
@@ -263,9 +263,9 @@ extern SHADERC fn shaderc_compile_options_set_optimization_level(options: *u8, l
 // void shaderc_compile_options_set_forced_version_profile(shaderc_compile_options_t options, int version, shaderc_profile profile)
 extern SHADERC fn shaderc_compile_options_set_forced_version_profile(options: *u8, version: i32, profile: i32)
 // void shaderc_compile_options_set_include_callbacks(shaderc_compile_options_t options, shaderc_include_resolve_fn resolver, shaderc_include_result_release_fn result_releaser, void* user_data)
-//   resolver: fn(user_data: *u8, requested_source: *u8, type: i32, requesting_source: *u8, include_depth: u64) -> *shaderc_include_result
-//   result_releaser: fn(user_data: *u8, include_result: *shaderc_include_result); pass both with cast[*u8](f)
-extern SHADERC fn shaderc_compile_options_set_include_callbacks(options: *u8, resolver: *u8, result_releaser: *u8, user_data: *u8)
+//   resolver: fn(user_data: *void, requested_source: *u8, type: i32, requesting_source: *u8, include_depth: u64) -> *shaderc_include_result
+//   result_releaser: fn(user_data: *void, include_result: *shaderc_include_result)
+extern SHADERC fn shaderc_compile_options_set_include_callbacks(options: *u8, resolver: fn(*void, *u8, i32, *u8, u64) -> *shaderc_include_result, result_releaser: fn(*void, *shaderc_include_result), user_data: *void)
 // void shaderc_compile_options_set_suppress_warnings(shaderc_compile_options_t options)
 extern SHADERC fn shaderc_compile_options_set_suppress_warnings(options: *u8)
 // void shaderc_compile_options_set_target_env(shaderc_compile_options_t options, shaderc_target_env target, uint32_t version)

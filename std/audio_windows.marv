@@ -20,10 +20,10 @@
 //   "default" finds the current default device) at most every 500 ms. A device opened as
 //   "default" also follows changes of the default device (checked once a second).
 
-priv extern "ole32.dll" fn CoInitializeEx(reserved: *u8, coinit: u32) -> i32
+priv extern "ole32.dll" fn CoInitializeEx(reserved: *void, coinit: u32) -> i32
 priv extern "ole32.dll" fn CoUninitialize()
-priv extern "ole32.dll" fn CoCreateInstance(clsid: *GUID, outer: *u8, context: u32, iid: *GUID, object: **u8) -> i32
-priv extern "ole32.dll" fn CoTaskMemFree(p: *u8)
+priv extern "ole32.dll" fn CoCreateInstance(clsid: *GUID, outer: *u8, context: u32, iid: *GUID, object: **void) -> i32
+priv extern "ole32.dll" fn CoTaskMemFree(p: *void)
 priv extern "ole32.dll" fn PropVariantClear(value: *PROPVARIANT) -> i32
 priv extern "kernel32.dll" fn CreateEventW(attributes: *u8, manual_reset: i32, initial_state: i32, name: *u16) -> *u8
 priv extern "kernel32.dll" fn WaitForSingleObject(handle: *u8, milliseconds: u32) -> u32
@@ -119,7 +119,7 @@ priv struct IMMDeviceVtbl {
     QueryInterface: *u8
     AddRef: *u8
     Release: fn(*IMMDevice) -> u32
-    Activate: fn(*IMMDevice, *GUID, u32, *PROPVARIANT, **u8) -> i32
+    Activate: fn(*IMMDevice, *GUID, u32, *PROPVARIANT, **void) -> i32
     OpenPropertyStore: fn(*IMMDevice, u32, **IPropertyStore) -> i32
     GetId: fn(*IMMDevice, **u16) -> i32
 }
@@ -150,7 +150,7 @@ priv struct IAudioClientVtbl {
     Stop: fn(*IAudioClient) -> i32
     Reset: fn(*IAudioClient) -> i32
     SetEventHandle: fn(*IAudioClient, *u8) -> i32
-    GetService: fn(*IAudioClient, *GUID, **u8) -> i32
+    GetService: fn(*IAudioClient, *GUID, **void) -> i32
 }
 
 priv struct IAudioRenderClient { vt: *IAudioRenderClientVtbl }
@@ -291,7 +291,7 @@ priv fn wa_device_id(dev: *IMMDevice) -> []u16 {
     for i in 0..n {
         id[i] = p[i]
     }
-    CoTaskMemFree(cast[*u8](p))
+    CoTaskMemFree(p)
     id
 }
 
@@ -329,7 +329,7 @@ priv fn wa_com_init() -> (bool, bool) {
 
 priv fn wa_enumerator() -> *IMMDeviceEnumerator {
     e: *IMMDeviceEnumerator = nil
-    hr := CoCreateInstance(&CLSID_MMDeviceEnumerator, nil, CLSCTX_ALL, &IID_IMMDeviceEnumerator, cast[**u8](&e))
+    hr := CoCreateInstance(&CLSID_MMDeviceEnumerator, nil, CLSCTX_ALL, &IID_IMMDeviceEnumerator, cast[**void](&e))
     if hr < 0 || e == nil {
         __tls_audio_err = wa_hr("CoCreateInstance(MMDeviceEnumerator)", hr)
         return nil
@@ -418,7 +418,7 @@ priv fn wa_connect(d: *AudioDevice) -> bool {
     if o.device == nil {
         return false
     }
-    hr := o.device.vt.Activate(o.device, &IID_IAudioClient, CLSCTX_ALL, nil, cast[**u8](&o.client))
+    hr := o.device.vt.Activate(o.device, &IID_IAudioClient, CLSCTX_ALL, nil, cast[**void](&o.client))
     if hr < 0 || o.client == nil {
         o.client = nil
         __tls_audio_err = wa_hr("IMMDevice::Activate(IAudioClient)", hr)
@@ -455,12 +455,12 @@ priv fn wa_connect(d: *AudioDevice) -> bool {
     }
     if kind < 0 || rate <= 0 {
         __tls_audio_err = fmt("WASAPI: unsupported mix format (tag 0x", hex(u64(mf.wFormatTag)), ", ", mf.wBitsPerSample, " bits, ", channels, " channels, ", rate, " Hz)")
-        CoTaskMemFree(cast[*u8](mf))
+        CoTaskMemFree(mf)
         wa_disconnect(d)
         return false
     }
     hr = o.client.vt.Initialize(o.client, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, max(o.latency_ms, 0) * 10000, 0, mf, nil)
-    CoTaskMemFree(cast[*u8](mf))
+    CoTaskMemFree(mf)
     if hr < 0 {
         __tls_audio_err = wa_hr("IAudioClient::Initialize", hr)
         wa_disconnect(d)
@@ -480,7 +480,7 @@ priv fn wa_connect(d: *AudioDevice) -> bool {
         hr = o.client.vt.SetEventHandle(o.client, o.event)
     }
     if hr >= 0 {
-        hr = o.client.vt.GetService(o.client, &IID_IAudioRenderClient, cast[**u8](&o.render))
+        hr = o.client.vt.GetService(o.client, &IID_IAudioRenderClient, cast[**void](&o.render))
     }
     if hr < 0 || o.render == nil || frames == 0 {
         o.render = nil
@@ -598,7 +598,7 @@ priv fn wa_ready(d: *AudioDevice) -> bool {
             same := true
             if dev.vt.GetId(dev, &p) >= 0 && p != nil {
                 same = wa_id_eq(p, o.id)
-                CoTaskMemFree(cast[*u8](p))
+                CoTaskMemFree(p)
             }
             dev.vt.Release(dev)
             if !same {

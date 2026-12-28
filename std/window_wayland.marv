@@ -12,8 +12,8 @@
 use std.wayland
 
 // (libdl.so.2 holds these before glibc 2.34, the C library itself since)
-priv extern "libdl.so.2" fn dlopen(path: *u8, flags: i32) -> *u8
-priv extern "libdl.so.2" fn dlsym(handle: *u8, name: *u8) -> *u8
+priv extern "libdl.so.2" fn dlopen(path: *u8, flags: i32) -> *void
+priv extern "libdl.so.2" fn dlsym(handle: *void, name: *u8) -> *void
 
 priv const WL_OUTPUT_CAP = 8
 priv const WL_BUFFER_CAP = 3
@@ -216,7 +216,7 @@ priv xkb_state_loaded: i64                  // 0: not tried, 1: loaded, -1: not 
 priv cursor: CursorFns
 priv cursor_state_loaded: i64
 
-priv fn wl_sym(lib: *u8, name: *u8, missing: *bool) -> *u8 {
+priv fn wl_sym(lib: *void, name: *u8, missing: *bool) -> *void {
     p := dlsym(lib, name)
     if p == nil {
         *missing = true
@@ -382,7 +382,7 @@ struct WaylandWindow {
     broken: bool                         // the connection failed
 }
 
-priv fn wl_win(data: *u8) -> *Window { cast[*Window](data) }
+priv fn wl_win(data: *void) -> *Window { cast[*Window](data) }
 
 priv fn wl_emit(w: *Window, e: Event) {
     s := w.os.wl
@@ -483,7 +483,7 @@ priv fn wl_apply_scale(w: *Window) {
 
 // ---- event handlers ----
 
-priv fn wl_on_global(data: *u8, registry: *WlRegistry, name: u32, interface: *u8, version: u32) {
+priv fn wl_on_global(data: *void, registry: *WlRegistry, name: u32, interface: *u8, version: u32) {
     w := wl_win(data)
     s := w.os.wl
     match from_cstr(interface) {
@@ -527,7 +527,7 @@ priv fn wl_output_free(o: *WlOutput) {
 }
 
 // An output went away (a monitor unplugged).
-priv fn wl_on_global_remove(data: *u8, registry: *WlRegistry, name: u32) {
+priv fn wl_on_global_remove(data: *void, registry: *WlRegistry, name: u32) {
     s := wl_win(data).os.wl
     for i in 0..s.output_len {
         if s.outputs[i].name == name {
@@ -540,7 +540,7 @@ priv fn wl_on_global_remove(data: *u8, registry: *WlRegistry, name: u32) {
     }
 }
 
-priv fn wl_on_output_scale(data: *u8, output: *WlOutput, factor: i32) {
+priv fn wl_on_output_scale(data: *void, output: *WlOutput, factor: i32) {
     s := wl_win(data).os.wl
     for i in 0..s.output_len {
         if s.outputs[i].output == output {
@@ -550,7 +550,7 @@ priv fn wl_on_output_scale(data: *u8, output: *WlOutput, factor: i32) {
     wl_update_scale(s)
 }
 
-priv fn wl_surface_on_output(data: *u8, output: *WlOutput, entered: bool) {
+priv fn wl_surface_on_output(data: *void, output: *WlOutput, entered: bool) {
     s := wl_win(data).os.wl
     for i in 0..s.output_len {
         if s.outputs[i].output == output {
@@ -560,20 +560,20 @@ priv fn wl_surface_on_output(data: *u8, output: *WlOutput, entered: bool) {
     wl_update_scale(s)
 }
 
-priv fn wl_on_surface_enter(data: *u8, surface: *WlSurface, output: *WlOutput) { wl_surface_on_output(data, output, true) }
-priv fn wl_on_surface_leave(data: *u8, surface: *WlSurface, output: *WlOutput) { wl_surface_on_output(data, output, false) }
+priv fn wl_on_surface_enter(data: *void, surface: *WlSurface, output: *WlOutput) { wl_surface_on_output(data, output, true) }
+priv fn wl_on_surface_leave(data: *void, surface: *WlSurface, output: *WlOutput) { wl_surface_on_output(data, output, false) }
 
-priv fn wl_on_preferred_scale(data: *u8, surface: *WlSurface, factor: i32) {
+priv fn wl_on_preferred_scale(data: *void, surface: *WlSurface, factor: i32) {
     s := wl_win(data).os.wl
     s.preferred_scale = max(i64(factor), 1)
     wl_update_scale(s)
 }
 
-priv fn wl_on_ping(data: *u8, wm_base: *XdgWmBase, serial: u32) {
+priv fn wl_on_ping(data: *void, wm_base: *XdgWmBase, serial: u32) {
     xdg_wm_base_pong(wm_base, serial)
 }
 
-priv fn wl_on_toplevel_configure(data: *u8, toplevel: *XdgToplevel, width: i32, height: i32, states: *WlArray) {
+priv fn wl_on_toplevel_configure(data: *void, toplevel: *XdgToplevel, width: i32, height: i32, states: *WlArray) {
     s := wl_win(data).os.wl
     s.conf_w = i64(width)
     s.conf_h = i64(height)
@@ -588,7 +588,7 @@ priv fn wl_on_toplevel_configure(data: *u8, toplevel: *XdgToplevel, width: i32, 
 
 // The end of a configure sequence: acknowledge it and take the size and the states. The
 // buffer of the new size comes with the next commit (present, or the swapchain).
-priv fn wl_on_surface_configure(data: *u8, xdg_surface: *XdgSurface, serial: u32) {
+priv fn wl_on_surface_configure(data: *void, xdg_surface: *XdgSurface, serial: u32) {
     w := wl_win(data)
     s := w.os.wl
     xdg_surface_ack_configure(xdg_surface, serial)
@@ -618,13 +618,13 @@ priv fn wl_on_surface_configure(data: *u8, xdg_surface: *XdgSurface, serial: u32
     s.configured = true
 }
 
-priv fn wl_on_close(data: *u8, toplevel: *XdgToplevel) {
+priv fn wl_on_close(data: *void, toplevel: *XdgToplevel) {
     w := wl_win(data)
     w.closing = true
     wl_emit(w, Event{kind: EventClose})
 }
 
-priv fn wl_on_seat_capabilities(data: *u8, seat: *WlSeat, caps: u32) {
+priv fn wl_on_seat_capabilities(data: *void, seat: *WlSeat, caps: u32) {
     w := wl_win(data)
     s := w.os.wl
     if caps & WL_SEAT_CAPABILITY_POINTER != 0 && s.pointer == nil {
@@ -733,7 +733,7 @@ priv fn wl_pointer_to(w: *Window, x: i32, y: i32) {
     }
 }
 
-priv fn wl_on_pointer_enter(data: *u8, pointer: *WlPointer, serial: u32, surface: *WlSurface, x: i32, y: i32) {
+priv fn wl_on_pointer_enter(data: *void, pointer: *WlPointer, serial: u32, surface: *WlSurface, x: i32, y: i32) {
     w := wl_win(data)
     s := w.os.wl
     if surface != s.surface {
@@ -747,21 +747,21 @@ priv fn wl_on_pointer_enter(data: *u8, pointer: *WlPointer, serial: u32, surface
     wl_pointer_to(w, x, y)
 }
 
-priv fn wl_on_pointer_leave(data: *u8, pointer: *WlPointer, serial: u32, surface: *WlSurface) {
+priv fn wl_on_pointer_leave(data: *void, pointer: *WlPointer, serial: u32, surface: *WlSurface) {
     s := wl_win(data).os.wl
     if surface == s.surface {
         s.pointer_in = false
     }
 }
 
-priv fn wl_on_pointer_motion(data: *u8, pointer: *WlPointer, time: u32, x: i32, y: i32) {
+priv fn wl_on_pointer_motion(data: *void, pointer: *WlPointer, time: u32, x: i32, y: i32) {
     w := wl_win(data)
     if w.os.wl.pointer_in {
         wl_pointer_to(w, x, y)
     }
 }
 
-priv fn wl_on_pointer_button(data: *u8, pointer: *WlPointer, serial: u32, time: u32, button: u32, state: u32) {
+priv fn wl_on_pointer_button(data: *void, pointer: *WlPointer, serial: u32, time: u32, button: u32, state: u32) {
     w := wl_win(data)
     s := w.os.wl
     x := pixels_from_wl_fixed(s.pointer_x, s.scale)
@@ -795,7 +795,7 @@ priv fn wl_wheel_flush(w: *Window) {
     }
 }
 
-priv fn wl_on_pointer_axis(data: *u8, pointer: *WlPointer, time: u32, axis: u32, value: i32) {
+priv fn wl_on_pointer_axis(data: *void, pointer: *WlPointer, time: u32, axis: u32, value: i32) {
     w := wl_win(data)
     s := w.os.wl
     if axis > 1 {
@@ -807,11 +807,11 @@ priv fn wl_on_pointer_axis(data: *u8, pointer: *WlPointer, time: u32, axis: u32,
     }
 }
 
-priv fn wl_on_pointer_frame(data: *u8, pointer: *WlPointer) {
+priv fn wl_on_pointer_frame(data: *void, pointer: *WlPointer) {
     wl_wheel_flush(wl_win(data))
 }
 
-priv fn wl_on_axis_discrete(data: *u8, pointer: *WlPointer, axis: u32, discrete: i32) {
+priv fn wl_on_axis_discrete(data: *void, pointer: *WlPointer, axis: u32, discrete: i32) {
     s := wl_win(data).os.wl
     if axis <= 1 {
         s.wheel_v120[axis] += i64(discrete) * 120
@@ -819,7 +819,7 @@ priv fn wl_on_axis_discrete(data: *u8, pointer: *WlPointer, axis: u32, discrete:
     }
 }
 
-priv fn wl_on_axis_value120(data: *u8, pointer: *WlPointer, axis: u32, value120: i32) {
+priv fn wl_on_axis_value120(data: *void, pointer: *WlPointer, axis: u32, value120: i32) {
     s := wl_win(data).os.wl
     if axis <= 1 {
         s.wheel_v120[axis] += i64(value120)
@@ -829,7 +829,7 @@ priv fn wl_on_axis_value120(data: *u8, pointer: *WlPointer, axis: u32, value120:
 
 // Unaccelerated relative motion moves the virtual position of a locked pointer (counts of the
 // device, as libinput reports them; fractions accumulate).
-priv fn wl_on_relative_motion(data: *u8, relative: *ZwpRelativePointerV1, utime_hi: u32, utime_lo: u32,
+priv fn wl_on_relative_motion(data: *void, relative: *ZwpRelativePointerV1, utime_hi: u32, utime_lo: u32,
     dx: i32, dy: i32, dx_unaccel: i32, dy_unaccel: i32) {
     w := wl_win(data)
     s := w.os.wl
@@ -848,8 +848,8 @@ priv fn wl_on_relative_motion(data: *u8, relative: *ZwpRelativePointerV1, utime_
     wl_emit_motion(w, Event{kind: EventMouseMove, x: x, y: y})
 }
 
-priv fn wl_on_locked(data: *u8, locked: *ZwpLockedPointerV1) { wl_win(data).os.wl.lock_active = true }
-priv fn wl_on_unlocked(data: *u8, locked: *ZwpLockedPointerV1) { wl_win(data).os.wl.lock_active = false }
+priv fn wl_on_locked(data: *void, locked: *ZwpLockedPointerV1) { wl_win(data).os.wl.lock_active = true }
+priv fn wl_on_unlocked(data: *void, locked: *ZwpLockedPointerV1) { wl_win(data).os.wl.lock_active = false }
 
 // Locks the pointer with pointer-constraints and reads relative-pointer motion, where the
 // compositor has both protocols (else the motion of the pointer moves the virtual position).
@@ -858,7 +858,7 @@ priv fn wl_lock_start(w: *Window) {
     if s.pointer == nil || s.constraints == nil || s.relative_manager == nil || s.locked != nil {
         return
     }
-    data := cast[*u8](w)
+    data := w
     s.relative = zwp_relative_pointer_manager_v1_get_relative_pointer(s.relative_manager, s.pointer)
     zwp_relative_pointer_v1_add_listener(s.relative, &wl_relative_listener, data)
     s.locked = zwp_pointer_constraints_v1_lock_pointer(s.constraints, s.surface, s.pointer, nil,
@@ -926,7 +926,7 @@ priv fn wl_locale() -> *u8 {
     ptr("C")
 }
 
-priv fn wl_on_keymap(data: *u8, keyboard: *WlKeyboard, format: u32, fd: i32, size: u32) {
+priv fn wl_on_keymap(data: *void, keyboard: *WlKeyboard, format: u32, fd: i32, size: u32) {
     s := wl_win(data).os.wl
     if format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || s.xkb == nil {
         syscall(3, i64(fd))
@@ -1027,7 +1027,7 @@ priv fn wl_key_press(w: *Window, code: u32, repeat: bool) {
     }
 }
 
-priv fn wl_on_key(data: *u8, keyboard: *WlKeyboard, serial: u32, time: u32, key: u32, state: u32) {
+priv fn wl_on_key(data: *void, keyboard: *WlKeyboard, serial: u32, time: u32, key: u32, state: u32) {
     w := wl_win(data)
     s := w.os.wl
     if s.xkb_state == nil {
@@ -1049,7 +1049,7 @@ priv fn wl_on_key(data: *u8, keyboard: *WlKeyboard, serial: u32, time: u32, key:
     wl_emit(w, Event{kind: EventKeyUp, key: wl_key_code(s, code), mods: wl_mods(s)})
 }
 
-priv fn wl_on_modifiers(data: *u8, keyboard: *WlKeyboard, serial: u32, depressed: u32, latched: u32, locked: u32, group: u32) {
+priv fn wl_on_modifiers(data: *void, keyboard: *WlKeyboard, serial: u32, depressed: u32, latched: u32, locked: u32, group: u32) {
     s := wl_win(data).os.wl
     if s.xkb_state != nil {
         xkb.state_update_mask(s.xkb_state, depressed, latched, locked, 0, 0, group)
@@ -1057,17 +1057,17 @@ priv fn wl_on_modifiers(data: *u8, keyboard: *WlKeyboard, serial: u32, depressed
     s.mods_mask = depressed | latched | locked
 }
 
-priv fn wl_on_repeat_info(data: *u8, keyboard: *WlKeyboard, rate: i32, delay: i32) {
+priv fn wl_on_repeat_info(data: *void, keyboard: *WlKeyboard, rate: i32, delay: i32) {
     s := wl_win(data).os.wl
     s.repeat_rate = i64(rate)
     s.repeat_delay = i64(delay)
 }
 
-priv fn wl_on_keyboard_enter(data: *u8, keyboard: *WlKeyboard, serial: u32, surface: *WlSurface, keys: *WlArray) {
+priv fn wl_on_keyboard_enter(data: *void, keyboard: *WlKeyboard, serial: u32, surface: *WlSurface, keys: *WlArray) {
     wl_emit(wl_win(data), Event{kind: EventFocus})
 }
 
-priv fn wl_on_keyboard_leave(data: *u8, keyboard: *WlKeyboard, serial: u32, surface: *WlSurface) {
+priv fn wl_on_keyboard_leave(data: *void, keyboard: *WlKeyboard, serial: u32, surface: *WlSurface) {
     w := wl_win(data)
     s := w.os.wl
     s.repeat_key = 0
@@ -1077,7 +1077,7 @@ priv fn wl_on_keyboard_leave(data: *u8, keyboard: *WlKeyboard, serial: u32, surf
     wl_emit(w, Event{kind: EventUnfocus})
 }
 
-priv fn wl_on_buffer_release(data: *u8, buffer: *WlBuffer) {
+priv fn wl_on_buffer_release(data: *void, buffer: *WlBuffer) {
     cast[*WaylandBuffer](data).busy = false
 }
 
@@ -1155,7 +1155,7 @@ priv fn wl_buffer_make(s: *WaylandWindow, b: *WaylandBuffer, width: i64, height:
     b.width = width
     b.height = height
     b.busy = false
-    wl_buffer_add_listener(b.buffer, &wl_buffer_listener, cast[*u8](b))
+    wl_buffer_add_listener(b.buffer, &wl_buffer_listener, b)
     true
 }
 
@@ -1305,7 +1305,7 @@ fn wayland_window_open(d: WindowDesc, name: str) -> (*Window, bool) {
     s := new[WaylandWindow]()
     w.os.wl = s
     s.display = display
-    data := cast[*u8](w)
+    data := w
     s.xkb = xkb.context_new(XKB_CONTEXT_NO_FLAGS)
     s.registry = wl_display_get_registry(display)
     wl_registry_add_listener(s.registry, &wl_registry_listener, data)

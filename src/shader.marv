@@ -88,7 +88,7 @@ priv fn debug_string(s: *Shader, code: u32, args: []u32, text: str) {
     s.debug.extend(args)
     start := s.debug.len
     s.debug.resize(start + count, 0)
-    memcopy(cast[*u8](&s.debug[start]), ptr(text), len(text))
+    memcopy(&s.debug[start], ptr(text), len(text))
 }
 
 priv fn debug_source(s: *Shader, path: str, text: str) {

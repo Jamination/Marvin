@@ -28,7 +28,7 @@ priv const FIRST_SLIP = 480       // when the pilot first grows careless (8 s)
 priv const SLIP_GAP = 280         // and again this long after each hit
 
 priv extern "kernel32.dll" fn CreateFileA(name: *u8, access: u32, share: u32, security: *u8, disposition: u32, flags: u32, template: *u8) -> *u8
-priv extern "kernel32.dll" fn WriteFile(file: *u8, data: *u8, size: u32, written: *u32, overlapped: *u8) -> i32
+priv extern "kernel32.dll" fn WriteFile(file: *u8, data: *void, size: u32, written: *u32, overlapped: *u8) -> i32
 priv const GENERIC_WRITE: u32 = 0x40000000
 priv const CREATE_ALWAYS: u32 = 2
 

@@ -106,9 +106,9 @@ struct RudpConfig {
     // handshake, a new address). A negative result drops the datagram (counted in
     // stats.seal_failed / stats.open_failed). Both or neither are set; they must not call
     // functions of std.rudp.
-    seal: fn(*u8, Addr, *RudpPeer, []u8, []u8) -> i64
-    open: fn(*u8, Addr, *RudpPeer, []u8, []u8) -> i64
-    transform_ctx: *u8      // their first argument
+    seal: fn(*void, Addr, *RudpPeer, []u8, []u8) -> i64
+    open: fn(*void, Addr, *RudpPeer, []u8, []u8) -> i64
+    transform_ctx: *void      // their first argument
     overhead: i64           // the most bytes seal adds: rudp's own datagrams are at most mtu - overhead
 }
 

@@ -106,7 +106,7 @@ fn make_vertices(a: *App) {
         Vertex{pos: vec2(-0.6, -0.6), color: vec3(0.0, 1.0, 0.0)},
         Vertex{pos: vec2(0.6, -0.6), color: vec3(0.0, 0.0, 1.0)},
     }
-    a.vertices = a.device.mtl_new_buffer_with_bytes(cast[*u8](ptr(tri)), u64(sizeof[Vertex]() * 3), MTLResourceStorageModeShared)
+    a.vertices = a.device.mtl_new_buffer_with_bytes(ptr(tri), u64(sizeof[Vertex]() * 3), MTLResourceStorageModeShared)
     a.vertices.mtl_set_label("triangle vertices")
 }
 

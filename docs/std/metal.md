@@ -4,6 +4,10 @@
 API (`mtl_`), `CAMetalLayer` (`ca_`), the AppKit pieces needed to open a window and pump
 events (`ns_`), and the runtime itself (`objc_`, `sel`, the `msg_*` family).
 
+Buffer uploads, texture transfers and encoder data accept `*void`. Pass the address of
+a typed value directly. `mtl_contents(buffer)` returns `*void`. Check for `nil` before
+using `cast[*T](p)` or `mkslice[T](p, count)` with the buffer's actual element type.
+
 **Status: builds for macOS, never run.** `marvin build --target macos` (experimental, arm64)
 makes a Mach-O executable that links AppKit, QuartzCore, Metal and libobjc; for the other
 targets `marvin build` stops with "`NSApplicationLoad` is imported from

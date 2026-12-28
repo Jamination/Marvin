@@ -464,7 +464,7 @@ fn ui_new(g: *Gpu, format: i32, capacity: i64, frames: i64) -> (Ui, str) {
     if FAILED(hr) { return (u, hresult_text("CreateGraphicsPipelineState (ui)", hr)) }
 
     u.vertices = gpu_buffer(g, D3D12_HEAP_TYPE_UPLOAD, frames * capacity * 6 * sizeof[UiVertex](), D3D12_RESOURCE_STATE_GENERIC_READ)
-    mapped: *u8
+    mapped: *void
     none := D3D12_RANGE{0, 0}
     gpu_check(g, u.vertices.Map(0, &none, &mapped), "ID3D12Resource::Map (ui vertices)")
     u.mapped = mkslice[UiVertex](cast[*UiVertex](mapped), frames * capacity * 6)
@@ -596,7 +596,7 @@ fn ui_draw(u: *Ui, list: *ID3D12GraphicsCommandList, atlas: D3D12_GPU_DESCRIPTOR
     list.SetPipelineState(u.pipeline)
     list.SetGraphicsRootSignature(u.root)
     scale := [2]f32{u.scale.x, u.scale.y}
-    list.SetGraphicsRoot32BitConstants(0, 2, cast[*u8](ptr(scale)), 0)
+    list.SetGraphicsRoot32BitConstants(0, 2, ptr(scale), 0)
     list.SetGraphicsRootDescriptorTable(1, atlas)
     list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST)
     stride := sizeof[UiVertex]()

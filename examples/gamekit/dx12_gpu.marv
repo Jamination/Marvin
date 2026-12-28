@@ -260,7 +260,7 @@ fn gpu_buffer(g: *Gpu, heap: i32, size: i64, state: u32) -> *ID3D12Resource {
 // An upload-heap buffer holding a copy of `data` (vertices, indices, constants).
 fn gpu_upload(g: *Gpu, data: []u8) -> *ID3D12Resource {
     buffer := gpu_buffer(g, D3D12_HEAP_TYPE_UPLOAD, max(len(data), 1), D3D12_RESOURCE_STATE_GENERIC_READ)
-    mapped: *u8
+    mapped: *void
     none := D3D12_RANGE{0, 0}
     dx_check(buffer.Map(0, &none, &mapped), "ID3D12Resource::Map")
     memcopy(mapped, ptr(data), len(data))
@@ -417,7 +417,7 @@ fn sprites_new(g: *Gpu, format: i32, capacity: i64, frames: i64, width: i64, hei
     total: u64
     g.device.GetCopyableFootprints(&tex_desc, 0, 1, 0, &footprint, nil, nil, &total)
     staging := gpu_buffer(g, D3D12_HEAP_TYPE_UPLOAD, i64(total), D3D12_RESOURCE_STATE_GENERIC_READ)
-    mapped: *u8
+    mapped: *void
     none := D3D12_RANGE{0, 0}
     dx_check(staging.Map(0, &none, &mapped), "ID3D12Resource::Map (atlas)")
     pitch := i64(footprint.Footprint.RowPitch)
@@ -445,7 +445,7 @@ fn sprites_new(g: *Gpu, format: i32, capacity: i64, frames: i64, width: i64, hei
     g.device.CreateShaderResourceView(s.atlas, &view, s.heap.GetCPUDescriptorHandleForHeapStart())
 
     s.vertices = gpu_buffer(g, D3D12_HEAP_TYPE_UPLOAD, frames * capacity * 6 * sizeof[SpriteVertex](), D3D12_RESOURCE_STATE_GENERIC_READ)
-    vmapped: *u8
+    vmapped: *void
     dx_check(s.vertices.Map(0, &none, &vmapped), "ID3D12Resource::Map (sprite vertices)")
     s.mapped = mkslice[SpriteVertex](cast[*SpriteVertex](vmapped), frames * capacity * 6)
     (s, "")
@@ -505,7 +505,7 @@ fn sprites_draw(s: *Sprites, list: *ID3D12GraphicsCommandList) {
     heaps := [1]*ID3D12DescriptorHeap{s.heap}
     list.SetDescriptorHeaps(1, ptr(heaps))
     scale := [2]f32{s.scale.x, s.scale.y}
-    list.SetGraphicsRoot32BitConstants(0, 2, cast[*u8](ptr(scale)), 0)
+    list.SetGraphicsRoot32BitConstants(0, 2, ptr(scale), 0)
     list.SetGraphicsRootDescriptorTable(1, s.heap.GetGPUDescriptorHandleForHeapStart())
     list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST)
     stride := sizeof[SpriteVertex]()
@@ -567,7 +567,7 @@ fn gpu_readback(g: *Gpu, list: *ID3D12GraphicsCommandList, texture: *ID3D12Resou
 // multiple of 256 (480 x 270), and Map fails with E_INVALIDARG.
 fn readback_pixels(r: *Readback) -> []u8 {
     out := alloc[u8](r.width * r.height * 4)
-    mapped: *u8
+    mapped: *void
     whole := D3D12_RANGE{0, u64(r.size)}
     dx_check(r.buffer.Map(0, &whole, &mapped), "ID3D12Resource::Map (readback)")
     rows := mkslice[u8](mapped, r.size)

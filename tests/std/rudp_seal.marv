@@ -26,7 +26,7 @@ fn tag(key: u8, d: []u8) -> u32 {
     return x
 }
 
-fn toy_seal(ctx: *u8, to: Addr, p: *RudpPeer, plain: []u8, out: []u8) -> i64 {
+fn toy_seal(ctx: *void, to: Addr, p: *RudpPeer, plain: []u8, out: []u8) -> i64 {
     t := cast[*Toy](ctx)
     n := len(plain)
     if n + 4 > len(out) {
@@ -46,7 +46,7 @@ fn toy_seal(ctx: *u8, to: Addr, p: *RudpPeer, plain: []u8, out: []u8) -> i64 {
     return n + 4
 }
 
-fn toy_open(ctx: *u8, from: Addr, p: *RudpPeer, wire: []u8, out: []u8) -> i64 {
+fn toy_open(ctx: *void, from: Addr, p: *RudpPeer, wire: []u8, out: []u8) -> i64 {
     t := cast[*Toy](ctx)
     if len(wire) < 4 {
         return -1
@@ -94,7 +94,7 @@ fn sealed_cfg(t: *Toy, mtu: i64) -> RudpConfig {
     c.mtu = mtu
     c.seal = toy_seal
     c.open = toy_open
-    c.transform_ctx = cast[*u8](t)
+    c.transform_ctx = t
     c.overhead = 4
     return c
 }

@@ -1,5 +1,5 @@
 // std.x11: raw Xlib bindings (libX11.so.6) for 64-bit Linux. Names, arguments and constants
-// follow <X11/Xlib.h>: Display*, GC, Visual*, XIM, XIC and XImage* are `*u8`; Window, Pixmap,
+// follow <X11/Xlib.h>: Display*, GC, Visual*, XIM, XIC and XImage* have distinct types; Window, Pixmap,
 // Cursor, Atom, KeySym and Time are `u64`; Bool / Status / int are `i32`.
 // std.window builds the portable window API on top of this.
 
@@ -158,7 +158,7 @@ fn x_event_property_atom(e: *XEvent) -> u64 { e.data[5] }
 // and, between XGetEventData and XFreeEventData, the extension's event structure.
 fn x_event_cookie_extension(e: *XEvent) -> i32 { x_event_i32(e, 32) }
 fn x_event_cookie_evtype(e: *XEvent) -> i32 { x_event_i32(e, 36) }
-fn x_event_cookie_data(e: *XEvent) -> *u8 { cast[*u8](e.data[6]) }
+fn x_event_cookie_data(e: *XEvent) -> *void { cast[*void](e.data[6]) }
 
 // Fills `e` as a format-32 ClientMessage for `window` with five data longs.
 fn x_client_message(e: *XEvent, window: u64, message_type: u64, d0: u64, d1: u64, d2: u64, d3: u64, d4: u64) {
@@ -175,74 +175,81 @@ fn x_client_message(e: *XEvent, window: u64, message_type: u64, d0: u64, d1: u64
 }
 
 // Visual.red_mask of a Visual* (0xFF0000 on the usual BGRX true-color visuals).
-fn x_visual_red_mask(visual: *u8) -> u64 { cast[*u64](visual)[3] }
+fn x_visual_red_mask(visual: *XVisual) -> u64 { cast[*u64](visual)[3] }
 
 // Visual.class of a Visual* (X_TRUE_COLOR, ...).
-fn x_visual_class(visual: *u8) -> i64 { i64(cast[*i32](visual)[4]) }
+fn x_visual_class(visual: *XVisual) -> i64 { i64(cast[*i32](visual)[4]) }
 
 // ---- functions ----
 
-extern "libX11.so.6" fn XOpenDisplay(name: *u8) -> *u8
-extern "libX11.so.6" fn XCloseDisplay(dpy: *u8) -> i32
-extern "libX11.so.6" fn XDefaultScreen(dpy: *u8) -> i32
-extern "libX11.so.6" fn XRootWindow(dpy: *u8, screen: i32) -> u64
-extern "libX11.so.6" fn XDefaultVisual(dpy: *u8, screen: i32) -> *u8
-extern "libX11.so.6" fn XDefaultDepth(dpy: *u8, screen: i32) -> i32
-extern "libX11.so.6" fn XDisplayWidth(dpy: *u8, screen: i32) -> i32
-extern "libX11.so.6" fn XDisplayHeight(dpy: *u8, screen: i32) -> i32
-extern "libX11.so.6" fn XConnectionNumber(dpy: *u8) -> i32
-extern "libX11.so.6" fn XCreateSimpleWindow(dpy: *u8, parent: u64, x: i32, y: i32, w: u32, h: u32, border_width: u32, border: u64, background: u64) -> u64
-extern "libX11.so.6" fn XDestroyWindow(dpy: *u8, win: u64) -> i32
-extern "libX11.so.6" fn XMapWindow(dpy: *u8, win: u64) -> i32
-extern "libX11.so.6" fn XUnmapWindow(dpy: *u8, win: u64) -> i32
-extern "libX11.so.6" fn XResizeWindow(dpy: *u8, win: u64, w: u32, h: u32) -> i32
-extern "libX11.so.6" fn XMoveWindow(dpy: *u8, win: u64, x: i32, y: i32) -> i32
-extern "libX11.so.6" fn XStoreName(dpy: *u8, win: u64, name: *u8) -> i32
-extern "libX11.so.6" fn XSelectInput(dpy: *u8, win: u64, mask: i64) -> i32
-extern "libX11.so.6" fn XInternAtom(dpy: *u8, name: *u8, only_if_exists: i32) -> u64
-extern "libX11.so.6" fn XSetWMProtocols(dpy: *u8, win: u64, protocols: *u64, count: i32) -> i32
-extern "libX11.so.6" fn XSetWMNormalHints(dpy: *u8, win: u64, hints: *XSizeHints)
-extern "libX11.so.6" fn XChangeProperty(dpy: *u8, win: u64, property: u64, kind: u64, format: i32, mode: i32, data: *u8, nelements: i32) -> i32
+struct XDisplay {}
+struct XGC {}
+struct XVisual {}
+struct XIM {}
+struct XIC {}
+struct XImage {}
+
+extern "libX11.so.6" fn XOpenDisplay(name: *u8) -> *XDisplay
+extern "libX11.so.6" fn XCloseDisplay(dpy: *XDisplay) -> i32
+extern "libX11.so.6" fn XDefaultScreen(dpy: *XDisplay) -> i32
+extern "libX11.so.6" fn XRootWindow(dpy: *XDisplay, screen: i32) -> u64
+extern "libX11.so.6" fn XDefaultVisual(dpy: *XDisplay, screen: i32) -> *XVisual
+extern "libX11.so.6" fn XDefaultDepth(dpy: *XDisplay, screen: i32) -> i32
+extern "libX11.so.6" fn XDisplayWidth(dpy: *XDisplay, screen: i32) -> i32
+extern "libX11.so.6" fn XDisplayHeight(dpy: *XDisplay, screen: i32) -> i32
+extern "libX11.so.6" fn XConnectionNumber(dpy: *XDisplay) -> i32
+extern "libX11.so.6" fn XCreateSimpleWindow(dpy: *XDisplay, parent: u64, x: i32, y: i32, w: u32, h: u32, border_width: u32, border: u64, background: u64) -> u64
+extern "libX11.so.6" fn XDestroyWindow(dpy: *XDisplay, win: u64) -> i32
+extern "libX11.so.6" fn XMapWindow(dpy: *XDisplay, win: u64) -> i32
+extern "libX11.so.6" fn XUnmapWindow(dpy: *XDisplay, win: u64) -> i32
+extern "libX11.so.6" fn XResizeWindow(dpy: *XDisplay, win: u64, w: u32, h: u32) -> i32
+extern "libX11.so.6" fn XMoveWindow(dpy: *XDisplay, win: u64, x: i32, y: i32) -> i32
+extern "libX11.so.6" fn XStoreName(dpy: *XDisplay, win: u64, name: *u8) -> i32
+extern "libX11.so.6" fn XSelectInput(dpy: *XDisplay, win: u64, mask: i64) -> i32
+extern "libX11.so.6" fn XInternAtom(dpy: *XDisplay, name: *u8, only_if_exists: i32) -> u64
+extern "libX11.so.6" fn XSetWMProtocols(dpy: *XDisplay, win: u64, protocols: *u64, count: i32) -> i32
+extern "libX11.so.6" fn XSetWMNormalHints(dpy: *XDisplay, win: u64, hints: *XSizeHints)
+extern "libX11.so.6" fn XChangeProperty(dpy: *XDisplay, win: u64, property: u64, kind: u64, format: i32, mode: i32, data: *u8, nelements: i32) -> i32
 // The data of a format-32 property is an array of C `long` (8 bytes each); free it with XFree.
-extern "libX11.so.6" fn XGetWindowProperty(dpy: *u8, win: u64, property: u64, long_offset: i64, long_length: i64, delete: i32, req_type: u64, actual_type: *u64, actual_format: *i32, nitems: *u64, bytes_after: *u64, prop: **u8) -> i32
-extern "libX11.so.6" fn XSendEvent(dpy: *u8, win: u64, propagate: i32, mask: i64, event: *XEvent) -> i32
-extern "libX11.so.6" fn XPending(dpy: *u8) -> i32
-extern "libX11.so.6" fn XNextEvent(dpy: *u8, event: *XEvent) -> i32
+extern "libX11.so.6" fn XGetWindowProperty(dpy: *XDisplay, win: u64, property: u64, long_offset: i64, long_length: i64, delete: i32, req_type: u64, actual_type: *u64, actual_format: *i32, nitems: *u64, bytes_after: *u64, prop: **u8) -> i32
+extern "libX11.so.6" fn XSendEvent(dpy: *XDisplay, win: u64, propagate: i32, mask: i64, event: *XEvent) -> i32
+extern "libX11.so.6" fn XPending(dpy: *XDisplay) -> i32
+extern "libX11.so.6" fn XNextEvent(dpy: *XDisplay, event: *XEvent) -> i32
 extern "libX11.so.6" fn XFilterEvent(event: *XEvent, win: u64) -> i32
-extern "libX11.so.6" fn XQueryExtension(dpy: *u8, name: *u8, major_opcode: *i32, first_event: *i32, first_error: *i32) -> i32
-extern "libX11.so.6" fn XGetEventData(dpy: *u8, cookie: *XEvent) -> i32
-extern "libX11.so.6" fn XFreeEventData(dpy: *u8, cookie: *XEvent)
-extern "libX11.so.6" fn XFlush(dpy: *u8) -> i32
-extern "libX11.so.6" fn XSync(dpy: *u8, discard: i32) -> i32
-extern "libX11.so.6" fn XFree(data: *u8) -> i32
+extern "libX11.so.6" fn XQueryExtension(dpy: *XDisplay, name: *u8, major_opcode: *i32, first_event: *i32, first_error: *i32) -> i32
+extern "libX11.so.6" fn XGetEventData(dpy: *XDisplay, cookie: *XEvent) -> i32
+extern "libX11.so.6" fn XFreeEventData(dpy: *XDisplay, cookie: *XEvent)
+extern "libX11.so.6" fn XFlush(dpy: *XDisplay) -> i32
+extern "libX11.so.6" fn XSync(dpy: *XDisplay, discard: i32) -> i32
+extern "libX11.so.6" fn XFree(data: *void) -> i32
 extern "libX11.so.6" fn XLookupKeysym(key_event: *XEvent, index: i32) -> u64
 extern "libX11.so.6" fn XLookupString(key_event: *XEvent, buf: *u8, nbytes: i32, keysym: *u64, compose: *u8) -> i32
 extern "libX11.so.6" fn XRefreshKeyboardMapping(mapping_event: *XEvent) -> i32
-extern "libX11.so.6" fn XkbSetDetectableAutoRepeat(dpy: *u8, detectable: i32, supported: *i32) -> i32
-extern "libX11.so.6" fn XCreateGC(dpy: *u8, drawable: u64, value_mask: u64, values: *u8) -> *u8
-extern "libX11.so.6" fn XFreeGC(dpy: *u8, gc: *u8) -> i32
-extern "libX11.so.6" fn XCreateImage(dpy: *u8, visual: *u8, depth: u32, format: i32, offset: i32, data: *u8, w: u32, h: u32, bitmap_pad: i32, bytes_per_line: i32) -> *u8
-extern "libX11.so.6" fn XPutImage(dpy: *u8, drawable: u64, gc: *u8, image: *u8, src_x: i32, src_y: i32, dst_x: i32, dst_y: i32, w: u32, h: u32) -> i32
-extern "libX11.so.6" fn XCreateBitmapFromData(dpy: *u8, drawable: u64, data: *u8, w: u32, h: u32) -> u64
-extern "libX11.so.6" fn XFreePixmap(dpy: *u8, pixmap: u64) -> i32
-extern "libX11.so.6" fn XCreatePixmapCursor(dpy: *u8, source: u64, mask: u64, fg: *XColor, bg: *XColor, x: u32, y: u32) -> u64
-extern "libX11.so.6" fn XDefineCursor(dpy: *u8, win: u64, cursor: u64) -> i32
-extern "libX11.so.6" fn XUndefineCursor(dpy: *u8, win: u64) -> i32
-extern "libX11.so.6" fn XFreeCursor(dpy: *u8, cursor: u64) -> i32
-extern "libX11.so.6" fn XWarpPointer(dpy: *u8, src: u64, dst: u64, src_x: i32, src_y: i32, src_w: u32, src_h: u32, dst_x: i32, dst_y: i32) -> i32
-extern "libX11.so.6" fn XGrabPointer(dpy: *u8, win: u64, owner_events: i32, event_mask: u32, pointer_mode: i32, keyboard_mode: i32, confine_to: u64, cursor: u64, time: u64) -> i32
-extern "libX11.so.6" fn XUngrabPointer(dpy: *u8, time: u64) -> i32
-extern "libX11.so.6" fn XQueryPointer(dpy: *u8, win: u64, root: *u64, child: *u64, root_x: *i32, root_y: *i32, win_x: *i32, win_y: *i32, mask: *u32) -> i32
-extern "libX11.so.6" fn XIconifyWindow(dpy: *u8, win: u64, screen: i32) -> i32
-extern "libX11.so.6" fn XSetInputFocus(dpy: *u8, focus: u64, revert_to: i32, time: u64) -> i32
+extern "libX11.so.6" fn XkbSetDetectableAutoRepeat(dpy: *XDisplay, detectable: i32, supported: *i32) -> i32
+extern "libX11.so.6" fn XCreateGC(dpy: *XDisplay, drawable: u64, value_mask: u64, values: *u8) -> *XGC
+extern "libX11.so.6" fn XFreeGC(dpy: *XDisplay, gc: *XGC) -> i32
+extern "libX11.so.6" fn XCreateImage(dpy: *XDisplay, visual: *XVisual, depth: u32, format: i32, offset: i32, data: *u8, w: u32, h: u32, bitmap_pad: i32, bytes_per_line: i32) -> *XImage
+extern "libX11.so.6" fn XPutImage(dpy: *XDisplay, drawable: u64, gc: *XGC, image: *XImage, src_x: i32, src_y: i32, dst_x: i32, dst_y: i32, w: u32, h: u32) -> i32
+extern "libX11.so.6" fn XCreateBitmapFromData(dpy: *XDisplay, drawable: u64, data: *u8, w: u32, h: u32) -> u64
+extern "libX11.so.6" fn XFreePixmap(dpy: *XDisplay, pixmap: u64) -> i32
+extern "libX11.so.6" fn XCreatePixmapCursor(dpy: *XDisplay, source: u64, mask: u64, fg: *XColor, bg: *XColor, x: u32, y: u32) -> u64
+extern "libX11.so.6" fn XDefineCursor(dpy: *XDisplay, win: u64, cursor: u64) -> i32
+extern "libX11.so.6" fn XUndefineCursor(dpy: *XDisplay, win: u64) -> i32
+extern "libX11.so.6" fn XFreeCursor(dpy: *XDisplay, cursor: u64) -> i32
+extern "libX11.so.6" fn XWarpPointer(dpy: *XDisplay, src: u64, dst: u64, src_x: i32, src_y: i32, src_w: u32, src_h: u32, dst_x: i32, dst_y: i32) -> i32
+extern "libX11.so.6" fn XGrabPointer(dpy: *XDisplay, win: u64, owner_events: i32, event_mask: u32, pointer_mode: i32, keyboard_mode: i32, confine_to: u64, cursor: u64, time: u64) -> i32
+extern "libX11.so.6" fn XUngrabPointer(dpy: *XDisplay, time: u64) -> i32
+extern "libX11.so.6" fn XQueryPointer(dpy: *XDisplay, win: u64, root: *u64, child: *u64, root_x: *i32, root_y: *i32, win_x: *i32, win_y: *i32, mask: *u32) -> i32
+extern "libX11.so.6" fn XIconifyWindow(dpy: *XDisplay, win: u64, screen: i32) -> i32
+extern "libX11.so.6" fn XSetInputFocus(dpy: *XDisplay, focus: u64, revert_to: i32, time: u64) -> i32
 extern "libX11.so.6" fn XSetLocaleModifiers(modifiers: *u8) -> *u8
-extern "libX11.so.6" fn XOpenIM(dpy: *u8, db: *u8, res_name: *u8, res_class: *u8) -> *u8
-extern "libX11.so.6" fn XCloseIM(im: *u8) -> i32
+extern "libX11.so.6" fn XOpenIM(dpy: *XDisplay, db: *u8, res_name: *u8, res_class: *u8) -> *XIM
+extern "libX11.so.6" fn XCloseIM(im: *XIM) -> i32
 // XCreateIC takes (name, value) pairs ended by NULL, each value a C long or pointer:
 // `XCreateIC(im, ptr("inputStyle"), i64(style), ptr("clientWindow"), win, nil)`.
-extern "libX11.so.6" fn XCreateIC(im: *u8, ...) -> *u8
-extern "libX11.so.6" fn XDestroyIC(ic: *u8)
-extern "libX11.so.6" fn XSetICFocus(ic: *u8)
-extern "libX11.so.6" fn XUnsetICFocus(ic: *u8)
-extern "libX11.so.6" fn Xutf8LookupString(ic: *u8, key_event: *XEvent, buf: *u8, nbytes: i32, keysym: *u64, status: *i32) -> i32
+extern "libX11.so.6" fn XCreateIC(im: *XIM, ...) -> *XIC
+extern "libX11.so.6" fn XDestroyIC(ic: *XIC)
+extern "libX11.so.6" fn XSetICFocus(ic: *XIC)
+extern "libX11.so.6" fn XUnsetICFocus(ic: *XIC)
+extern "libX11.so.6" fn Xutf8LookupString(ic: *XIC, key_event: *XEvent, buf: *u8, nbytes: i32, keysym: *u64, status: *i32) -> i32
 extern "libc.so.6" fn setlocale(category: i32, locale: *u8) -> *u8

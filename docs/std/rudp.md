@@ -159,9 +159,9 @@ below every header of rudp, so that nothing of the connection (ids, packet numbe
 frames) is readable or can be forged on the wire.
 
 ```
-seal: fn(ctx: *u8, to: Addr, peer: *RudpPeer, plain: []u8, out: []u8) -> i64
-open: fn(ctx: *u8, from: Addr, peer: *RudpPeer, wire: []u8, out: []u8) -> i64
-transform_ctx: *u8      // passed as ctx
+seal: fn(ctx: *void, to: Addr, peer: *RudpPeer, plain: []u8, out: []u8) -> i64
+open: fn(ctx: *void, from: Addr, peer: *RudpPeer, wire: []u8, out: []u8) -> i64
+transform_ctx: *void      // passed as ctx
 overhead: i64           // the most bytes seal adds to a datagram
 ```
 

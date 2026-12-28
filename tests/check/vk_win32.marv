@@ -3,7 +3,7 @@
 use std.vk
 use std.window
 
-fn surface(instance: *u8, w: *Window) -> (u64, i32) {
+fn surface(instance: *VkInstance, w: *Window) -> (u64, i32) {
     s: u64 = 0
     when TARGET_OS == Windows {
         info := vk_win32_surface_create_info_khr()
@@ -12,7 +12,7 @@ fn surface(instance: *u8, w: *Window) -> (u64, i32) {
         r := vkCreateWin32SurfaceKHR(instance, &info, nil, &s)
     } else {
         info := vk_xlib_surface_create_info_khr()
-        info.dpy = x11_display(w)
+        info.dpy = cast[*u8](x11_display(w))
         info.window = x11_window(w)
         r := vkCreateXlibSurfaceKHR(instance, &info, nil, &s)
     }
@@ -25,7 +25,7 @@ fn main() {
     ci := vk_instance_create_info()
     ci.enabledExtensionCount = 2
     ci.ppEnabledExtensionNames = &names[0]
-    instance: *u8 = nil
+    instance: *VkInstance = nil
     if vkCreateInstance(&ci, nil, &instance) != VK_SUCCESS {
         return
     }

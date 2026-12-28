@@ -287,7 +287,7 @@ priv fn upload_sheet(r: *Renderer, img: Image) {
     total: u64
     g.device.GetCopyableFootprints(&desc, 0, 1, 0, &footprint, nil, nil, &total)
     staging := gpu_buffer(g, D3D12_HEAP_TYPE_UPLOAD, i64(total), D3D12_RESOURCE_STATE_GENERIC_READ)
-    mapped: *u8
+    mapped: *void
     none := D3D12_RANGE{0, 0}
     dx_check(staging.Map(0, &none, &mapped), "ID3D12Resource::Map (sheet)")
     rows := mkslice[u8](mapped, i64(total))
@@ -380,7 +380,7 @@ priv fn renderer_setup(r: *Renderer, sheet: Image) -> str {
     }
     count := r.frames * MAX_QUADS * 6
     r.vertices = gpu_buffer(g, D3D12_HEAP_TYPE_UPLOAD, count * sizeof[Vertex](), D3D12_RESOURCE_STATE_GENERIC_READ)
-    mapped: *u8
+    mapped: *void
     none := D3D12_RANGE{0, 0}
     dx_check(r.vertices.Map(0, &none, &mapped), "ID3D12Resource::Map (vertices)")
     r.mapped = mkslice[Vertex](cast[*Vertex](mapped), count)
@@ -588,7 +588,7 @@ priv fn set_target(list: *ID3D12GraphicsCommandList, handle: D3D12_CPU_DESCRIPTO
 }
 
 priv fn constants(list: *ID3D12GraphicsCommandList, c: PassConsts) {
-    list.SetGraphicsRoot32BitConstants(0, PASS_VALUES, cast[*u8](&c), 0)
+    list.SetGraphicsRoot32BitConstants(0, PASS_VALUES, &c, 0)
 }
 
 // A pass over a whole bloom target `k` reading the table at `slot`.

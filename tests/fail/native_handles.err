@@ -1,0 +1,4 @@
+argument `queue` of `vkQueueWaitIdle`: expected *VkQueue, found *VkDevice
+argument `device` of `vkDeviceWaitIdle`: expected *VkDevice, found *VkQueue
+argument `ppData` of `vkMapMemory`: expected **void, found **u8
+argument `cmp` of `qsort`: expected fn(*void, *void) -> i32, found fn(*u8, *u8) -> i32

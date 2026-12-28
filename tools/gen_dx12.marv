@@ -176,8 +176,8 @@ fn boxed(ty: Ty) -> *Ty {
 // The pointer type a Windows handle or string name stands for; false for any other name.
 fn pointer_name(name: str) -> (Ty, bool) {
     match name {
-        "HANDLE", "HWND", "HDC", "HMONITOR", "HMODULE", "HINSTANCE", "HICON", "HCURSOR", "HBRUSH", "HMENU", "LPVOID",
-            "PVOID", "LPCVOID" => (Ptr(boxed(Void)), true)
+        "HANDLE", "HWND", "HDC", "HMONITOR", "HMODULE", "HINSTANCE", "HICON", "HCURSOR", "HBRUSH", "HMENU" => (Ptr(boxed(Prim("u8"))), true)
+        "LPVOID", "PVOID", "LPCVOID" => (Ptr(boxed(Void)), true)
         "WNDPROC" => (Fn("fn(*u8, u32, u64, i64) -> i64"), true)
         "LPCSTR", "LPSTR" => (Ptr(boxed(Prim("u8"))), true)
         "LPCWSTR", "LPWSTR" => (Ptr(boxed(Prim("u16"))), true)
@@ -315,9 +315,10 @@ fn offsets(db: *Db, s: Record) -> []i64 {
 fn al(db: *Db, ty: Ty) -> str {
     match ty {
         Prim(name), Fn(name), Struct(name), Iface(name) => name
-        Enum(name) => db.enums.ptr(name).marv
+        Enum(name) => db.enums.ptr(name).al
         Arr(elem, n) => fmt("[", n, "]", al(db, *elem))
-        Ptr(Void), Ptr(Opaque(_)) => "*u8"
+        Ptr(Void) => "*void"
+        Ptr(Opaque(_)) => "*u8"
         Ptr(inner) => {
             r := record_of(db, *inner)
             if r != nil && r.bitfield { "*u8" } else { concat("*", al(db, *inner)) }
@@ -868,7 +869,7 @@ fn parse_typedef(db: *Db, s: str, i: i64) -> i64 {
         return k + 1
     }
     if s[k] == '(' {
-        // a function pointer type, `typedef void (WINAPI *NAME)(...);`: as a type it is a `void *`
+        // a function pointer type, `typedef void (WINAPI *NAME)(...);`: keep its code address separate from data pointers
         close := scan_to(s, k, ")")
         end := scan_to(s, k, ";")
         if close >= end || end >= len(s) || s[skip_space(s, close + 1)] != '(' { return i }
@@ -878,7 +879,7 @@ fn parse_typedef(db: *Db, s: str, i: i64) -> i64 {
         }
         if declarator.len != 2 || declarator[0] != "*" || !is_word(declarator[1][0]) { return i }
         if !db.aliases.has(declarator[1]) {
-            db.aliases.set(declarator[1], Raw{"void", 1, nil})
+            db.aliases.set(declarator[1], Raw{"unsigned char", 1, nil})
         }
         return end + 1
     }
@@ -994,7 +995,7 @@ fn parse_flags(db: *Db, s: str, i: i64) -> i64 {
     if open >= len(s) || s[open] != '(' || close >= len(s) || s[close] != ')' { return i }
     e := db.enums.ptr(s[name_start..name_end])
     if e == nil { fail(concat("DEFINE_ENUM_FLAG_OPERATORS of an unknown enum: ", s[name_start..name_end])) }
-    e.marv = "u32"
+    e.al = "u32"
     close + 1
 }
 
@@ -1178,7 +1179,7 @@ fn float_literal(x: f64) -> str {
 
 // The value of an enumerator as its Marvin constant has it.
 fn enumerator_value(e: CEnum, item: Enumerator) -> i64 {
-    if e.marv == "i32" { item.value } else { item.value & 0xffffffff }
+    if e.al == "i32" { item.value } else { item.value & 0xffffffff }
 }
 
 fn emit_constants(db: *Db, out: *Vec[u8]) {
@@ -1194,12 +1195,12 @@ fn emit_constants(db: *Db, out: *Vec[u8]) {
     out.heading("// ---- enums: typed constants; struct fields and parameters use the enum's integer type", 8)
     for e in db.enums.values() {
         if contains(ENUMS_WITHOUT_CONSTANTS[..], e.name) {
-            out.line(fmt("// enum ", e.name, " (", e.marv, "): enumerators not listed"))
+            out.line(fmt("// enum ", e.name, " (", e.al, "): enumerators not listed"))
             continue
         }
         out.line(concat("// enum ", e.name))
         for item in e.items {
-            out.line(fmt("const ", item.name, ": ", e.marv, " = ", int_literal(enumerator_value(e, item), item.hexa)))
+            out.line(fmt("const ", item.name, ": ", e.al, " = ", int_literal(enumerator_value(e, item), item.hexa)))
         }
     }
     out.line("")
@@ -1359,10 +1360,10 @@ fn signature(db: *Db, m: Method, self_ty: str) -> Sig {
             // `REFIID riid, void **ppv`: the wrapper takes a pointer to a typed interface variable
             t := if tparams.len > 0 { fmt("T", tparams.len + 1) } else { "T" }
             tparams.push(t)
-            vt.push("**u8")
+            vt.push("**void")
             params.push(fmt(name, ": **", t))
             types.push(concat("**", t))
-            args.push(fmt("cast[**u8](", name, ")"))
+            args.push(fmt("cast[**void](", name, ")"))
         } else {
             vt.push(al(db, ty))
             params.push(fmt(name, ": ", al(db, ty)))
@@ -1496,7 +1497,7 @@ fn hresult_text(what: str, hr: i32) -> str { fmt(what, " failed: HRESULT ", hres
 
 // An interface pointer variable as the ^void **^ out-argument of an exported function:
 // ^CreateDXGIFactory2(0, &IID_IDXGIFactory4, ppv(&factory))^. Methods take ^&factory^ directly.
-inline fn ppv[T](p: **T) -> **u8 { cast[**u8](p) }
+inline fn ppv[T](p: **T) -> **void { cast[**void](p) }
 
 // Releases the COM object in ^*pp^ (if any) and sets the variable to nil.
 fn com_release[T](pp: **T) {
@@ -1544,7 +1545,7 @@ fn utf16(s: str) -> *u16 {
 }
 
 // The contents of a blob (compiled shader, serialized root signature, error text) as bytes; no copy.
-fn blob_bytes(b: *ID3DBlob) -> str { mkslice[u8](b.GetBufferPointer(), i64(b.GetBufferSize())) }
+fn blob_bytes(b: *ID3DBlob) -> str { mkslice[u8](cast[*u8](b.GetBufferPointer()), i64(b.GetBufferSize())) }
 
 // ---- Win32: just enough to open a window, pump messages and wait on a fence ----------------
 const WS_OVERLAPPEDWINDOW: u32 = 0x00cf0000
@@ -1589,7 +1590,7 @@ extern "kernel32.dll" fn QueryPerformanceFrequency(frequency: *i64) -> i32
 // Registers a window class; 0 on failure.
 extern "user32.dll" fn RegisterClassExW(class: *WNDCLASSEXW) -> u16
 // Creates a window; nil on failure.
-extern "user32.dll" fn CreateWindowExW(ex_style: u32, class_name: *u16, window_name: *u16, style: u32, x: i32, y: i32, width: i32, height: i32, parent: *u8, menu: *u8, instance: *u8, param: *u8) -> *u8
+extern "user32.dll" fn CreateWindowExW(ex_style: u32, class_name: *u16, window_name: *u16, style: u32, x: i32, y: i32, width: i32, height: i32, parent: *u8, menu: *u8, instance: *u8, param: *void) -> *u8
 // Default handling for the messages a window procedure does not process.
 extern "user32.dll" fn DefWindowProcW(hwnd: *u8, msg: u32, wparam: u64, lparam: i64) -> i64
 // Shows or hides a window (SW_SHOW).
@@ -1647,9 +1648,9 @@ fn chk(got: i64, want: i64, what: str) {
 // A COM object implemented in Marvin: the vtable layout of ID3DBlob with a reference count.
 struct FakeBlob { vt: *ID3DBlobVtbl, refs: u32, data: str }
 
-fn fake_query(self: *ID3DBlob, riid: *GUID, out: **u8) -> i32 {
+fn fake_query(self: *ID3DBlob, riid: *GUID, out: **void) -> i32 {
     if *riid == IID_ID3DBlob || *riid == IID_IUnknown {
-        *out = cast[*u8](self)
+        *out = self
         cast[*FakeBlob](self).refs += 1
         return S_OK
     }
@@ -1669,7 +1670,7 @@ fn fake_release(self: *ID3DBlob) -> u32 {
     b.refs
 }
 
-fn fake_pointer(self: *ID3DBlob) -> *u8 { ptr(cast[*FakeBlob](self).data) }
+fn fake_pointer(self: *ID3DBlob) -> *void { ptr(cast[*FakeBlob](self).data) }
 
 fn fake_size(self: *ID3DBlob) -> u64 { u64(len(cast[*FakeBlob](self).data)) }
 
@@ -1718,6 +1719,7 @@ fn helpers() {
 // The output of tests/std/dx12.marv: of the fixed part, and the numbers of checks.
 const TEST_OUTPUT = `S_OK true false S_FALSE true E_FAIL false true
 DXGI_ERROR_DEVICE_REMOVED 887a0005 true
+DXGI_ERROR_DEVICE_REMOVED 0x80004005 (E_FAIL) 0x7fff0001 Present failed: HRESULT 0x887a0006 (DXGI_ERROR_DEVICE_HUNG)
 utf16 [65, 233, 8364, 55357, 56832, 122, 0]
 guid 189819f1 [190, 84, 24, 33, 51, 155, 133, 247] true false
 consts 0 49152 28 2755 5768 32

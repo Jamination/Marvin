@@ -257,7 +257,7 @@ fn gpu_graph_timings(b: *GpuBatch) -> []GpuTiming {
     if b == nil || b.pending || b.recording || b.query_count < 2 { return []GpuTiming{} }
     ticks := alloc[u64](i64(b.query_count))
     if vkGetQueryPoolResults(b.gpu.device, b.query_pool, 0, b.query_count, u64(b.query_count) * 8,
-        cast[*u8](ptr(ticks)), 8, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS { return []GpuTiming{} }
+        ptr(ticks), 8, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS { return []GpuTiming{} }
     mask := GPU_FOREVER >> (64 - b.gpu.timestamp_bits)
     result := alloc[GpuTiming](len(ticks) - 1)
     for j in 0..len(result) {

@@ -1,0 +1,2 @@
+argument `pcm` of `snd_pcm_close`: expected *snd_pcm_t, found *snd_pcm_hw_params_t
+argument `dpy` of `XCloseDisplay`: expected *XDisplay, found *XVisual

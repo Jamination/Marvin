@@ -32,7 +32,7 @@ struct State {
     released: i64
 }
 
-fn on_global(data: *u8, registry: *WlRegistry, name: u32, interface: *u8, version: u32) {
+fn on_global(data: *void, registry: *WlRegistry, name: u32, interface: *u8, version: u32) {
     st := cast[*State](data)
     st.globals += 1
     match from_cstr(interface) {
@@ -48,21 +48,21 @@ fn on_global(data: *u8, registry: *WlRegistry, name: u32, interface: *u8, versio
     }
 }
 
-fn on_shm_format(data: *u8, shm: *WlShm, format: u32) {
+fn on_shm_format(data: *void, shm: *WlShm, format: u32) {
     if format == WL_SHM_FORMAT_XRGB8888 {
         cast[*State](data).xrgb = true
     }
 }
 
 // ten parameters: four of them arrive on the stack
-fn on_output_geometry(data: *u8, output: *WlOutput, x: i32, y: i32, physical_width: i32, physical_height: i32,
+fn on_output_geometry(data: *void, output: *WlOutput, x: i32, y: i32, physical_width: i32, physical_height: i32,
     subpixel: i32, make: *u8, model: *u8, transform: i32) {
     st := cast[*State](data)
     st.geometry_ok = output == st.output && x == 0 && y == 0 && len(from_cstr(make)) > 0 &&
         len(from_cstr(model)) > 0 && transform == WL_OUTPUT_TRANSFORM_NORMAL
 }
 
-fn on_output_mode(data: *u8, output: *WlOutput, flags: u32, width: i32, height: i32, refresh: i32) {
+fn on_output_mode(data: *void, output: *WlOutput, flags: u32, width: i32, height: i32, refresh: i32) {
     st := cast[*State](data)
     if flags & WL_OUTPUT_MODE_CURRENT != 0 {
         st.mode_w = width
@@ -70,37 +70,37 @@ fn on_output_mode(data: *u8, output: *WlOutput, flags: u32, width: i32, height: 
     }
 }
 
-fn on_output_done(data: *u8, output: *WlOutput) {
+fn on_output_done(data: *void, output: *WlOutput) {
     cast[*State](data).output_done = true
 }
 
-fn on_ping(data: *u8, wm_base: *XdgWmBase, serial: u32) {
+fn on_ping(data: *void, wm_base: *XdgWmBase, serial: u32) {
     xdg_wm_base_pong(wm_base, serial)
 }
 
-fn on_surface_configure(data: *u8, xdg_surface: *XdgSurface, serial: u32) {
+fn on_surface_configure(data: *void, xdg_surface: *XdgSurface, serial: u32) {
     xdg_surface_ack_configure(xdg_surface, serial)
     cast[*State](data).configures += 1
 }
 
-fn on_toplevel_configure(data: *u8, toplevel: *XdgToplevel, width: i32, height: i32, states: *WlArray) {
+fn on_toplevel_configure(data: *void, toplevel: *XdgToplevel, width: i32, height: i32, states: *WlArray) {
     st := cast[*State](data)
     st.conf_w = width
     st.conf_h = height
     st.fullscreen = contains(wl_array_u32(states), XDG_TOPLEVEL_STATE_FULLSCREEN)
 }
 
-fn on_frame(data: *u8, callback: *WlCallback, time: u32) {
+fn on_frame(data: *void, callback: *WlCallback, time: u32) {
     cast[*State](data).frames += 1
     wl_callback_destroy(callback)
 }
 
-fn on_sync(data: *u8, callback: *WlCallback, serial: u32) {
+fn on_sync(data: *void, callback: *WlCallback, serial: u32) {
     cast[*State](data).synced = true
     wl_callback_destroy(callback)
 }
 
-fn on_buffer_release(data: *u8, buffer: *WlBuffer) {
+fn on_buffer_release(data: *void, buffer: *WlBuffer) {
     cast[*State](data).released += 1
 }
 
@@ -174,15 +174,15 @@ fn connect(st: *State, socket: str) -> bool {
         return false
     }
     registry := wl_display_get_registry(st.display)
-    wl_registry_add_listener(registry, &registry_listener, cast[*u8](st))
+    wl_registry_add_listener(registry, &registry_listener, st)
     wl_display_roundtrip(st.display)                    // the globals
     if st.compositor == nil || st.shm == nil || st.wm_base == nil {
         return false
     }
-    wl_shm_add_listener(st.shm, &shm_listener, cast[*u8](st))
-    xdg_wm_base_add_listener(st.wm_base, &wm_base_listener, cast[*u8](st))
+    wl_shm_add_listener(st.shm, &shm_listener, st)
+    xdg_wm_base_add_listener(st.wm_base, &wm_base_listener, st)
     if st.output != nil {
-        wl_output_add_listener(st.output, &output_listener, cast[*u8](st))
+        wl_output_add_listener(st.output, &output_listener, st)
     }
     wl_display_roundtrip(st.display)                    // what the globals announce
     wl_registry_destroy(registry)
@@ -193,9 +193,9 @@ fn connect(st: *State, socket: str) -> bool {
 fn window_open(st: *State, title: str) -> bool {
     st.surface = wl_compositor_create_surface(st.compositor)
     st.xdg_surface = xdg_wm_base_get_xdg_surface(st.wm_base, st.surface)
-    xdg_surface_add_listener(st.xdg_surface, &xdg_surface_listener, cast[*u8](st))
+    xdg_surface_add_listener(st.xdg_surface, &xdg_surface_listener, st)
     st.toplevel = xdg_surface_get_toplevel(st.xdg_surface)
-    xdg_toplevel_add_listener(st.toplevel, &toplevel_listener, cast[*u8](st))
+    xdg_toplevel_add_listener(st.toplevel, &toplevel_listener, st)
     xdg_toplevel_set_title(st.toplevel, title)
     xdg_toplevel_set_app_id(st.toplevel, "al.test.wayland")
     wl_surface_commit(st.surface)                       // no buffer yet: asks for the configure
@@ -347,10 +347,10 @@ fn main() {
     print("wrong socket:", wl_display_connect(ptr("marvin-wl-test-no-such-socket")) == nil)
 
     // wl_display.sync, user data
-    wl_callback_add_listener(wl_display_sync(st.display), &sync_listener, cast[*u8](st))
+    wl_callback_add_listener(wl_display_sync(st.display), &sync_listener, st)
     wl_display_roundtrip(st.display)
-    wl_shm_set_user_data(st.shm, cast[*u8](st))
-    print("sync:", st.synced, "user data:", wl_shm_get_user_data(st.shm) == cast[*u8](st), "error:", wl_display_get_error(st.display))
+    wl_shm_set_user_data(st.shm, st)
+    print("sync:", st.synced, "user data:", wl_shm_get_user_data(st.shm) == st, "error:", wl_display_get_error(st.display))
 
     // libwayland-cursor: the arrow of the cursor theme (a built-in one if no theme is installed)
     theme := wl_cursor_theme_load(nil, 24, st.shm)
@@ -366,9 +366,9 @@ fn main() {
     // the window: configure, first buffer, a frame callback
     print("window:", window_open(st, "Marvin wayland test \xc3\xa9"), "fullscreen:", st.fullscreen)
     small, ok1 := buffer_new(st.shm, 320, 240)
-    wl_buffer_add_listener(small.buffer, &buffer_listener, cast[*u8](st))
+    wl_buffer_add_listener(small.buffer, &buffer_listener, st)
     paint(&small, 1)
-    wl_callback_add_listener(wl_surface_frame(st.surface), &frame_listener, cast[*u8](st))
+    wl_callback_add_listener(wl_surface_frame(st.surface), &frame_listener, st)
     show(st, &small)
     print("buffer:", ok1, "frame:", wait_change(st, &st.frames, 0))
 
@@ -379,7 +379,7 @@ fn main() {
     print("configure:", wait_change(st, &st.configures, configures), "fullscreen:", st.fullscreen, st.conf_w, st.conf_h)
     big, ok2 := buffer_new(st.shm, i64(st.conf_w), i64(st.conf_h))
     paint(&big, 2)
-    wl_callback_add_listener(wl_surface_frame(st.surface), &frame_listener, cast[*u8](st))
+    wl_callback_add_listener(wl_surface_frame(st.surface), &frame_listener, st)
     frames := st.frames
     show(st, &big)
     print("buffer:", ok2, "frame:", wait_change(st, &st.frames, frames), "first buffer released:", st.released > 0 || wait_change(st, &st.released, 0))

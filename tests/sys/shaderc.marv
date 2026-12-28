@@ -32,8 +32,9 @@ const COMMON = "#define HALF 0.5\n"
 included: shaderc_include_result
 requests: i64
 
-fn resolve(user: *u8, requested: *u8, kind: i32, requesting: *u8, depth: u64) -> *shaderc_include_result {
-    requests += 1
+fn resolve(user: *void, requested: *u8, kind: i32, requesting: *u8, depth: u64) -> *shaderc_include_result {
+    *cast[*i64](user) += 1
+    included.user_data = user
     included.source_name = ptr("common.glsl")
     included.source_name_length = 11
     included.content = ptr(COMMON)
@@ -41,7 +42,7 @@ fn resolve(user: *u8, requested: *u8, kind: i32, requesting: *u8, depth: u64) ->
     &included
 }
 
-fn release_include(user: *u8, result: *shaderc_include_result) {}
+fn release_include(user: *void, result: *shaderc_include_result) { assert (result.user_data == user) }
 
 // The SPIR-V words of a successful result (copied), or nil.
 fn words(result: *u8) -> []u32 {
@@ -89,7 +90,7 @@ fn main() -> i64 {
     shaderc_result_release(pre)
 
     inc := shaderc_compile_options_initialize()
-    shaderc_compile_options_set_include_callbacks(inc, cast[*u8](resolve), cast[*u8](release_include), nil)
+    shaderc_compile_options_set_include_callbacks(inc, resolve, release_include, &requests)
     r = shaderc_compile_into_spv(compiler, ptr(WITH_INCLUDE), u64(WITH_INCLUDE.len), shaderc_compute_shader, ptr("c.comp"), ptr("main"), inc)
     print("include:", words(r).len > 5, "requests", requests)
     shaderc_result_release(r)

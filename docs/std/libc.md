@@ -23,8 +23,8 @@ On both systems, with the same meaning:
 |-------------|---|
 | `strlen(s: *u8) -> i64` | length of a C string |
 | `getenv(name: *u8) -> *u8` | an environment variable, `nil` if it is not set (read it with `from_cstr`). Windows: text in the code page of the process, which is UTF-8 on Windows 10 1903 and later (the executable's manifest asks for it) and the system's code page before: `env_get` of the core library is UTF-8 everywhere |
-| `malloc(n: i64) -> *u8`, `free(p: *u8)` | memory of the C library's heap |
-| `qsort(base: *u8, n: i64, size: i64, cmp: fn(*u8, *u8) -> i32)` | sorts `n` elements of `size` bytes; `cmp` is any Marvin function with that signature, also a nested or anonymous one |
+| `malloc(n: i64) -> *void`, `free(p: *void)` | memory of the C library's heap |
+| `qsort(base: *void, n: i64, size: i64, cmp: fn(*void, *void) -> i32)` | sorts `n` elements of `size` bytes; `cmp` is any Marvin function with that signature, also a nested or anonymous one |
 | `printf(format: *u8, ...) -> i32` | to the C library's standard output |
 | `fprintf(stream: *u8, format: *u8, ...) -> i32` | to a `FILE*`: `c_stdout()`, `c_stderr()` |
 | `sprintf(buf: *u8, format: *u8, ...) -> i32` | into a buffer that must be large enough |
@@ -41,7 +41,7 @@ Only one of the two systems has these:
 | `snprintf(buf: *u8, n: i64, format: *u8, ...) -> i32` | `_snprintf` (below), or `sprintf` into a buffer that is large enough, or Marvin's `fmt` / `fmtf` |
 | `dprintf(fd: i32, format: *u8, ...) -> i32` | none (`fprintf` to a stream) |
 | `stdout: *u8`, `stderr: *u8` (C variables) | `c_stdout()`, `c_stderr()`: in the Windows C library `stdout` is a macro, there is no such variable |
-| `dlopen`, `dlsym`, `dlerror` | `LoadLibraryW`, `GetProcAddress` of kernel32.dll, declared by the program |
+| `dlopen` and `dlsym` return `*void`, `dlerror` returns `*u8` | `LoadLibraryW`, `GetProcAddress` of kernel32.dll, declared by the program |
 
 | Windows only | |
 |--------------|---|

@@ -1725,11 +1725,11 @@ fn ogg_close(st: *OggStream) {
     st.dec = nil
 }
 
-priv fn stream_read(ctx: *u8, out: []f32, frames: i64) -> i64 {
+priv fn stream_read(ctx: *void, out: []f32, frames: i64) -> i64 {
     ogg_read(cast[*OggStream](ctx), out, frames)
 }
 
-priv fn stream_rewind(ctx: *u8) -> bool {
+priv fn stream_rewind(ctx: *void) -> bool {
     ogg_rewind(cast[*OggStream](ctx))
 }
 
@@ -1740,7 +1740,7 @@ fn audio_stream(st: *OggStream) -> AudioStream {
     if st.dec != nil {
         buf = st.dec.mixbuf
     }
-    AudioStream{cast[*u8](st), st.rate, st.channels, stream_read, stream_rewind, buf}
+    AudioStream{st, st.rate, st.channels, stream_read, stream_rewind, buf}
 }
 
 // Plays an Ogg stream on the mixer from where it stands, decoding as it plays (no allocation):

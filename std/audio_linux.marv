@@ -3,12 +3,12 @@
 use std.alsa
 
 // frees the strings that snd_device_name_get_hint returns
-priv extern "libc.so.6" fn free(p: *u8)
+priv extern "libc.so.6" fn free(p: *void)
 
 // The ALSA part of an AudioDevice: the PCM handle and the 16-bit staging buffer (one device
 // buffer long).
 struct AudioOs {
-    pcm: *u8
+    pcm: *snd_pcm_t
     buf: []i16
     // calls of audio_write that wrote: a stall before the second one is the start-up silence
     // (a long first frame), not counted as an underrun
@@ -26,7 +26,7 @@ fn audio_error() -> str {
 
 // Opens the ALSA device `name` ("default", "null", "hw:0", ...) with `latency_ms` of buffering.
 fn audio_open(name: str, rate: i64, channels: i64, latency_ms: i64) -> (*AudioDevice, bool) {
-    pcm: *u8 = nil
+    pcm: *snd_pcm_t = nil
     mk := mark()
     err := snd_pcm_open(&pcm, cstr(name), SND_PCM_STREAM_PLAYBACK, 0)
     release(mk)
@@ -70,7 +70,7 @@ fn audio_write(d: *AudioDevice, m: *Mixer, count: i64) -> i64 {
         mix_i16(m, d.os.buf, n)
         sent := 0
         while sent < n {
-            r := snd_pcm_writei(d.os.pcm, cast[*u8](ptr(d.os.buf[sent * d.channels..])), u64(n - sent))
+            r := snd_pcm_writei(d.os.pcm, ptr(d.os.buf[sent * d.channels..]), u64(n - sent))
             if r < 0 {
                 if d.os.writes >= 2 {
                     d.underruns += 1
@@ -126,7 +126,7 @@ fn audio_close(d: *AudioDevice) {
 // "null", "sysdefault:CARD=...", "hw:CARD=...,DEV=0", ...). Allocates the list.
 fn audio_devices() -> []str {
     names := vec[str]()
-    hints: **u8 = nil
+    hints: **void = nil
     if snd_device_name_hint(-1, ptr("pcm"), &hints) < 0 || hints == nil {
         return names.items()
     }

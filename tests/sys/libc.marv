@@ -4,11 +4,11 @@
 use std.libc
 when TARGET_OS == Linux {
     extern "libc.so.6" fn pipe(fds: *i32) -> i32
-    extern "libc.so.6" fn read(fd: i32, buf: *u8, n: i64) -> i64
+    extern "libc.so.6" fn read(fd: i32, buf: *void, n: i64) -> i64
     extern "libc.so.6" fn close(fd: i32) -> i32
 }
 
-fn cmp_i32(a: *u8, b: *u8) -> i32 {
+fn cmp_i32(a: *void, b: *void) -> i32 {
     x := cast[*i32](a)[0]
     y := cast[*i32](b)[0]
     if x < y { return -1 }
@@ -19,7 +19,7 @@ fn main() {
     print(getpid() > 0, strlen(cast[*u8](ptr("hello\0"))))
     a: [6]i32
     for i in 0..6 { a[i] = i32((i * 7 + 3) % 6) }
-    qsort(cast[*u8](ptr(a)), 6, 4, cmp_i32)
+    qsort(ptr(a), 6, 4, cmp_i32)
     print(a)
     buf: [64]u8
     n: i32
@@ -31,9 +31,12 @@ fn main() {
         n = snprintf(ptr(buf), 64, cast[*u8](ptr("%.3f|%lld\0")), 3.14159, i64(42))
     }
     print(buf[..i64(n)], cosf(0.0), pow(f64(2.0), 10.0))
-    p := malloc(100)
+    p: *void = malloc(100)
     print(p != nil)
-    free(p)
+    values := cast[*i32](p)
+    values[0] = 42
+    assert (*cast[*i32](p) == 42)
+    free(values)
 
     // variadic: sprintf with the conversions that both C libraries print alike
     big: [256]u8
@@ -44,7 +47,7 @@ fn main() {
     // and those that differ
     when TARGET_OS == Windows {
         // pointers as 16 hexadecimal digits, three digits in the exponent, `long` has 32 bits
-        n = sprintf(&big[0], ptr("%p %p %.2e %ld %I64d"), cast[*u8](0xbeef), nil, 1234.5, i32(-5), i64(1) << 40)
+        n = sprintf(&big[0], ptr("%p %p %.2e %ld %I64d"), cast[*void](0xbeef), nil, 1234.5, i32(-5), i64(1) << 40)
         print(from_cstr(&big[0]) == "000000000000BEEF 0000000000000000 1.23e+003 -5 1099511627776")
         // _snprintf: the text does not fit: -1 and no NUL; it fits exactly: no NUL either
         fill(big[..], '#')
@@ -52,7 +55,7 @@ fn main() {
         k := _snprintf(&big[8], 6, ptr("%d"), 123456)
         print(n == -1 && big[..5] == "1234#" && k == 6 && big[8..15] == "123456#")
     } else {
-        n = sprintf(&big[0], ptr("%p %p %.2e %ld %ld"), cast[*u8](0xbeef), nil, 1234.5, i64(-5), i64(1) << 40)
+        n = sprintf(&big[0], ptr("%p %p %.2e %ld %ld"), cast[*void](0xbeef), nil, 1234.5, i64(-5), i64(1) << 40)
         print(from_cstr(&big[0]) == "0xbeef (nil) 1.23e+03 -5 1099511627776")
         // snprintf: the text does not fit: the length it needs, cut and NUL-terminated
         fill(big[..], '#')

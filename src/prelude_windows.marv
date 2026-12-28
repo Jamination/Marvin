@@ -20,8 +20,8 @@ priv extern "kernel32.dll" fn GetStdHandle(which: u32) -> i64
 priv extern "kernel32.dll" fn GetConsoleMode(h: i64, mode: *u32) -> i32
 priv extern "kernel32.dll" fn WriteConsoleW(h: i64, buf: *u16, n: u32, written: *u32, reserved: i64) -> i32
 priv extern "kernel32.dll" fn ReadConsoleW(h: i64, buf: *u16, n: u32, got: *u32, control: i64) -> i32
-priv extern "kernel32.dll" fn WriteFile(h: i64, buf: i64, n: u32, written: *u32, overlapped: i64) -> i32
-priv extern "kernel32.dll" fn ReadFile(h: i64, buf: i64, n: u32, got: *u32, overlapped: i64) -> i32
+priv extern "kernel32.dll" fn WriteFile(h: i64, buf: *void, n: u32, written: *u32, overlapped: i64) -> i32
+priv extern "kernel32.dll" fn ReadFile(h: i64, buf: *void, n: u32, got: *u32, overlapped: i64) -> i32
 priv extern "kernel32.dll" fn CreateFileW(name: *u16, access: u32, share: u32, security: i64, disposition: u32, flags: u32, template: i64) -> i64
 priv extern "kernel32.dll" fn CloseHandle(h: i64) -> i32
 priv extern "kernel32.dll" fn GetFileType(h: i64) -> u32
@@ -35,10 +35,10 @@ priv extern "kernel32.dll" fn SetThreadStackGuarantee(size: *u32) -> i32
 priv extern "kernel32.dll" fn SetUnhandledExceptionFilter(filter: fn(i64) -> i32) -> i64
 priv extern "kernel32.dll" fn GetModuleHandleW(name: *u16) -> i64
 priv extern "kernel32.dll" fn GetCurrentThreadStackLimits(low: *i64, high: *i64)
-priv extern "kernel32.dll" fn CreateThread(security: i64, stack: i64, start: fn(i64) -> u32, arg: i64, flags: u32, id: i64) -> i64
-priv extern "kernel32.dll" fn VirtualAlloc(addr: i64, size: i64, kind: u32, protect: u32) -> i64
-priv extern "kernel32.dll" fn VirtualFree(addr: i64, size: i64, kind: u32) -> i32
-priv extern "kernel32.dll" fn VirtualQuery(addr: i64, info: *i64, size: i64) -> i64
+priv extern "kernel32.dll" fn CreateThread(security: i64, stack: i64, start: fn(*void) -> u32, arg: *void, flags: u32, id: i64) -> i64
+priv extern "kernel32.dll" fn VirtualAlloc(addr: *void, size: i64, kind: u32, protect: u32) -> *void
+priv extern "kernel32.dll" fn VirtualFree(addr: *void, size: i64, kind: u32) -> i32
+priv extern "kernel32.dll" fn VirtualQuery(addr: *void, info: *i64, size: i64) -> i64
 priv extern "kernel32.dll" fn QueryPerformanceCounter(c: *i64) -> i32
 priv extern "kernel32.dll" fn QueryPerformanceFrequency(f: *i64) -> i32
 priv extern "kernel32.dll" fn GetSystemTimeAsFileTime(ft: *i64)
@@ -70,8 +70,8 @@ priv extern "kernel32.dll" fn Sleep(ms: u32)
 priv extern "kernel32.dll" fn CreateWaitableTimerExW(security: i64, name: i64, flags: u32, access: u32) -> i64
 priv extern "kernel32.dll" fn SetWaitableTimer(h: i64, due: *i64, period: i32, routine: i64, arg: i64, resume: i32) -> i32
 priv extern "kernel32.dll" fn CreateFileMappingW(h: i64, security: i64, protect: u32, size_hi: u32, size_lo: u32, name: i64) -> i64
-priv extern "kernel32.dll" fn MapViewOfFile(h: i64, access: u32, off_hi: u32, off_lo: u32, size: i64) -> i64
-priv extern "kernel32.dll" fn UnmapViewOfFile(p: i64) -> i32
+priv extern "kernel32.dll" fn MapViewOfFile(h: i64, access: u32, off_hi: u32, off_lo: u32, size: i64) -> *void
+priv extern "kernel32.dll" fn UnmapViewOfFile(p: *void) -> i32
 priv extern "kernel32.dll" fn AttachConsole(pid: u32) -> i32
 priv extern "kernel32.dll" fn SetStdHandle(which: u32, h: i64) -> i32
 priv extern "kernel32.dll" fn LoadLibraryW(name: *u16) -> i64
@@ -180,7 +180,7 @@ priv fn fault(info: i64, anywhere: bool) -> i32 {
         // whatever SetThreadStackGuarantee asked for): the report is made by a thread of its
         // own, which takes over the identity and the output buffer of this one
         overflow_of = [4]i64{__tls_id, __tls_obuf, __tls_olen, __tls_ocap}
-        h := CreateThread(0, 0, report_overflow, 0, 0, 0)
+        h := CreateThread(0, 0, report_overflow, nil, 0, 0)
         if h != 0 {
             WaitForSingleObject(h, 0xFFFFFFFF)
             ExitProcess(1)
@@ -196,7 +196,7 @@ priv fault_hi: i64
 // the thread that overflowed its stack: id + 1, output buffer, length, room
 priv overflow_of: [4]i64
 
-priv fn report_overflow(arg: i64) -> u32 {
+priv fn report_overflow(arg: *void) -> u32 {
     __tls_id = overflow_of[0]
     __tls_obuf = overflow_of[1]
     __tls_olen = overflow_of[2]
@@ -284,7 +284,7 @@ fn __os_page_size() -> i64 {
 
 // takes the pages [p, p + n) of an arena away (MARVIN_CHECK_MEMORY): decommitted, an access faults
 fn __os_page_off(p: i64, n: i64) {
-    VirtualFree(p, n, 0x4000)                   // MEM_DECOMMIT
+    VirtualFree(cast[*void](p), n, 0x4000)                   // MEM_DECOMMIT
 }
 
 // ---------- stack traces through DLLs ----------
@@ -792,7 +792,7 @@ fn __write_all(fd: i64, p: i64, n: i64) -> i64 {
     }
     while n > 0 {
         done: u32
-        if WriteFile(h, p, u32(min(n, 1 << 30)), &done, 0) == 0 {
+        if WriteFile(h, cast[*void](p), u32(min(n, 1 << 30)), &done, 0) == 0 {
             return errno_of(GetLastError())
         }
         if done == 0 {
@@ -863,7 +863,7 @@ fn __os_read(fd: i64, p: i64, n: i64) -> i64 {
         return console_read(h, p, n)
     }
     got: u32
-    if ReadFile(h, p, u32(min(n, 1 << 30)), &got, 0) == 0 {
+    if ReadFile(h, cast[*void](p), u32(min(n, 1 << 30)), &got, 0) == 0 {
         e := GetLastError()
         if e == 109 || e == 38 {
             return 0
@@ -980,7 +980,7 @@ noinline fn __heap_grow(n: i64) -> i64 {
         // (64 GiB for the main thread's base arena; every other thread's becomes a region)
         size := if __region_depth == 0 && __tls_id == 1 { 1 << 36 } else { 1 << 34 }
         while size >= (1 << 24) {
-            p := VirtualAlloc(0, size, 0x2000, 1)          // MEM_RESERVE, PAGE_NOACCESS
+            p := cast[i64](VirtualAlloc(nil, size, 0x2000, 1))          // MEM_RESERVE, PAGE_NOACCESS
             if p != 0 {
                 __heap_base = p
                 __heap_cur = p
@@ -996,7 +996,7 @@ noinline fn __heap_grow(n: i64) -> i64 {
     // the reserved, uncommitted rest of the arena: MEMORY_BASIC_INFORMATION at __heap_end
     mbi: [6]i64
     rest := 0
-    if VirtualQuery(__heap_end, &mbi[0], 48) == 48 && mbi[1] == __heap_base && mbi[4] & 0xFFFFFFFF == 0x2000 {
+    if VirtualQuery(cast[*void](__heap_end), &mbi[0], 48) == 48 && mbi[1] == __heap_base && mbi[4] & 0xFFFFFFFF == 0x2000 {
         rest = mbi[3]
     }
     need := n - (__heap_end - __heap_cur)
@@ -1006,9 +1006,9 @@ noinline fn __heap_grow(n: i64) -> i64 {
     // what is needed, plus as much again as the arena has (between 1 and 64 MiB)
     c := (need + 0xFFFF) & ~0xFFFF
     more := min(c + min(max(__heap_end - __heap_base, 1 << 20), 1 << 26), rest)
-    if VirtualAlloc(__heap_end, more, 0x1000, 4) != 0 {      // MEM_COMMIT, PAGE_READWRITE
+    if VirtualAlloc(cast[*void](__heap_end), more, 0x1000, 4) != nil {      // MEM_COMMIT, PAGE_READWRITE
         __heap_end += more
-    } else if VirtualAlloc(__heap_end, min(c, rest), 0x1000, 4) != 0 {
+    } else if VirtualAlloc(cast[*void](__heap_end), min(c, rest), 0x1000, 4) != nil {
         __heap_end += min(c, rest)
     } else {
         __die("panic: out of memory", "", "")
@@ -1020,20 +1020,20 @@ noinline fn __heap_grow(n: i64) -> i64 {
 
 // n bytes of zeroed memory outside the arena: the address, or -errno
 fn __os_map(n: i64) -> i64 {
-    p := VirtualAlloc(0, n, 0x3000, 4)          // MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE
+    p := cast[i64](VirtualAlloc(nil, n, 0x3000, 4))          // MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE
     return if p == 0 { last_error() } else { p }
 }
 
 // gives back memory of __os_map, of an arena or a view of a mapped file: 0 or -errno
 fn __os_unmap(p: i64, n: i64) -> i64 {
     mbi: [6]i64
-    if VirtualQuery(p, &mbi[0], 48) != 48 {
+    if VirtualQuery(cast[*void](p), &mbi[0], 48) != 48 {
         return -22
     }
     ok := if (mbi[5] & 0xFFFFFFFF) == 0x40000 {
-        UnmapViewOfFile(mbi[1])                       // MEM_MAPPED
+        UnmapViewOfFile(cast[*void](mbi[1]))                       // MEM_MAPPED
     } else {
-        VirtualFree(mbi[1], 0, 0x8000)                // MEM_RELEASE
+        VirtualFree(cast[*void](mbi[1]), 0, 0x8000)                // MEM_RELEASE
     }
     return if ok == 0 { last_error() } else { 0 }
 }
@@ -1697,8 +1697,8 @@ fn __os_map_fd(fd: i64, size: i64, write: bool) -> i64 {
     h := handle(fd)
     access: u32 = if write { 6 } else { 4 }            // FILE_MAP_WRITE | FILE_MAP_READ, FILE_MAP_READ
     p := MapViewOfFile(h, access, 0, 0, size)
-    if p != 0 {
-        return p
+    if p != nil {
+        return cast[i64](p)
     }
     e := GetLastError()
     if e != 6 {
@@ -1712,10 +1712,10 @@ fn __os_map_fd(fd: i64, size: i64, write: bool) -> i64 {
     p = MapViewOfFile(m, access, 0, 0, size)
     e = GetLastError()
     CloseHandle(m)
-    if p == 0 {
+    if p == nil {
         return -errno_of(e)
     }
-    return p
+    return cast[i64](p)
 }
 
 fn __os_process_id() -> i64 {
@@ -1816,7 +1816,7 @@ fn __os_cpu_count() -> i64 {
     return max(i64(GetActiveProcessorCount(0xFFFF)), 1)
 }
 
-priv fn thread_entry(c: i64) -> u32 {
+priv fn thread_entry(c: *void) -> u32 {
     __thread_main(cast[*__ThreadCtl](c))
     return 0
 }
@@ -1824,7 +1824,7 @@ priv fn thread_entry(c: i64) -> u32 {
 // c.os[0]: the thread's handle
 fn __os_thread_create(c: *__ThreadCtl) -> i64 {
     // STACK_SIZE_PARAM_IS_A_RESERVATION: committed as it is used
-    h := CreateThread(0, c.stack, thread_entry, cast[i64](c), 0x10000, 0)
+    h := CreateThread(0, c.stack, thread_entry, c, 0x10000, 0)
     if h == 0 {
         return last_error()
     }
@@ -2093,7 +2093,7 @@ priv fn app_path(file: str) -> *u16 {
 priv fn module_base_name(h: i64, out: *u16, cap: i64) -> i64 {
     size := 512
     loop {
-        mem := VirtualAlloc(0, 2 * size, 0x3000, 4)         // MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE
+        mem := cast[i64](VirtualAlloc(nil, 2 * size, 0x3000, 4))         // MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE
         if mem == 0 {
             return 0
         }
@@ -2109,10 +2109,10 @@ priv fn module_base_name(h: i64, out: *u16, cap: i64) -> i64 {
             k := max(min(n - start, cap - 1), 0)
             memcopy(cast[i64](out), mem + 2 * start, 2 * k)
             out[k] = 0
-            VirtualFree(mem, 0, 0x8000)                         // MEM_RELEASE
+            VirtualFree(cast[*void](mem), 0, 0x8000)                         // MEM_RELEASE
             return k
         }
-        VirtualFree(mem, 0, 0x8000)
+        VirtualFree(cast[*void](mem), 0, 0x8000)
         size *= 2
     }
 }
@@ -2193,7 +2193,7 @@ fn __os_pwrite(fd: i64, p: i64, n: i64, off: i64) -> i64 {
         ov: [4]i64
         ov[2] = off
         done: u32
-        if WriteFile(h, p, u32(min(n, 1 << 30)), &done, cast[i64](&ov[0])) == 0 {
+        if WriteFile(h, cast[*void](p), u32(min(n, 1 << 30)), &done, cast[i64](&ov[0])) == 0 {
             return last_error()
         }
         if done == 0 {

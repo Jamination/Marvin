@@ -90,17 +90,17 @@ fn helpers() {
         keep(&r)
     }
     {
-        r: i32 = wl_proxy_add_listener(zero[*u8](), zero[*u8](), zero[*u8]())
+        r: i32 = wl_proxy_add_listener(zero[*u8](), zero[*void](), zero[*void]())
         keep(&r)
     }
     {
-        r: *u8 = wl_proxy_get_listener(zero[*u8]())
+        r: *void = wl_proxy_get_listener(zero[*u8]())
         keep(&r)
     }
     wl_proxy_destroy(zero[*u8]())
-    wl_proxy_set_user_data(zero[*u8](), zero[*u8]())
+    wl_proxy_set_user_data(zero[*u8](), zero[*void]())
     {
-        r: *u8 = wl_proxy_get_user_data(zero[*u8]())
+        r: *void = wl_proxy_get_user_data(zero[*u8]())
         keep(&r)
     }
     {
@@ -252,9 +252,9 @@ fn use_wl_display() {
     total += i64(WL_DISPLAY_ERROR_IMPLEMENTATION)
     total += i64(WL_DISPLAY_SYNC)
     total += i64(WL_DISPLAY_GET_REGISTRY)
-    wl_display_set_user_data(zero[*WlDisplay](), zero[*u8]())
+    wl_display_set_user_data(zero[*WlDisplay](), zero[*void]())
     {
-        r: *u8 = wl_display_get_user_data(zero[*WlDisplay]())
+        r: *void = wl_display_get_user_data(zero[*WlDisplay]())
         keep(&r)
     }
     {
@@ -278,9 +278,9 @@ fn use_wl_registry() {
         keep(&r)
     }
     total += i64(WL_REGISTRY_BIND)
-    wl_registry_set_user_data(zero[*WlRegistry](), zero[*u8]())
+    wl_registry_set_user_data(zero[*WlRegistry](), zero[*void]())
     {
-        r: *u8 = wl_registry_get_user_data(zero[*WlRegistry]())
+        r: *void = wl_registry_get_user_data(zero[*WlRegistry]())
         keep(&r)
     }
     {
@@ -293,8 +293,8 @@ fn use_wl_registry() {
         keep(&r)
     }
     l := new[WlRegistryListener]()
-    l.global = fn(data: *u8, object: *WlRegistry, a_name: u32, a_interface: *u8, a_version: u32) {}
-    l.global_remove = fn(data: *u8, object: *WlRegistry, a_name: u32) {}
+    l.global = fn(data: *void, object: *WlRegistry, a_name: u32, a_interface: *u8, a_version: u32) {}
+    l.global_remove = fn(data: *void, object: *WlRegistry, a_name: u32) {}
     total += i64(wl_registry_add_listener(zero[*WlRegistry](), l, nil))
 }
 
@@ -304,9 +304,9 @@ fn use_wl_callback() {
         r: *WlInterface = &wl_callback_interface
         keep(&r)
     }
-    wl_callback_set_user_data(zero[*WlCallback](), zero[*u8]())
+    wl_callback_set_user_data(zero[*WlCallback](), zero[*void]())
     {
-        r: *u8 = wl_callback_get_user_data(zero[*WlCallback]())
+        r: *void = wl_callback_get_user_data(zero[*WlCallback]())
         keep(&r)
     }
     {
@@ -315,7 +315,7 @@ fn use_wl_callback() {
     }
     wl_callback_destroy(zero[*WlCallback]())
     l := new[WlCallbackListener]()
-    l.done = fn(data: *u8, object: *WlCallback, a_callback_data: u32) {}
+    l.done = fn(data: *void, object: *WlCallback, a_callback_data: u32) {}
     total += i64(wl_callback_add_listener(zero[*WlCallback](), l, nil))
 }
 
@@ -328,9 +328,9 @@ fn use_wl_compositor() {
     total += i64(WL_COMPOSITOR_CREATE_SURFACE)
     total += i64(WL_COMPOSITOR_CREATE_REGION)
     total += i64(WL_COMPOSITOR_RELEASE)
-    wl_compositor_set_user_data(zero[*WlCompositor](), zero[*u8]())
+    wl_compositor_set_user_data(zero[*WlCompositor](), zero[*void]())
     {
-        r: *u8 = wl_compositor_get_user_data(zero[*WlCompositor]())
+        r: *void = wl_compositor_get_user_data(zero[*WlCompositor]())
         keep(&r)
     }
     {
@@ -360,9 +360,9 @@ fn use_wl_shm_pool() {
     total += i64(WL_SHM_POOL_CREATE_BUFFER)
     total += i64(WL_SHM_POOL_DESTROY)
     total += i64(WL_SHM_POOL_RESIZE)
-    wl_shm_pool_set_user_data(zero[*WlShmPool](), zero[*u8]())
+    wl_shm_pool_set_user_data(zero[*WlShmPool](), zero[*void]())
     {
-        r: *u8 = wl_shm_pool_get_user_data(zero[*WlShmPool]())
+        r: *void = wl_shm_pool_get_user_data(zero[*WlShmPool]())
         keep(&r)
     }
     {
@@ -536,9 +536,9 @@ fn use_wl_shm() {
     total += i64(WL_SHM_FORMAT_XYYY2101010)
     total += i64(WL_SHM_CREATE_POOL)
     total += i64(WL_SHM_RELEASE)
-    wl_shm_set_user_data(zero[*WlShm](), zero[*u8]())
+    wl_shm_set_user_data(zero[*WlShm](), zero[*void]())
     {
-        r: *u8 = wl_shm_get_user_data(zero[*WlShm]())
+        r: *void = wl_shm_get_user_data(zero[*WlShm]())
         keep(&r)
     }
     {
@@ -552,7 +552,7 @@ fn use_wl_shm() {
     }
     wl_shm_release(zero[*WlShm]())
     l := new[WlShmListener]()
-    l.format = fn(data: *u8, object: *WlShm, a_format: u32) {}
+    l.format = fn(data: *void, object: *WlShm, a_format: u32) {}
     total += i64(wl_shm_add_listener(zero[*WlShm](), l, nil))
 }
 
@@ -563,9 +563,9 @@ fn use_wl_buffer() {
         keep(&r)
     }
     total += i64(WL_BUFFER_DESTROY)
-    wl_buffer_set_user_data(zero[*WlBuffer](), zero[*u8]())
+    wl_buffer_set_user_data(zero[*WlBuffer](), zero[*void]())
     {
-        r: *u8 = wl_buffer_get_user_data(zero[*WlBuffer]())
+        r: *void = wl_buffer_get_user_data(zero[*WlBuffer]())
         keep(&r)
     }
     {
@@ -574,7 +574,7 @@ fn use_wl_buffer() {
     }
     wl_buffer_destroy(zero[*WlBuffer]())
     l := new[WlBufferListener]()
-    l.release = fn(data: *u8, object: *WlBuffer) {}
+    l.release = fn(data: *void, object: *WlBuffer) {}
     total += i64(wl_buffer_add_listener(zero[*WlBuffer](), l, nil))
 }
 
@@ -593,9 +593,9 @@ fn use_wl_data_offer() {
     total += i64(WL_DATA_OFFER_DESTROY)
     total += i64(WL_DATA_OFFER_FINISH)
     total += i64(WL_DATA_OFFER_SET_ACTIONS)
-    wl_data_offer_set_user_data(zero[*WlDataOffer](), zero[*u8]())
+    wl_data_offer_set_user_data(zero[*WlDataOffer](), zero[*void]())
     {
-        r: *u8 = wl_data_offer_get_user_data(zero[*WlDataOffer]())
+        r: *void = wl_data_offer_get_user_data(zero[*WlDataOffer]())
         keep(&r)
     }
     {
@@ -608,9 +608,9 @@ fn use_wl_data_offer() {
     wl_data_offer_finish(zero[*WlDataOffer]())
     wl_data_offer_set_actions(zero[*WlDataOffer](), zero[u32](), zero[u32]())
     l := new[WlDataOfferListener]()
-    l.offer = fn(data: *u8, object: *WlDataOffer, a_mime_type: *u8) {}
-    l.source_actions = fn(data: *u8, object: *WlDataOffer, a_source_actions: u32) {}
-    l.action = fn(data: *u8, object: *WlDataOffer, a_dnd_action: u32) {}
+    l.offer = fn(data: *void, object: *WlDataOffer, a_mime_type: *u8) {}
+    l.source_actions = fn(data: *void, object: *WlDataOffer, a_source_actions: u32) {}
+    l.action = fn(data: *void, object: *WlDataOffer, a_dnd_action: u32) {}
     total += i64(wl_data_offer_add_listener(zero[*WlDataOffer](), l, nil))
 }
 
@@ -625,9 +625,9 @@ fn use_wl_data_source() {
     total += i64(WL_DATA_SOURCE_OFFER)
     total += i64(WL_DATA_SOURCE_DESTROY)
     total += i64(WL_DATA_SOURCE_SET_ACTIONS)
-    wl_data_source_set_user_data(zero[*WlDataSource](), zero[*u8]())
+    wl_data_source_set_user_data(zero[*WlDataSource](), zero[*void]())
     {
-        r: *u8 = wl_data_source_get_user_data(zero[*WlDataSource]())
+        r: *void = wl_data_source_get_user_data(zero[*WlDataSource]())
         keep(&r)
     }
     {
@@ -638,12 +638,12 @@ fn use_wl_data_source() {
     wl_data_source_destroy(zero[*WlDataSource]())
     wl_data_source_set_actions(zero[*WlDataSource](), zero[u32]())
     l := new[WlDataSourceListener]()
-    l.target = fn(data: *u8, object: *WlDataSource, a_mime_type: *u8) {}
-    l.send = fn(data: *u8, object: *WlDataSource, a_mime_type: *u8, a_fd: i32) {}
-    l.cancelled = fn(data: *u8, object: *WlDataSource) {}
-    l.dnd_drop_performed = fn(data: *u8, object: *WlDataSource) {}
-    l.dnd_finished = fn(data: *u8, object: *WlDataSource) {}
-    l.action = fn(data: *u8, object: *WlDataSource, a_dnd_action: u32) {}
+    l.target = fn(data: *void, object: *WlDataSource, a_mime_type: *u8) {}
+    l.send = fn(data: *void, object: *WlDataSource, a_mime_type: *u8, a_fd: i32) {}
+    l.cancelled = fn(data: *void, object: *WlDataSource) {}
+    l.dnd_drop_performed = fn(data: *void, object: *WlDataSource) {}
+    l.dnd_finished = fn(data: *void, object: *WlDataSource) {}
+    l.action = fn(data: *void, object: *WlDataSource, a_dnd_action: u32) {}
     total += i64(wl_data_source_add_listener(zero[*WlDataSource](), l, nil))
 }
 
@@ -658,9 +658,9 @@ fn use_wl_data_device() {
     total += i64(WL_DATA_DEVICE_START_DRAG)
     total += i64(WL_DATA_DEVICE_SET_SELECTION)
     total += i64(WL_DATA_DEVICE_RELEASE)
-    wl_data_device_set_user_data(zero[*WlDataDevice](), zero[*u8]())
+    wl_data_device_set_user_data(zero[*WlDataDevice](), zero[*void]())
     {
-        r: *u8 = wl_data_device_get_user_data(zero[*WlDataDevice]())
+        r: *void = wl_data_device_get_user_data(zero[*WlDataDevice]())
         keep(&r)
     }
     {
@@ -672,12 +672,12 @@ fn use_wl_data_device() {
     wl_data_device_set_selection(zero[*WlDataDevice](), zero[*WlDataSource](), zero[u32]())
     wl_data_device_release(zero[*WlDataDevice]())
     l := new[WlDataDeviceListener]()
-    l.data_offer = fn(data: *u8, object: *WlDataDevice, a_id: *WlDataOffer) {}
-    l.enter = fn(data: *u8, object: *WlDataDevice, a_serial: u32, a_surface: *WlSurface, a_x: i32, a_y: i32, a_id: *WlDataOffer) {}
-    l.leave = fn(data: *u8, object: *WlDataDevice) {}
-    l.motion = fn(data: *u8, object: *WlDataDevice, a_time: u32, a_x: i32, a_y: i32) {}
-    l.drop = fn(data: *u8, object: *WlDataDevice) {}
-    l.selection = fn(data: *u8, object: *WlDataDevice, a_id: *WlDataOffer) {}
+    l.data_offer = fn(data: *void, object: *WlDataDevice, a_id: *WlDataOffer) {}
+    l.enter = fn(data: *void, object: *WlDataDevice, a_serial: u32, a_surface: *WlSurface, a_x: i32, a_y: i32, a_id: *WlDataOffer) {}
+    l.leave = fn(data: *void, object: *WlDataDevice) {}
+    l.motion = fn(data: *void, object: *WlDataDevice, a_time: u32, a_x: i32, a_y: i32) {}
+    l.drop = fn(data: *void, object: *WlDataDevice) {}
+    l.selection = fn(data: *void, object: *WlDataDevice, a_id: *WlDataOffer) {}
     total += i64(wl_data_device_add_listener(zero[*WlDataDevice](), l, nil))
 }
 
@@ -694,9 +694,9 @@ fn use_wl_data_device_manager() {
     total += i64(WL_DATA_DEVICE_MANAGER_CREATE_DATA_SOURCE)
     total += i64(WL_DATA_DEVICE_MANAGER_GET_DATA_DEVICE)
     total += i64(WL_DATA_DEVICE_MANAGER_RELEASE)
-    wl_data_device_manager_set_user_data(zero[*WlDataDeviceManager](), zero[*u8]())
+    wl_data_device_manager_set_user_data(zero[*WlDataDeviceManager](), zero[*void]())
     {
-        r: *u8 = wl_data_device_manager_get_user_data(zero[*WlDataDeviceManager]())
+        r: *void = wl_data_device_manager_get_user_data(zero[*WlDataDeviceManager]())
         keep(&r)
     }
     {
@@ -723,9 +723,9 @@ fn use_wl_shell() {
     }
     total += i64(WL_SHELL_ERROR_ROLE)
     total += i64(WL_SHELL_GET_SHELL_SURFACE)
-    wl_shell_set_user_data(zero[*WlShell](), zero[*u8]())
+    wl_shell_set_user_data(zero[*WlShell](), zero[*void]())
     {
-        r: *u8 = wl_shell_get_user_data(zero[*WlShell]())
+        r: *void = wl_shell_get_user_data(zero[*WlShell]())
         keep(&r)
     }
     {
@@ -769,9 +769,9 @@ fn use_wl_shell_surface() {
     total += i64(WL_SHELL_SURFACE_SET_MAXIMIZED)
     total += i64(WL_SHELL_SURFACE_SET_TITLE)
     total += i64(WL_SHELL_SURFACE_SET_CLASS)
-    wl_shell_surface_set_user_data(zero[*WlShellSurface](), zero[*u8]())
+    wl_shell_surface_set_user_data(zero[*WlShellSurface](), zero[*void]())
     {
-        r: *u8 = wl_shell_surface_get_user_data(zero[*WlShellSurface]())
+        r: *void = wl_shell_surface_get_user_data(zero[*WlShellSurface]())
         keep(&r)
     }
     {
@@ -790,9 +790,9 @@ fn use_wl_shell_surface() {
     wl_shell_surface_set_title(zero[*WlShellSurface](), zero[str]())
     wl_shell_surface_set_class(zero[*WlShellSurface](), zero[str]())
     l := new[WlShellSurfaceListener]()
-    l.ping = fn(data: *u8, object: *WlShellSurface, a_serial: u32) {}
-    l.configure = fn(data: *u8, object: *WlShellSurface, a_edges: u32, a_width: i32, a_height: i32) {}
-    l.popup_done = fn(data: *u8, object: *WlShellSurface) {}
+    l.ping = fn(data: *void, object: *WlShellSurface, a_serial: u32) {}
+    l.configure = fn(data: *void, object: *WlShellSurface, a_edges: u32, a_width: i32, a_height: i32) {}
+    l.popup_done = fn(data: *void, object: *WlShellSurface) {}
     total += i64(wl_shell_surface_add_listener(zero[*WlShellSurface](), l, nil))
 }
 
@@ -820,9 +820,9 @@ fn use_wl_surface() {
     total += i64(WL_SURFACE_DAMAGE_BUFFER)
     total += i64(WL_SURFACE_OFFSET)
     total += i64(WL_SURFACE_GET_RELEASE)
-    wl_surface_set_user_data(zero[*WlSurface](), zero[*u8]())
+    wl_surface_set_user_data(zero[*WlSurface](), zero[*void]())
     {
-        r: *u8 = wl_surface_get_user_data(zero[*WlSurface]())
+        r: *void = wl_surface_get_user_data(zero[*WlSurface]())
         keep(&r)
     }
     {
@@ -848,10 +848,10 @@ fn use_wl_surface() {
         keep(&r)
     }
     l := new[WlSurfaceListener]()
-    l.enter = fn(data: *u8, object: *WlSurface, a_output: *WlOutput) {}
-    l.leave = fn(data: *u8, object: *WlSurface, a_output: *WlOutput) {}
-    l.preferred_buffer_scale = fn(data: *u8, object: *WlSurface, a_factor: i32) {}
-    l.preferred_buffer_transform = fn(data: *u8, object: *WlSurface, a_transform: u32) {}
+    l.enter = fn(data: *void, object: *WlSurface, a_output: *WlOutput) {}
+    l.leave = fn(data: *void, object: *WlSurface, a_output: *WlOutput) {}
+    l.preferred_buffer_scale = fn(data: *void, object: *WlSurface, a_factor: i32) {}
+    l.preferred_buffer_transform = fn(data: *void, object: *WlSurface, a_transform: u32) {}
     total += i64(wl_surface_add_listener(zero[*WlSurface](), l, nil))
 }
 
@@ -869,9 +869,9 @@ fn use_wl_seat() {
     total += i64(WL_SEAT_GET_KEYBOARD)
     total += i64(WL_SEAT_GET_TOUCH)
     total += i64(WL_SEAT_RELEASE)
-    wl_seat_set_user_data(zero[*WlSeat](), zero[*u8]())
+    wl_seat_set_user_data(zero[*WlSeat](), zero[*void]())
     {
-        r: *u8 = wl_seat_get_user_data(zero[*WlSeat]())
+        r: *void = wl_seat_get_user_data(zero[*WlSeat]())
         keep(&r)
     }
     {
@@ -893,8 +893,8 @@ fn use_wl_seat() {
     }
     wl_seat_release(zero[*WlSeat]())
     l := new[WlSeatListener]()
-    l.capabilities = fn(data: *u8, object: *WlSeat, a_capabilities: u32) {}
-    l.name = fn(data: *u8, object: *WlSeat, a_name: *u8) {}
+    l.capabilities = fn(data: *void, object: *WlSeat, a_capabilities: u32) {}
+    l.name = fn(data: *void, object: *WlSeat, a_name: *u8) {}
     total += i64(wl_seat_add_listener(zero[*WlSeat](), l, nil))
 }
 
@@ -917,9 +917,9 @@ fn use_wl_pointer() {
     total += i64(WL_POINTER_AXIS_RELATIVE_DIRECTION_INVERTED)
     total += i64(WL_POINTER_SET_CURSOR)
     total += i64(WL_POINTER_RELEASE)
-    wl_pointer_set_user_data(zero[*WlPointer](), zero[*u8]())
+    wl_pointer_set_user_data(zero[*WlPointer](), zero[*void]())
     {
-        r: *u8 = wl_pointer_get_user_data(zero[*WlPointer]())
+        r: *void = wl_pointer_get_user_data(zero[*WlPointer]())
         keep(&r)
     }
     {
@@ -930,18 +930,18 @@ fn use_wl_pointer() {
     wl_pointer_set_cursor(zero[*WlPointer](), zero[u32](), zero[*WlSurface](), zero[i32](), zero[i32]())
     wl_pointer_release(zero[*WlPointer]())
     l := new[WlPointerListener]()
-    l.enter = fn(data: *u8, object: *WlPointer, a_serial: u32, a_surface: *WlSurface, a_surface_x: i32, a_surface_y: i32) {}
-    l.leave = fn(data: *u8, object: *WlPointer, a_serial: u32, a_surface: *WlSurface) {}
-    l.motion = fn(data: *u8, object: *WlPointer, a_time: u32, a_surface_x: i32, a_surface_y: i32) {}
-    l.button = fn(data: *u8, object: *WlPointer, a_serial: u32, a_time: u32, a_button: u32, a_state: u32) {}
-    l.axis = fn(data: *u8, object: *WlPointer, a_time: u32, a_axis: u32, a_value: i32) {}
-    l.frame = fn(data: *u8, object: *WlPointer) {}
-    l.axis_source = fn(data: *u8, object: *WlPointer, a_axis_source: u32) {}
-    l.axis_stop = fn(data: *u8, object: *WlPointer, a_time: u32, a_axis: u32) {}
-    l.axis_discrete = fn(data: *u8, object: *WlPointer, a_axis: u32, a_discrete: i32) {}
-    l.axis_value120 = fn(data: *u8, object: *WlPointer, a_axis: u32, a_value120: i32) {}
-    l.axis_relative_direction = fn(data: *u8, object: *WlPointer, a_axis: u32, a_direction: u32) {}
-    l.warp = fn(data: *u8, object: *WlPointer, a_surface_x: i32, a_surface_y: i32) {}
+    l.enter = fn(data: *void, object: *WlPointer, a_serial: u32, a_surface: *WlSurface, a_surface_x: i32, a_surface_y: i32) {}
+    l.leave = fn(data: *void, object: *WlPointer, a_serial: u32, a_surface: *WlSurface) {}
+    l.motion = fn(data: *void, object: *WlPointer, a_time: u32, a_surface_x: i32, a_surface_y: i32) {}
+    l.button = fn(data: *void, object: *WlPointer, a_serial: u32, a_time: u32, a_button: u32, a_state: u32) {}
+    l.axis = fn(data: *void, object: *WlPointer, a_time: u32, a_axis: u32, a_value: i32) {}
+    l.frame = fn(data: *void, object: *WlPointer) {}
+    l.axis_source = fn(data: *void, object: *WlPointer, a_axis_source: u32) {}
+    l.axis_stop = fn(data: *void, object: *WlPointer, a_time: u32, a_axis: u32) {}
+    l.axis_discrete = fn(data: *void, object: *WlPointer, a_axis: u32, a_discrete: i32) {}
+    l.axis_value120 = fn(data: *void, object: *WlPointer, a_axis: u32, a_value120: i32) {}
+    l.axis_relative_direction = fn(data: *void, object: *WlPointer, a_axis: u32, a_direction: u32) {}
+    l.warp = fn(data: *void, object: *WlPointer, a_surface_x: i32, a_surface_y: i32) {}
     total += i64(wl_pointer_add_listener(zero[*WlPointer](), l, nil))
 }
 
@@ -957,9 +957,9 @@ fn use_wl_keyboard() {
     total += i64(WL_KEYBOARD_KEY_STATE_PRESSED)
     total += i64(WL_KEYBOARD_KEY_STATE_REPEATED)
     total += i64(WL_KEYBOARD_RELEASE)
-    wl_keyboard_set_user_data(zero[*WlKeyboard](), zero[*u8]())
+    wl_keyboard_set_user_data(zero[*WlKeyboard](), zero[*void]())
     {
-        r: *u8 = wl_keyboard_get_user_data(zero[*WlKeyboard]())
+        r: *void = wl_keyboard_get_user_data(zero[*WlKeyboard]())
         keep(&r)
     }
     {
@@ -969,12 +969,12 @@ fn use_wl_keyboard() {
     wl_keyboard_destroy(zero[*WlKeyboard]())
     wl_keyboard_release(zero[*WlKeyboard]())
     l := new[WlKeyboardListener]()
-    l.keymap = fn(data: *u8, object: *WlKeyboard, a_format: u32, a_fd: i32, a_size: u32) {}
-    l.enter = fn(data: *u8, object: *WlKeyboard, a_serial: u32, a_surface: *WlSurface, a_keys: *WlArray) {}
-    l.leave = fn(data: *u8, object: *WlKeyboard, a_serial: u32, a_surface: *WlSurface) {}
-    l.key = fn(data: *u8, object: *WlKeyboard, a_serial: u32, a_time: u32, a_key: u32, a_state: u32) {}
-    l.modifiers = fn(data: *u8, object: *WlKeyboard, a_serial: u32, a_mods_depressed: u32, a_mods_latched: u32, a_mods_locked: u32, a_group: u32) {}
-    l.repeat_info = fn(data: *u8, object: *WlKeyboard, a_rate: i32, a_delay: i32) {}
+    l.keymap = fn(data: *void, object: *WlKeyboard, a_format: u32, a_fd: i32, a_size: u32) {}
+    l.enter = fn(data: *void, object: *WlKeyboard, a_serial: u32, a_surface: *WlSurface, a_keys: *WlArray) {}
+    l.leave = fn(data: *void, object: *WlKeyboard, a_serial: u32, a_surface: *WlSurface) {}
+    l.key = fn(data: *void, object: *WlKeyboard, a_serial: u32, a_time: u32, a_key: u32, a_state: u32) {}
+    l.modifiers = fn(data: *void, object: *WlKeyboard, a_serial: u32, a_mods_depressed: u32, a_mods_latched: u32, a_mods_locked: u32, a_group: u32) {}
+    l.repeat_info = fn(data: *void, object: *WlKeyboard, a_rate: i32, a_delay: i32) {}
     total += i64(wl_keyboard_add_listener(zero[*WlKeyboard](), l, nil))
 }
 
@@ -985,9 +985,9 @@ fn use_wl_touch() {
         keep(&r)
     }
     total += i64(WL_TOUCH_RELEASE)
-    wl_touch_set_user_data(zero[*WlTouch](), zero[*u8]())
+    wl_touch_set_user_data(zero[*WlTouch](), zero[*void]())
     {
-        r: *u8 = wl_touch_get_user_data(zero[*WlTouch]())
+        r: *void = wl_touch_get_user_data(zero[*WlTouch]())
         keep(&r)
     }
     {
@@ -997,13 +997,13 @@ fn use_wl_touch() {
     wl_touch_destroy(zero[*WlTouch]())
     wl_touch_release(zero[*WlTouch]())
     l := new[WlTouchListener]()
-    l.down = fn(data: *u8, object: *WlTouch, a_serial: u32, a_time: u32, a_surface: *WlSurface, a_id: i32, a_x: i32, a_y: i32) {}
-    l.up = fn(data: *u8, object: *WlTouch, a_serial: u32, a_time: u32, a_id: i32) {}
-    l.motion = fn(data: *u8, object: *WlTouch, a_time: u32, a_id: i32, a_x: i32, a_y: i32) {}
-    l.frame = fn(data: *u8, object: *WlTouch) {}
-    l.cancel = fn(data: *u8, object: *WlTouch) {}
-    l.shape = fn(data: *u8, object: *WlTouch, a_id: i32, a_major: i32, a_minor: i32) {}
-    l.orientation = fn(data: *u8, object: *WlTouch, a_id: i32, a_orientation: i32) {}
+    l.down = fn(data: *void, object: *WlTouch, a_serial: u32, a_time: u32, a_surface: *WlSurface, a_id: i32, a_x: i32, a_y: i32) {}
+    l.up = fn(data: *void, object: *WlTouch, a_serial: u32, a_time: u32, a_id: i32) {}
+    l.motion = fn(data: *void, object: *WlTouch, a_time: u32, a_id: i32, a_x: i32, a_y: i32) {}
+    l.frame = fn(data: *void, object: *WlTouch) {}
+    l.cancel = fn(data: *void, object: *WlTouch) {}
+    l.shape = fn(data: *void, object: *WlTouch, a_id: i32, a_major: i32, a_minor: i32) {}
+    l.orientation = fn(data: *void, object: *WlTouch, a_id: i32, a_orientation: i32) {}
     total += i64(wl_touch_add_listener(zero[*WlTouch](), l, nil))
 }
 
@@ -1030,9 +1030,9 @@ fn use_wl_output() {
     total += i64(WL_OUTPUT_MODE_CURRENT)
     total += i64(WL_OUTPUT_MODE_PREFERRED)
     total += i64(WL_OUTPUT_RELEASE)
-    wl_output_set_user_data(zero[*WlOutput](), zero[*u8]())
+    wl_output_set_user_data(zero[*WlOutput](), zero[*void]())
     {
-        r: *u8 = wl_output_get_user_data(zero[*WlOutput]())
+        r: *void = wl_output_get_user_data(zero[*WlOutput]())
         keep(&r)
     }
     {
@@ -1042,12 +1042,12 @@ fn use_wl_output() {
     wl_output_destroy(zero[*WlOutput]())
     wl_output_release(zero[*WlOutput]())
     l := new[WlOutputListener]()
-    l.geometry = fn(data: *u8, object: *WlOutput, a_x: i32, a_y: i32, a_physical_width: i32, a_physical_height: i32, a_subpixel: i32, a_make: *u8, a_model: *u8, a_transform: i32) {}
-    l.mode = fn(data: *u8, object: *WlOutput, a_flags: u32, a_width: i32, a_height: i32, a_refresh: i32) {}
-    l.done = fn(data: *u8, object: *WlOutput) {}
-    l.scale = fn(data: *u8, object: *WlOutput, a_factor: i32) {}
-    l.name = fn(data: *u8, object: *WlOutput, a_name: *u8) {}
-    l.description = fn(data: *u8, object: *WlOutput, a_description: *u8) {}
+    l.geometry = fn(data: *void, object: *WlOutput, a_x: i32, a_y: i32, a_physical_width: i32, a_physical_height: i32, a_subpixel: i32, a_make: *u8, a_model: *u8, a_transform: i32) {}
+    l.mode = fn(data: *void, object: *WlOutput, a_flags: u32, a_width: i32, a_height: i32, a_refresh: i32) {}
+    l.done = fn(data: *void, object: *WlOutput) {}
+    l.scale = fn(data: *void, object: *WlOutput, a_factor: i32) {}
+    l.name = fn(data: *void, object: *WlOutput, a_name: *u8) {}
+    l.description = fn(data: *void, object: *WlOutput, a_description: *u8) {}
     total += i64(wl_output_add_listener(zero[*WlOutput](), l, nil))
 }
 
@@ -1060,9 +1060,9 @@ fn use_wl_region() {
     total += i64(WL_REGION_DESTROY)
     total += i64(WL_REGION_ADD)
     total += i64(WL_REGION_SUBTRACT)
-    wl_region_set_user_data(zero[*WlRegion](), zero[*u8]())
+    wl_region_set_user_data(zero[*WlRegion](), zero[*void]())
     {
-        r: *u8 = wl_region_get_user_data(zero[*WlRegion]())
+        r: *void = wl_region_get_user_data(zero[*WlRegion]())
         keep(&r)
     }
     {
@@ -1084,9 +1084,9 @@ fn use_wl_subcompositor() {
     total += i64(WL_SUBCOMPOSITOR_ERROR_BAD_PARENT)
     total += i64(WL_SUBCOMPOSITOR_DESTROY)
     total += i64(WL_SUBCOMPOSITOR_GET_SUBSURFACE)
-    wl_subcompositor_set_user_data(zero[*WlSubcompositor](), zero[*u8]())
+    wl_subcompositor_set_user_data(zero[*WlSubcompositor](), zero[*void]())
     {
-        r: *u8 = wl_subcompositor_get_user_data(zero[*WlSubcompositor]())
+        r: *void = wl_subcompositor_get_user_data(zero[*WlSubcompositor]())
         keep(&r)
     }
     {
@@ -1113,9 +1113,9 @@ fn use_wl_subsurface() {
     total += i64(WL_SUBSURFACE_PLACE_BELOW)
     total += i64(WL_SUBSURFACE_SET_SYNC)
     total += i64(WL_SUBSURFACE_SET_DESYNC)
-    wl_subsurface_set_user_data(zero[*WlSubsurface](), zero[*u8]())
+    wl_subsurface_set_user_data(zero[*WlSubsurface](), zero[*void]())
     {
-        r: *u8 = wl_subsurface_get_user_data(zero[*WlSubsurface]())
+        r: *void = wl_subsurface_get_user_data(zero[*WlSubsurface]())
         keep(&r)
     }
     {
@@ -1140,9 +1140,9 @@ fn use_wl_fixes() {
     total += i64(WL_FIXES_DESTROY)
     total += i64(WL_FIXES_DESTROY_REGISTRY)
     total += i64(WL_FIXES_ACK_GLOBAL_REMOVE)
-    wl_fixes_set_user_data(zero[*WlFixes](), zero[*u8]())
+    wl_fixes_set_user_data(zero[*WlFixes](), zero[*void]())
     {
-        r: *u8 = wl_fixes_get_user_data(zero[*WlFixes]())
+        r: *void = wl_fixes_get_user_data(zero[*WlFixes]())
         keep(&r)
     }
     {
@@ -1171,9 +1171,9 @@ fn use_xdg_wm_base() {
     total += i64(XDG_WM_BASE_CREATE_POSITIONER)
     total += i64(XDG_WM_BASE_GET_XDG_SURFACE)
     total += i64(XDG_WM_BASE_PONG)
-    xdg_wm_base_set_user_data(zero[*XdgWmBase](), zero[*u8]())
+    xdg_wm_base_set_user_data(zero[*XdgWmBase](), zero[*void]())
     {
-        r: *u8 = xdg_wm_base_get_user_data(zero[*XdgWmBase]())
+        r: *void = xdg_wm_base_get_user_data(zero[*XdgWmBase]())
         keep(&r)
     }
     {
@@ -1191,7 +1191,7 @@ fn use_xdg_wm_base() {
     }
     xdg_wm_base_pong(zero[*XdgWmBase](), zero[u32]())
     l := new[XdgWmBaseListener]()
-    l.ping = fn(data: *u8, object: *XdgWmBase, a_serial: u32) {}
+    l.ping = fn(data: *void, object: *XdgWmBase, a_serial: u32) {}
     total += i64(xdg_wm_base_add_listener(zero[*XdgWmBase](), l, nil))
 }
 
@@ -1237,9 +1237,9 @@ fn use_xdg_positioner() {
     total += i64(XDG_POSITIONER_SET_REACTIVE)
     total += i64(XDG_POSITIONER_SET_PARENT_SIZE)
     total += i64(XDG_POSITIONER_SET_PARENT_CONFIGURE)
-    xdg_positioner_set_user_data(zero[*XdgPositioner](), zero[*u8]())
+    xdg_positioner_set_user_data(zero[*XdgPositioner](), zero[*void]())
     {
-        r: *u8 = xdg_positioner_get_user_data(zero[*XdgPositioner]())
+        r: *void = xdg_positioner_get_user_data(zero[*XdgPositioner]())
         keep(&r)
     }
     {
@@ -1275,9 +1275,9 @@ fn use_xdg_surface() {
     total += i64(XDG_SURFACE_GET_POPUP)
     total += i64(XDG_SURFACE_SET_WINDOW_GEOMETRY)
     total += i64(XDG_SURFACE_ACK_CONFIGURE)
-    xdg_surface_set_user_data(zero[*XdgSurface](), zero[*u8]())
+    xdg_surface_set_user_data(zero[*XdgSurface](), zero[*void]())
     {
-        r: *u8 = xdg_surface_get_user_data(zero[*XdgSurface]())
+        r: *void = xdg_surface_get_user_data(zero[*XdgSurface]())
         keep(&r)
     }
     {
@@ -1296,7 +1296,7 @@ fn use_xdg_surface() {
     xdg_surface_set_window_geometry(zero[*XdgSurface](), zero[i32](), zero[i32](), zero[i32](), zero[i32]())
     xdg_surface_ack_configure(zero[*XdgSurface](), zero[u32]())
     l := new[XdgSurfaceListener]()
-    l.configure = fn(data: *u8, object: *XdgSurface, a_serial: u32) {}
+    l.configure = fn(data: *void, object: *XdgSurface, a_serial: u32) {}
     total += i64(xdg_surface_add_listener(zero[*XdgSurface](), l, nil))
 }
 
@@ -1349,9 +1349,9 @@ fn use_xdg_toplevel() {
     total += i64(XDG_TOPLEVEL_SET_FULLSCREEN)
     total += i64(XDG_TOPLEVEL_UNSET_FULLSCREEN)
     total += i64(XDG_TOPLEVEL_SET_MINIMIZED)
-    xdg_toplevel_set_user_data(zero[*XdgToplevel](), zero[*u8]())
+    xdg_toplevel_set_user_data(zero[*XdgToplevel](), zero[*void]())
     {
-        r: *u8 = xdg_toplevel_get_user_data(zero[*XdgToplevel]())
+        r: *void = xdg_toplevel_get_user_data(zero[*XdgToplevel]())
         keep(&r)
     }
     {
@@ -1373,10 +1373,10 @@ fn use_xdg_toplevel() {
     xdg_toplevel_unset_fullscreen(zero[*XdgToplevel]())
     xdg_toplevel_set_minimized(zero[*XdgToplevel]())
     l := new[XdgToplevelListener]()
-    l.configure = fn(data: *u8, object: *XdgToplevel, a_width: i32, a_height: i32, a_states: *WlArray) {}
-    l.close = fn(data: *u8, object: *XdgToplevel) {}
-    l.configure_bounds = fn(data: *u8, object: *XdgToplevel, a_width: i32, a_height: i32) {}
-    l.wm_capabilities = fn(data: *u8, object: *XdgToplevel, a_capabilities: *WlArray) {}
+    l.configure = fn(data: *void, object: *XdgToplevel, a_width: i32, a_height: i32, a_states: *WlArray) {}
+    l.close = fn(data: *void, object: *XdgToplevel) {}
+    l.configure_bounds = fn(data: *void, object: *XdgToplevel, a_width: i32, a_height: i32) {}
+    l.wm_capabilities = fn(data: *void, object: *XdgToplevel, a_capabilities: *WlArray) {}
     total += i64(xdg_toplevel_add_listener(zero[*XdgToplevel](), l, nil))
 }
 
@@ -1390,9 +1390,9 @@ fn use_xdg_popup() {
     total += i64(XDG_POPUP_DESTROY)
     total += i64(XDG_POPUP_GRAB)
     total += i64(XDG_POPUP_REPOSITION)
-    xdg_popup_set_user_data(zero[*XdgPopup](), zero[*u8]())
+    xdg_popup_set_user_data(zero[*XdgPopup](), zero[*void]())
     {
-        r: *u8 = xdg_popup_get_user_data(zero[*XdgPopup]())
+        r: *void = xdg_popup_get_user_data(zero[*XdgPopup]())
         keep(&r)
     }
     {
@@ -1403,9 +1403,9 @@ fn use_xdg_popup() {
     xdg_popup_grab(zero[*XdgPopup](), zero[*WlSeat](), zero[u32]())
     xdg_popup_reposition(zero[*XdgPopup](), zero[*XdgPositioner](), zero[u32]())
     l := new[XdgPopupListener]()
-    l.configure = fn(data: *u8, object: *XdgPopup, a_x: i32, a_y: i32, a_width: i32, a_height: i32) {}
-    l.popup_done = fn(data: *u8, object: *XdgPopup) {}
-    l.repositioned = fn(data: *u8, object: *XdgPopup, a_token: u32) {}
+    l.configure = fn(data: *void, object: *XdgPopup, a_x: i32, a_y: i32, a_width: i32, a_height: i32) {}
+    l.popup_done = fn(data: *void, object: *XdgPopup) {}
+    l.repositioned = fn(data: *void, object: *XdgPopup, a_token: u32) {}
     total += i64(xdg_popup_add_listener(zero[*XdgPopup](), l, nil))
 }
 
@@ -1417,9 +1417,9 @@ fn use_zxdg_decoration_manager_v1() {
     }
     total += i64(ZXDG_DECORATION_MANAGER_V1_DESTROY)
     total += i64(ZXDG_DECORATION_MANAGER_V1_GET_TOPLEVEL_DECORATION)
-    zxdg_decoration_manager_v1_set_user_data(zero[*ZxdgDecorationManagerV1](), zero[*u8]())
+    zxdg_decoration_manager_v1_set_user_data(zero[*ZxdgDecorationManagerV1](), zero[*void]())
     {
-        r: *u8 = zxdg_decoration_manager_v1_get_user_data(zero[*ZxdgDecorationManagerV1]())
+        r: *void = zxdg_decoration_manager_v1_get_user_data(zero[*ZxdgDecorationManagerV1]())
         keep(&r)
     }
     {
@@ -1448,9 +1448,9 @@ fn use_zxdg_toplevel_decoration_v1() {
     total += i64(ZXDG_TOPLEVEL_DECORATION_V1_DESTROY)
     total += i64(ZXDG_TOPLEVEL_DECORATION_V1_SET_MODE)
     total += i64(ZXDG_TOPLEVEL_DECORATION_V1_UNSET_MODE)
-    zxdg_toplevel_decoration_v1_set_user_data(zero[*ZxdgToplevelDecorationV1](), zero[*u8]())
+    zxdg_toplevel_decoration_v1_set_user_data(zero[*ZxdgToplevelDecorationV1](), zero[*void]())
     {
-        r: *u8 = zxdg_toplevel_decoration_v1_get_user_data(zero[*ZxdgToplevelDecorationV1]())
+        r: *void = zxdg_toplevel_decoration_v1_get_user_data(zero[*ZxdgToplevelDecorationV1]())
         keep(&r)
     }
     {
@@ -1461,7 +1461,7 @@ fn use_zxdg_toplevel_decoration_v1() {
     zxdg_toplevel_decoration_v1_set_mode(zero[*ZxdgToplevelDecorationV1](), zero[u32]())
     zxdg_toplevel_decoration_v1_unset_mode(zero[*ZxdgToplevelDecorationV1]())
     l := new[ZxdgToplevelDecorationV1Listener]()
-    l.configure = fn(data: *u8, object: *ZxdgToplevelDecorationV1, a_mode: u32) {}
+    l.configure = fn(data: *void, object: *ZxdgToplevelDecorationV1, a_mode: u32) {}
     total += i64(zxdg_toplevel_decoration_v1_add_listener(zero[*ZxdgToplevelDecorationV1](), l, nil))
 }
 
@@ -1473,9 +1473,9 @@ fn use_zwp_relative_pointer_manager_v1() {
     }
     total += i64(ZWP_RELATIVE_POINTER_MANAGER_V1_DESTROY)
     total += i64(ZWP_RELATIVE_POINTER_MANAGER_V1_GET_RELATIVE_POINTER)
-    zwp_relative_pointer_manager_v1_set_user_data(zero[*ZwpRelativePointerManagerV1](), zero[*u8]())
+    zwp_relative_pointer_manager_v1_set_user_data(zero[*ZwpRelativePointerManagerV1](), zero[*void]())
     {
-        r: *u8 = zwp_relative_pointer_manager_v1_get_user_data(zero[*ZwpRelativePointerManagerV1]())
+        r: *void = zwp_relative_pointer_manager_v1_get_user_data(zero[*ZwpRelativePointerManagerV1]())
         keep(&r)
     }
     {
@@ -1496,9 +1496,9 @@ fn use_zwp_relative_pointer_v1() {
         keep(&r)
     }
     total += i64(ZWP_RELATIVE_POINTER_V1_DESTROY)
-    zwp_relative_pointer_v1_set_user_data(zero[*ZwpRelativePointerV1](), zero[*u8]())
+    zwp_relative_pointer_v1_set_user_data(zero[*ZwpRelativePointerV1](), zero[*void]())
     {
-        r: *u8 = zwp_relative_pointer_v1_get_user_data(zero[*ZwpRelativePointerV1]())
+        r: *void = zwp_relative_pointer_v1_get_user_data(zero[*ZwpRelativePointerV1]())
         keep(&r)
     }
     {
@@ -1507,7 +1507,7 @@ fn use_zwp_relative_pointer_v1() {
     }
     zwp_relative_pointer_v1_destroy(zero[*ZwpRelativePointerV1]())
     l := new[ZwpRelativePointerV1Listener]()
-    l.relative_motion = fn(data: *u8, object: *ZwpRelativePointerV1, a_utime_hi: u32, a_utime_lo: u32, a_dx: i32, a_dy: i32, a_dx_unaccel: i32, a_dy_unaccel: i32) {}
+    l.relative_motion = fn(data: *void, object: *ZwpRelativePointerV1, a_utime_hi: u32, a_utime_lo: u32, a_dx: i32, a_dy: i32, a_dx_unaccel: i32, a_dy_unaccel: i32) {}
     total += i64(zwp_relative_pointer_v1_add_listener(zero[*ZwpRelativePointerV1](), l, nil))
 }
 
@@ -1523,9 +1523,9 @@ fn use_zwp_pointer_constraints_v1() {
     total += i64(ZWP_POINTER_CONSTRAINTS_V1_DESTROY)
     total += i64(ZWP_POINTER_CONSTRAINTS_V1_LOCK_POINTER)
     total += i64(ZWP_POINTER_CONSTRAINTS_V1_CONFINE_POINTER)
-    zwp_pointer_constraints_v1_set_user_data(zero[*ZwpPointerConstraintsV1](), zero[*u8]())
+    zwp_pointer_constraints_v1_set_user_data(zero[*ZwpPointerConstraintsV1](), zero[*void]())
     {
-        r: *u8 = zwp_pointer_constraints_v1_get_user_data(zero[*ZwpPointerConstraintsV1]())
+        r: *void = zwp_pointer_constraints_v1_get_user_data(zero[*ZwpPointerConstraintsV1]())
         keep(&r)
     }
     {
@@ -1552,9 +1552,9 @@ fn use_zwp_locked_pointer_v1() {
     total += i64(ZWP_LOCKED_POINTER_V1_DESTROY)
     total += i64(ZWP_LOCKED_POINTER_V1_SET_CURSOR_POSITION_HINT)
     total += i64(ZWP_LOCKED_POINTER_V1_SET_REGION)
-    zwp_locked_pointer_v1_set_user_data(zero[*ZwpLockedPointerV1](), zero[*u8]())
+    zwp_locked_pointer_v1_set_user_data(zero[*ZwpLockedPointerV1](), zero[*void]())
     {
-        r: *u8 = zwp_locked_pointer_v1_get_user_data(zero[*ZwpLockedPointerV1]())
+        r: *void = zwp_locked_pointer_v1_get_user_data(zero[*ZwpLockedPointerV1]())
         keep(&r)
     }
     {
@@ -1565,8 +1565,8 @@ fn use_zwp_locked_pointer_v1() {
     zwp_locked_pointer_v1_set_cursor_position_hint(zero[*ZwpLockedPointerV1](), zero[i32](), zero[i32]())
     zwp_locked_pointer_v1_set_region(zero[*ZwpLockedPointerV1](), zero[*WlRegion]())
     l := new[ZwpLockedPointerV1Listener]()
-    l.locked = fn(data: *u8, object: *ZwpLockedPointerV1) {}
-    l.unlocked = fn(data: *u8, object: *ZwpLockedPointerV1) {}
+    l.locked = fn(data: *void, object: *ZwpLockedPointerV1) {}
+    l.unlocked = fn(data: *void, object: *ZwpLockedPointerV1) {}
     total += i64(zwp_locked_pointer_v1_add_listener(zero[*ZwpLockedPointerV1](), l, nil))
 }
 
@@ -1578,9 +1578,9 @@ fn use_zwp_confined_pointer_v1() {
     }
     total += i64(ZWP_CONFINED_POINTER_V1_DESTROY)
     total += i64(ZWP_CONFINED_POINTER_V1_SET_REGION)
-    zwp_confined_pointer_v1_set_user_data(zero[*ZwpConfinedPointerV1](), zero[*u8]())
+    zwp_confined_pointer_v1_set_user_data(zero[*ZwpConfinedPointerV1](), zero[*void]())
     {
-        r: *u8 = zwp_confined_pointer_v1_get_user_data(zero[*ZwpConfinedPointerV1]())
+        r: *void = zwp_confined_pointer_v1_get_user_data(zero[*ZwpConfinedPointerV1]())
         keep(&r)
     }
     {
@@ -1590,8 +1590,8 @@ fn use_zwp_confined_pointer_v1() {
     zwp_confined_pointer_v1_destroy(zero[*ZwpConfinedPointerV1]())
     zwp_confined_pointer_v1_set_region(zero[*ZwpConfinedPointerV1](), zero[*WlRegion]())
     l := new[ZwpConfinedPointerV1Listener]()
-    l.confined = fn(data: *u8, object: *ZwpConfinedPointerV1) {}
-    l.unconfined = fn(data: *u8, object: *ZwpConfinedPointerV1) {}
+    l.confined = fn(data: *void, object: *ZwpConfinedPointerV1) {}
+    l.unconfined = fn(data: *void, object: *ZwpConfinedPointerV1) {}
     total += i64(zwp_confined_pointer_v1_add_listener(zero[*ZwpConfinedPointerV1](), l, nil))
 }
 

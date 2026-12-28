@@ -9,15 +9,15 @@ use std.libc
 use std.window_wayland
 
 // (libdl.so.2 holds these before glibc 2.34, the C library itself since)
-priv extern "libdl.so.2" fn dlopen(path: *u8, flags: i32) -> *u8
-priv extern "libdl.so.2" fn dlsym(handle: *u8, name: *u8) -> *u8
+priv extern "libdl.so.2" fn dlopen(path: *u8, flags: i32) -> *void
+priv extern "libdl.so.2" fn dlsym(handle: *void, name: *u8) -> *void
 
 // XIQueryVersion, XISelectEvents, XIQueryDevice and XIFreeDeviceInfo of libXi.so.6
 priv xi_tried: bool
-priv xi_query_version: *u8
-priv xi_select_events: *u8
-priv xi_query_device: *u8
-priv xi_free_device_info: *u8
+priv xi_query_version: *void
+priv xi_select_events: *void
+priv xi_query_device: *void
+priv xi_free_device_info: *void
 
 priv const XI_ABS_CAP = 8
 
@@ -25,14 +25,14 @@ priv const XI_ABS_CAP = 8
 // for a window on Wayland (nil for an X11 window; wayland_display / wayland_surface).
 struct WindowOs {
     wl: *WaylandWindow
-    dpy: *u8
+    dpy: *XDisplay
     win: u64
     screen: i32
     depth: i32
-    visual: *u8
-    gc: *u8
-    im: *u8
-    ic: *u8
+    visual: *XVisual
+    gc: *XGC
+    im: *XIM
+    ic: *XIC
     wm_protocols: u64
     wm_delete: u64
     net_wm_state: u64
@@ -59,7 +59,7 @@ struct WindowOs {
     raw_y: f64
     abs_devs: [XI_ABS_CAP]XiAbsDevice    // the display's devices that report positions, read at the grab
     abs_len: i64
-    image: *u8
+    image: *XImage
     image_data: *u8
     image_w: i64
     image_h: i64
@@ -71,7 +71,7 @@ struct XIRawEvent {
     kind: i32
     serial: u64
     send_event: i32
-    display: *u8
+    display: *XDisplay
     extension: i32
     evtype: i32
     time: u64
@@ -529,7 +529,7 @@ priv fn window_xi_init(w: *Window) -> bool {
     }
     major: i32 = 2
     minor: i32 = 0
-    if cast[fn(*u8, *i32, *i32) -> i32](xi_query_version)(o.dpy, &major, &minor) != X_SUCCESS {
+    if cast[fn(*XDisplay, *i32, *i32) -> i32](xi_query_version)(o.dpy, &major, &minor) != X_SUCCESS {
         return false
     }
     o.xi = 1
@@ -545,7 +545,7 @@ priv fn window_xi_select(w: *Window, on: bool) {
         bits[2] = 2                                          // XI_RawMotion (17)
     }
     m := XiEventMask{deviceid: 1, mask_len: 4, mask: ptr(bits)}  // XIAllMasterDevices
-    cast[fn(*u8, u64, *XiEventMask, i32) -> i32](xi_select_events)(o.dpy, XRootWindow(o.dpy, o.screen), &m, 1)
+    cast[fn(*XDisplay, u64, *XiEventMask, i32) -> i32](xi_select_events)(o.dpy, XRootWindow(o.dpy, o.screen), &m, 1)
 }
 
 // Reads which devices of the display report positions on x or y, and the ranges of those axes.
@@ -553,7 +553,7 @@ priv fn window_xi_devices(w: *Window) {
     o := &w.os
     o.abs_len = 0
     n: i32
-    info := cast[fn(*u8, i32, *i32) -> *XiDeviceInfo](xi_query_device)(o.dpy, 0, &n)    // XIAllDevices
+    info := cast[fn(*XDisplay, i32, *i32) -> *XiDeviceInfo](xi_query_device)(o.dpy, 0, &n)    // XIAllDevices
     if info == nil {
         return
     }
@@ -907,7 +907,7 @@ fn present(w: *Window, pixels: []u8, pw: i64, ph: i64) -> bool {
     }
     if o.image == nil || o.image_w != w.width || o.image_h != w.height {
         window_free_image(w)
-        o.image_data = malloc(w.width * w.height * 4)
+        o.image_data = cast[*u8](malloc(w.width * w.height * 4))
         if o.image_data == nil {
             return false
         }
@@ -956,7 +956,7 @@ fn close(w: *Window) {
 }
 
 // The Xlib `Display*` of the window (for VkXlibSurfaceCreateInfoKHR.dpy); nil once closed.
-fn x11_display(w: *Window) -> *u8 {
+fn x11_display(w: *Window) -> *XDisplay {
     w.os.dpy
 }
 

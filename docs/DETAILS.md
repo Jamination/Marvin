@@ -835,7 +835,7 @@ fn main() {
     callback) and enums without data (a C `int`) are passed as they are;
   - an untyped integer literal or constant is an `i32` if its value fits, else an `i64` (a
     decimal literal above the `i64` range a `u64`): `%ld` wants `i64(42)`, as `long` wants
-    `42L` in C; an untyped float literal is an `f64`; `nil` is a `*u8`.
+    `42L` in C; an untyped float literal is an `f64`; `nil` is a `*void`.
 
   In the `...` arguments, structs, tuples, arrays, slices (`str` too: pass `ptr(s)`, which is NUL-terminated for
   literals, or `cstr(s)`), vectors and matrices, enums with data and `()` are errors that name

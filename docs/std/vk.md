@@ -30,7 +30,7 @@ the loader of their system: `vkCreateWin32SurfaceKHR` in a Linux build, or
 
 | C | Marvin |
 |---|----|
-| dispatchable handle: `VkInstance`, `VkPhysicalDevice`, `VkDevice`, `VkQueue`, `VkCommandBuffer` | `*u8` (`nil` = no handle) |
+| dispatchable handle: `VkInstance`, `VkPhysicalDevice`, `VkDevice`, `VkQueue`, `VkCommandBuffer` | pointer to the named type, e.g. `*VkDevice` (`nil` = no handle) |
 | non-dispatchable handle: `VkBuffer`, `VkImage`, `VkPipeline`, `VkSurfaceKHR`, ... | `u64` (`0` or `VK_NULL_HANDLE` = no handle) |
 | enum (`VkFormat`, `VkResult`, `VkStructureType`, ...) | `i32`; values are constants with the C names: `const VK_FORMAT_R8G8B8A8_UNORM: i32 = 37` |
 | flags (`VkImageUsageFlags`) and flag bits (`VK_IMAGE_USAGE_SAMPLED_BIT`) | `u32`; combine with `\|` |
@@ -40,9 +40,10 @@ the loader of their system: `vkCreateWin32SurfaceKHR` in a Linux build, or
 | `size_t`, `VkDeviceSize`, `VkDeviceAddress`, `uint64_t` | `u64` |
 | struct | struct with the same name, field names, field order and C layout |
 | pointer to struct, `const VkFoo*` | `*VkFoo` |
-| `void*` (also `pNext`), `char*`, function pointers (`PFN_vk...`) | `*u8` |
+| `void*` (also `pNext`) | `*void` |
+| `char*`, function pointers (`PFN_vk...`) | `*u8` |
 | `const char* const*` | `**u8` |
-| pointer to handle | `**u8` (dispatchable), `*u64` (non-dispatchable) |
+| pointer to handle | e.g. `**VkDevice` (dispatchable), `*u64` (non-dispatchable) |
 | fixed array member `float blendConstants[4]`, `char deviceName[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE]` | `[4]f32`, `[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE]u8` |
 | array parameter `const float blendConstants[4]` | `*f32` |
 | union (`VkClearValue`, `VkClearColorValue`) | `struct { data: [N]u32 }` of the union's size and alignment, plus one constructor per member (below) |
@@ -62,7 +63,7 @@ current names needs it). Struct names that C defines as a second name of another
 ## Passing things to Vulkan
 
 - **Handles** are plain values. Output handles are written through a pointer to a variable:
-  `device: *u8; vkCreateDevice(physical, &info, nil, &device)`,
+  `device: *VkDevice; vkCreateDevice(physical, &info, nil, &device)`,
   `image: u64; vkCreateImage(device, &info, nil, &image)`.
 - **Structs** are passed by pointer (`&info`). `s: VkFoo` is zeroed, like `VkFoo s = {0}`.
   Struct literals work as usual: `VkExtent3D{256, 256, 1}`, `VkAttachmentDescription{format: f, ...}`.
@@ -79,9 +80,9 @@ current names needs it). Struct names that C defines as a second name of another
   `vk_clear_value_color(vk_clear_color_value_float32([4]f32{0.1, 0.1, 0.15, 1.0}))`,
   `vk_clear_value_depth_stencil(VkClearDepthStencilValue{1.0, 0})` (C:
   `{.color = {.float32 = {...}}}`). To read one, cast: `cast[*[4]f32](&value)[0]`.
-- **pNext chains**: `pNext` is `*u8`; link structs with `cast[*u8](&next)`, see
+- **pNext chains**: `pNext` is `*void`; link structs with `&next`, see
   [pNext chains](#pnext-chains).
-- **Mapped memory**: `p: *u8; vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, &p)`, then
+- **Mapped memory**: `p: *void; vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, &p)`, then
   view it as a slice once, `mem := mkslice[u8](p, size)`, and work with bounds-checked slices:
   `memcopy(ptr(mem[off..]), ptr(data), nbytes)` to upload at an offset, `cast[[]vec4](mem[a..b])`
   for a typed view (reading back, writing uniforms). The layouts of Marvin's
@@ -131,7 +132,7 @@ glslc --target-env=vulkan1.3 scene.frag -o scene.frag.spv     #  glslangValidato
 const SCENE_VERT = embed("shaders/scene.vert.spv")            // path relative to the source file
 
 // A shader module from SPIR-V bytes. The words are copied: an embedded file need not be 4-byte aligned.
-fn shader_module(device: *u8, spirv: []u8) -> u64 {
+fn shader_module(device: *VkDevice, spirv: []u8) -> u64 {
     words := alloc[u32](spirv.len / 4)
     memcopy(ptr(words), ptr(spirv), words.len * 4)
     info := vk_shader_module_create_info()
@@ -157,12 +158,12 @@ with their Marvin function types in a comment at the end of the commands section
 and are fetched at run time, as in C, then called through a Marvin function value:
 
 ```
-create := cast[fn(*u8, *VkDebugUtilsMessengerCreateInfoEXT, *VkAllocationCallbacks, *u64) -> i32](
+create := cast[fn(*VkInstance, *VkDebugUtilsMessengerCreateInfoEXT, *VkAllocationCallbacks, *u64) -> i32](
     vkGetInstanceProcAddr(instance, ptr("vkCreateDebugUtilsMessengerEXT")))
 messenger: u64
 r := create(instance, &info, nil, &messenger)
 // at shutdown, before vkDestroyInstance:
-destroy := cast[fn(*u8, u64, *VkAllocationCallbacks)](
+destroy := cast[fn(*VkInstance, u64, *VkAllocationCallbacks)](
     vkGetInstanceProcAddr(instance, ptr("vkDestroyDebugUtilsMessengerEXT")))
 destroy(instance, messenger, nil)
 ```
@@ -180,15 +181,15 @@ destroy(instance, messenger, nil)
 
 ## pNext chains
 
-Extension structs hang off `pNext` (`*u8`). Build each struct with its constructor, link them
-with `cast[*u8](&next)`, and keep every struct of the chain alive (locals of the function
+Extension structs hang off `pNext` (`*void`). Build each struct with its constructor, link them
+with `&next`, and keep every struct of the chain alive (locals of the function
 that makes the call). Querying and enabling the Vulkan 1.3 features dynamic rendering and
 synchronization2:
 
 ```
 f13 := vk_physical_device_vulkan13_features()
 f2 := vk_physical_device_features2()
-f2.pNext = cast[*u8](&f13)                       // VkPhysicalDeviceFeatures2 -> Vulkan13Features
+f2.pNext = &f13                       // VkPhysicalDeviceFeatures2 -> Vulkan13Features
 vkGetPhysicalDeviceFeatures2(physical, &f2)
 if f13.dynamicRendering != VK_TRUE || f13.synchronization2 != VK_TRUE { ... pick another device ... }
 
@@ -196,9 +197,9 @@ want := vk_physical_device_vulkan13_features()
 want.dynamicRendering = VK_TRUE
 want.synchronization2 = VK_TRUE
 features := vk_physical_device_features2()
-features.pNext = cast[*u8](&want)
+features.pNext = &want
 info := vk_device_create_info()
-info.pNext = cast[*u8](&features)               // pEnabledFeatures stays nil
+info.pNext = &features               // pEnabledFeatures stays nil
 ```
 
 The same pattern gives dynamic rendering its attachment formats
@@ -214,7 +215,7 @@ in `/usr/share/vulkan/explicit_layer.d/`), enable `VK_LAYER_KHRONOS_validation` 
 `VK_EXT_debug_utils` messenger whose callback is a Marvin function:
 
 ```
-fn on_message(severity: u32, kind: u32, data: *VkDebugUtilsMessengerCallbackDataEXT, user: *u8) -> u32 {
+fn on_message(severity: u32, kind: u32, data: *VkDebugUtilsMessengerCallbackDataEXT, user: *void) -> u32 {
     eprint(from_cstr(data.pMessage))
     VK_FALSE
 }
@@ -237,15 +238,15 @@ off by default. Switch it on from the program with the layer's `VK_EXT_layer_set
 on: u32 = VK_TRUE
 layer := cstr("VK_LAYER_KHRONOS_validation")
 setting := [2]VkLayerSettingEXT{
-    VkLayerSettingEXT{layer, ptr("validate_sync"), VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, cast[*u8](&on)},
+    VkLayerSettingEXT{layer, ptr("validate_sync"), VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &on},
     // without this, accesses that shaders make through descriptors (storage buffers and
     // images) are not tracked, so compute/graphics hazards go unreported
-    VkLayerSettingEXT{layer, ptr("syncval_shader_accesses_heuristic"), VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, cast[*u8](&on)},
+    VkLayerSettingEXT{layer, ptr("syncval_shader_accesses_heuristic"), VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &on},
 }
 settings := vk_layer_settings_create_info_ext()
 settings.settingCount = 2
 settings.pSettings = ptr(setting)
-instance_info.pNext = cast[*u8](&settings)
+instance_info.pNext = &settings
 ```
 
 To be sure it checks, build once with a barrier deliberately removed: the layer must report a
@@ -270,7 +271,7 @@ fn main() -> i64 {
     app.apiVersion = VK_API_VERSION_1_0
     info := vk_instance_create_info()
     info.pApplicationInfo = &app
-    instance: *u8
+    instance: *VkInstance
     r := vkCreateInstance(&info, nil, &instance)
     if r != VK_SUCCESS {
         print("no Vulkan:", vk_result_name(r))
@@ -279,7 +280,7 @@ fn main() -> i64 {
 
     count: u32
     vkEnumeratePhysicalDevices(instance, &count, nil)
-    devices := alloc[*u8](i64(count))
+    devices := alloc[*VkPhysicalDevice](i64(count))
     vkEnumeratePhysicalDevices(instance, &count, ptr(devices))
     for d in devices {
         props: VkPhysicalDeviceProperties
@@ -369,7 +370,7 @@ shaders `tests/sys/data/tri.vert` / `tri.frag` were compiled with `glslangValida
 This module creates no window. Create one first, enable `VK_KHR_SURFACE_EXTENSION_NAME` plus the
 platform extension on the instance and `VK_KHR_SWAPCHAIN_EXTENSION_NAME` on the device, then:
 
-- **X11** (`std.window`): `VkXlibSurfaceCreateInfoKHR` with `dpy = x11_display(w)` and
+- **X11** (`std.window`): `VkXlibSurfaceCreateInfoKHR` with `dpy = cast[*u8](x11_display(w))` and
   `window = x11_window(w)`, `vkCreateXlibSurfaceKHR`. Recreate the swapchain on `EventResize`,
   stop rendering between `EventMinimize` and `EventRestore` (see [window.md](window.md)).
 - **Wayland** (`std.wayland`, no std.window): `VkWaylandSurfaceCreateInfoKHR` with

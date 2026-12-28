@@ -17,7 +17,7 @@
 // a C string (*u8: from_cstr) in an event handler.
 //
 // Listeners: an event handler is a plain function
-//     fn(data: *u8, object: *WlSurface, <the arguments of the event>)
+//     fn(data: *void, object: *WlSurface, <the arguments of the event>)
 // (any function, also a nested one: it sees no local variables). The listener struct has one
 // field per event; fields left nil are set to a handler that ignores the event when the
 // listener is added. libwayland keeps the pointer to the struct: it must stay alive and in
@@ -55,7 +55,7 @@ struct WlInterface {
 struct WlArray {
     size: u64
     alloc: u64
-    data: *u8
+    data: *void
 }
 
 // flag of wl_proxy_marshal_array_flags: the request destroys the object
@@ -102,11 +102,11 @@ extern "libwayland-client.so.0" fn wl_display_prepare_read_queue(display: *WlDis
 extern "libwayland-client.so.0" fn wl_proxy_marshal_array_flags(proxy: *u8, opcode: u32, interface: *WlInterface, version: u32, flags: u32, args: *u64) -> *u8
 // `implementation` points to a table of handlers, one per event in protocol order. -1 if the
 // object already has one.
-extern "libwayland-client.so.0" fn wl_proxy_add_listener(proxy: *u8, implementation: *u8, data: *u8) -> i32
-extern "libwayland-client.so.0" fn wl_proxy_get_listener(proxy: *u8) -> *u8
+extern "libwayland-client.so.0" fn wl_proxy_add_listener(proxy: *u8, implementation: *void, data: *void) -> i32
+extern "libwayland-client.so.0" fn wl_proxy_get_listener(proxy: *u8) -> *void
 extern "libwayland-client.so.0" fn wl_proxy_destroy(proxy: *u8)
-extern "libwayland-client.so.0" fn wl_proxy_set_user_data(proxy: *u8, data: *u8)
-extern "libwayland-client.so.0" fn wl_proxy_get_user_data(proxy: *u8) -> *u8
+extern "libwayland-client.so.0" fn wl_proxy_set_user_data(proxy: *u8, data: *void)
+extern "libwayland-client.so.0" fn wl_proxy_get_user_data(proxy: *u8) -> *void
 extern "libwayland-client.so.0" fn wl_proxy_get_version(proxy: *u8) -> u32
 extern "libwayland-client.so.0" fn wl_proxy_get_id(proxy: *u8) -> u32
 // The interface name of the object, a C string.
@@ -171,23 +171,23 @@ struct WlClientLib {
     display_read_events: fn(*WlDisplay) -> i32
     display_cancel_read: fn(*WlDisplay)
     proxy_marshal_array_flags: fn(*u8, u32, *WlInterface, u32, u32, *u64) -> *u8
-    proxy_add_listener: fn(*u8, *u8, *u8) -> i32
+    proxy_add_listener: fn(*u8, *void, *void) -> i32
     proxy_destroy: fn(*u8)
-    proxy_set_user_data: fn(*u8, *u8)
-    proxy_get_user_data: fn(*u8) -> *u8
+    proxy_set_user_data: fn(*u8, *void)
+    proxy_get_user_data: fn(*u8) -> *void
     proxy_get_version: fn(*u8) -> u32
 }
 
 // (libdl.so.2 holds these before glibc 2.34, the C library itself since)
-priv extern "libdl.so.2" fn dlopen(path: *u8, flags: i32) -> *u8
-priv extern "libdl.so.2" fn dlsym(handle: *u8, name: *u8) -> *u8
+priv extern "libdl.so.2" fn dlopen(path: *u8, flags: i32) -> *void
+priv extern "libdl.so.2" fn dlsym(handle: *void, name: *u8) -> *void
 
 priv wl_client: WlClientLib
 priv wl_client_state: i64                       // 0: not tried, 1: loaded, -1: not available
 priv wl_core_tables: [WL_CORE_TABLE_COUNT]*WlInterface
 
 // A symbol of the library; nil (and *missing set) if it has none of that name.
-priv fn wl_sym(lib: *u8, name: *u8, missing: *bool) -> *u8 {
+priv fn wl_sym(lib: *void, name: *u8, missing: *bool) -> *void {
     p := dlsym(lib, name)
     if p == nil {
         *missing = true
@@ -217,10 +217,10 @@ fn wl_client_lib() -> *WlClientLib {
         c.display_read_events = cast[fn(*WlDisplay) -> i32](wl_sym(lib, ptr("wl_display_read_events"), &m))
         c.display_cancel_read = cast[fn(*WlDisplay)](wl_sym(lib, ptr("wl_display_cancel_read"), &m))
         c.proxy_marshal_array_flags = cast[fn(*u8, u32, *WlInterface, u32, u32, *u64) -> *u8](wl_sym(lib, ptr("wl_proxy_marshal_array_flags"), &m))
-        c.proxy_add_listener = cast[fn(*u8, *u8, *u8) -> i32](wl_sym(lib, ptr("wl_proxy_add_listener"), &m))
+        c.proxy_add_listener = cast[fn(*u8, *void, *void) -> i32](wl_sym(lib, ptr("wl_proxy_add_listener"), &m))
         c.proxy_destroy = cast[fn(*u8)](wl_sym(lib, ptr("wl_proxy_destroy"), &m))
-        c.proxy_set_user_data = cast[fn(*u8, *u8)](wl_sym(lib, ptr("wl_proxy_set_user_data"), &m))
-        c.proxy_get_user_data = cast[fn(*u8) -> *u8](wl_sym(lib, ptr("wl_proxy_get_user_data"), &m))
+        c.proxy_set_user_data = cast[fn(*u8, *void)](wl_sym(lib, ptr("wl_proxy_set_user_data"), &m))
+        c.proxy_get_user_data = cast[fn(*u8) -> *void](wl_sym(lib, ptr("wl_proxy_get_user_data"), &m))
         c.proxy_get_version = cast[fn(*u8) -> u32](wl_sym(lib, ptr("wl_proxy_get_version"), &m))
         for i, name in WL_CORE_TABLES {
             wl_core_tables[i] = cast[*WlInterface](wl_sym(lib, ptr(name), &m))
@@ -331,7 +331,7 @@ priv wl_ignore: WlHandler
 // What the `*_add_listener` functions do: every nil field among the `count` handlers of
 // `listener` is set to a handler that ignores the event (libwayland would call the nil
 // pointer), then the table is registered.
-priv fn wl_listen(proxy: *u8, listener: *u8, count: i64, data: *u8) -> i32 {
+priv fn wl_listen(proxy: *u8, listener: *void, count: i64, data: *void) -> i32 {
     wl_ignore.f = wl_ignore_event
     slots := mkslice[u8](listener, count * 8)
     for i in 0..count {
@@ -342,7 +342,7 @@ priv fn wl_listen(proxy: *u8, listener: *u8, count: i64, data: *u8) -> i32 {
             }
         }
         if unset {
-            memcopy(ptr(slots[i * 8..]), cast[*u8](&wl_ignore), 8)
+            memcopy(ptr(slots[i * 8..]), &wl_ignore, 8)
         }
     }
     wl_dl().proxy_add_listener(proxy, listener, data)
@@ -440,8 +440,8 @@ const WL_DISPLAY_ERROR_IMPLEMENTATION = 3    // implementation error in composit
 const WL_DISPLAY_SYNC: u32 = 0
 const WL_DISPLAY_GET_REGISTRY: u32 = 1
 // (the events of wl_display, error and delete_id, are handled by libwayland itself)
-fn wl_display_set_user_data(wl_display: *WlDisplay, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_display), data) }
-fn wl_display_get_user_data(wl_display: *WlDisplay) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_display)) }
+fn wl_display_set_user_data(wl_display: *WlDisplay, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_display), data) }
+fn wl_display_get_user_data(wl_display: *WlDisplay) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_display)) }
 fn wl_display_get_version(wl_display: *WlDisplay) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_display)) }
 // wl_display.sync: asynchronous roundtrip
 fn wl_display_sync(wl_display: *WlDisplay) -> *WlCallback {
@@ -463,16 +463,16 @@ const WL_REGISTRY_BIND: u32 = 0
 // The handlers of the events of wl_registry, in protocol order.
 struct WlRegistryListener {
     // announce global object: (data, wl_registry, name, interface, version)
-    global: fn(*u8, *WlRegistry, u32, *u8, u32)
+    global: fn(*void, *WlRegistry, u32, *u8, u32)
     // announce removal of global object: (data, wl_registry, name)
-    global_remove: fn(*u8, *WlRegistry, u32)
+    global_remove: fn(*void, *WlRegistry, u32)
 }
 // Sets the event handlers of a wl_registry (see `Listeners` at the top of this file).
-fn wl_registry_add_listener(wl_registry: *WlRegistry, listener: *WlRegistryListener, data: *u8) -> i32 {
-    wl_listen(cast[*u8](wl_registry), cast[*u8](listener), 2, data)
+fn wl_registry_add_listener(wl_registry: *WlRegistry, listener: *WlRegistryListener, data: *void) -> i32 {
+    wl_listen(cast[*u8](wl_registry), listener, 2, data)
 }
-fn wl_registry_set_user_data(wl_registry: *WlRegistry, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_registry), data) }
-fn wl_registry_get_user_data(wl_registry: *WlRegistry) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_registry)) }
+fn wl_registry_set_user_data(wl_registry: *WlRegistry, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_registry), data) }
+fn wl_registry_get_user_data(wl_registry: *WlRegistry) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_registry)) }
 fn wl_registry_get_version(wl_registry: *WlRegistry) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_registry)) }
 // Frees the client-side object; the compositor is not told (the protocol has no `destroy` request for it).
 fn wl_registry_destroy(wl_registry: *WlRegistry) { wl_dl().proxy_destroy(cast[*u8](wl_registry)) }
@@ -489,14 +489,14 @@ extern "libwayland-client.so.0" wl_callback_interface: WlInterface
 // The handlers of the events of wl_callback, in protocol order.
 struct WlCallbackListener {
     // done event: (data, wl_callback, callback_data)
-    done: fn(*u8, *WlCallback, u32)
+    done: fn(*void, *WlCallback, u32)
 }
 // Sets the event handlers of a wl_callback (see `Listeners` at the top of this file).
-fn wl_callback_add_listener(wl_callback: *WlCallback, listener: *WlCallbackListener, data: *u8) -> i32 {
-    wl_listen(cast[*u8](wl_callback), cast[*u8](listener), 1, data)
+fn wl_callback_add_listener(wl_callback: *WlCallback, listener: *WlCallbackListener, data: *void) -> i32 {
+    wl_listen(cast[*u8](wl_callback), listener, 1, data)
 }
-fn wl_callback_set_user_data(wl_callback: *WlCallback, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_callback), data) }
-fn wl_callback_get_user_data(wl_callback: *WlCallback) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_callback)) }
+fn wl_callback_set_user_data(wl_callback: *WlCallback, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_callback), data) }
+fn wl_callback_get_user_data(wl_callback: *WlCallback) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_callback)) }
 fn wl_callback_get_version(wl_callback: *WlCallback) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_callback)) }
 // Frees the client-side object; the compositor is not told (the protocol has no `destroy` request for it).
 fn wl_callback_destroy(wl_callback: *WlCallback) { wl_dl().proxy_destroy(cast[*u8](wl_callback)) }
@@ -509,8 +509,8 @@ extern "libwayland-client.so.0" wl_compositor_interface: WlInterface
 const WL_COMPOSITOR_CREATE_SURFACE: u32 = 0
 const WL_COMPOSITOR_CREATE_REGION: u32 = 1
 const WL_COMPOSITOR_RELEASE: u32 = 2
-fn wl_compositor_set_user_data(wl_compositor: *WlCompositor, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_compositor), data) }
-fn wl_compositor_get_user_data(wl_compositor: *WlCompositor) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_compositor)) }
+fn wl_compositor_set_user_data(wl_compositor: *WlCompositor, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_compositor), data) }
+fn wl_compositor_get_user_data(wl_compositor: *WlCompositor) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_compositor)) }
 fn wl_compositor_get_version(wl_compositor: *WlCompositor) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_compositor)) }
 // Frees the client-side object; the compositor is not told (the protocol has no `destroy` request for it).
 fn wl_compositor_destroy(wl_compositor: *WlCompositor) { wl_dl().proxy_destroy(cast[*u8](wl_compositor)) }
@@ -540,8 +540,8 @@ const WL_SHM_POOL_ERROR_INVALID_STRIDE = 1    // invalid size or stride during b
 const WL_SHM_POOL_CREATE_BUFFER: u32 = 0
 const WL_SHM_POOL_DESTROY: u32 = 1
 const WL_SHM_POOL_RESIZE: u32 = 2
-fn wl_shm_pool_set_user_data(wl_shm_pool: *WlShmPool, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_shm_pool), data) }
-fn wl_shm_pool_get_user_data(wl_shm_pool: *WlShmPool) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_shm_pool)) }
+fn wl_shm_pool_set_user_data(wl_shm_pool: *WlShmPool, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_shm_pool), data) }
+fn wl_shm_pool_get_user_data(wl_shm_pool: *WlShmPool) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_shm_pool)) }
 fn wl_shm_pool_get_version(wl_shm_pool: *WlShmPool) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_shm_pool)) }
 // wl_shm_pool.create_buffer: create a buffer from the pool. `format`: wl_shm.format
 fn wl_shm_pool_create_buffer(wl_shm_pool: *WlShmPool, offset: i32, width: i32, height: i32, stride: i32, format: u32) -> *WlBuffer {
@@ -721,14 +721,14 @@ const WL_SHM_RELEASE: u32 = 1
 // The handlers of the events of wl_shm, in protocol order.
 struct WlShmListener {
     // pixel format description: (data, wl_shm, format: wl_shm.format)
-    format: fn(*u8, *WlShm, u32)
+    format: fn(*void, *WlShm, u32)
 }
 // Sets the event handlers of a wl_shm (see `Listeners` at the top of this file).
-fn wl_shm_add_listener(wl_shm: *WlShm, listener: *WlShmListener, data: *u8) -> i32 {
-    wl_listen(cast[*u8](wl_shm), cast[*u8](listener), 1, data)
+fn wl_shm_add_listener(wl_shm: *WlShm, listener: *WlShmListener, data: *void) -> i32 {
+    wl_listen(cast[*u8](wl_shm), listener, 1, data)
 }
-fn wl_shm_set_user_data(wl_shm: *WlShm, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_shm), data) }
-fn wl_shm_get_user_data(wl_shm: *WlShm) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_shm)) }
+fn wl_shm_set_user_data(wl_shm: *WlShm, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_shm), data) }
+fn wl_shm_get_user_data(wl_shm: *WlShm) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_shm)) }
 fn wl_shm_get_version(wl_shm: *WlShm) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_shm)) }
 // Frees the client-side object; the compositor is not told (the protocol has no `destroy` request for it).
 fn wl_shm_destroy(wl_shm: *WlShm) { wl_dl().proxy_destroy(cast[*u8](wl_shm)) }
@@ -751,14 +751,14 @@ const WL_BUFFER_DESTROY: u32 = 0
 // The handlers of the events of wl_buffer, in protocol order.
 struct WlBufferListener {
     // compositor releases buffer: (data, wl_buffer)
-    release: fn(*u8, *WlBuffer)
+    release: fn(*void, *WlBuffer)
 }
 // Sets the event handlers of a wl_buffer (see `Listeners` at the top of this file).
-fn wl_buffer_add_listener(wl_buffer: *WlBuffer, listener: *WlBufferListener, data: *u8) -> i32 {
-    wl_listen(cast[*u8](wl_buffer), cast[*u8](listener), 1, data)
+fn wl_buffer_add_listener(wl_buffer: *WlBuffer, listener: *WlBufferListener, data: *void) -> i32 {
+    wl_listen(cast[*u8](wl_buffer), listener, 1, data)
 }
-fn wl_buffer_set_user_data(wl_buffer: *WlBuffer, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_buffer), data) }
-fn wl_buffer_get_user_data(wl_buffer: *WlBuffer) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_buffer)) }
+fn wl_buffer_set_user_data(wl_buffer: *WlBuffer, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_buffer), data) }
+fn wl_buffer_get_user_data(wl_buffer: *WlBuffer) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_buffer)) }
 fn wl_buffer_get_version(wl_buffer: *WlBuffer) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_buffer)) }
 // wl_buffer.destroy: destroy a buffer. Destroys the object.
 fn wl_buffer_destroy(wl_buffer: *WlBuffer) {
@@ -783,18 +783,18 @@ const WL_DATA_OFFER_SET_ACTIONS: u32 = 4
 // The handlers of the events of wl_data_offer, in protocol order.
 struct WlDataOfferListener {
     // advertise offered mime type: (data, wl_data_offer, mime_type)
-    offer: fn(*u8, *WlDataOffer, *u8)
+    offer: fn(*void, *WlDataOffer, *u8)
     // notify the source-side available actions (since version 3): (data, wl_data_offer, source_actions: wl_data_device_manager.dnd_action)
-    source_actions: fn(*u8, *WlDataOffer, u32)
+    source_actions: fn(*void, *WlDataOffer, u32)
     // notify the selected action (since version 3): (data, wl_data_offer, dnd_action: wl_data_device_manager.dnd_action)
-    action: fn(*u8, *WlDataOffer, u32)
+    action: fn(*void, *WlDataOffer, u32)
 }
 // Sets the event handlers of a wl_data_offer (see `Listeners` at the top of this file).
-fn wl_data_offer_add_listener(wl_data_offer: *WlDataOffer, listener: *WlDataOfferListener, data: *u8) -> i32 {
-    wl_listen(cast[*u8](wl_data_offer), cast[*u8](listener), 3, data)
+fn wl_data_offer_add_listener(wl_data_offer: *WlDataOffer, listener: *WlDataOfferListener, data: *void) -> i32 {
+    wl_listen(cast[*u8](wl_data_offer), listener, 3, data)
 }
-fn wl_data_offer_set_user_data(wl_data_offer: *WlDataOffer, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_data_offer), data) }
-fn wl_data_offer_get_user_data(wl_data_offer: *WlDataOffer) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_data_offer)) }
+fn wl_data_offer_set_user_data(wl_data_offer: *WlDataOffer, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_data_offer), data) }
+fn wl_data_offer_get_user_data(wl_data_offer: *WlDataOffer) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_data_offer)) }
 fn wl_data_offer_get_version(wl_data_offer: *WlDataOffer) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_data_offer)) }
 // wl_data_offer.accept: accept one of the offered mime types. `mime_type`: "" for none
 fn wl_data_offer_accept(wl_data_offer: *WlDataOffer, serial: u32, mime_type: str) {
@@ -838,24 +838,24 @@ const WL_DATA_SOURCE_SET_ACTIONS: u32 = 2
 // The handlers of the events of wl_data_source, in protocol order.
 struct WlDataSourceListener {
     // a target accepts an offered mime type: (data, wl_data_source, mime_type)
-    target: fn(*u8, *WlDataSource, *u8)
+    target: fn(*void, *WlDataSource, *u8)
     // send the data: (data, wl_data_source, mime_type, fd: fd)
-    send: fn(*u8, *WlDataSource, *u8, i32)
+    send: fn(*void, *WlDataSource, *u8, i32)
     // selection was cancelled: (data, wl_data_source)
-    cancelled: fn(*u8, *WlDataSource)
+    cancelled: fn(*void, *WlDataSource)
     // the drag-and-drop operation physically finished (since version 3): (data, wl_data_source)
-    dnd_drop_performed: fn(*u8, *WlDataSource)
+    dnd_drop_performed: fn(*void, *WlDataSource)
     // the drag-and-drop operation concluded (since version 3): (data, wl_data_source)
-    dnd_finished: fn(*u8, *WlDataSource)
+    dnd_finished: fn(*void, *WlDataSource)
     // notify the selected action (since version 3): (data, wl_data_source, dnd_action: wl_data_device_manager.dnd_action)
-    action: fn(*u8, *WlDataSource, u32)
+    action: fn(*void, *WlDataSource, u32)
 }
 // Sets the event handlers of a wl_data_source (see `Listeners` at the top of this file).
-fn wl_data_source_add_listener(wl_data_source: *WlDataSource, listener: *WlDataSourceListener, data: *u8) -> i32 {
-    wl_listen(cast[*u8](wl_data_source), cast[*u8](listener), 6, data)
+fn wl_data_source_add_listener(wl_data_source: *WlDataSource, listener: *WlDataSourceListener, data: *void) -> i32 {
+    wl_listen(cast[*u8](wl_data_source), listener, 6, data)
 }
-fn wl_data_source_set_user_data(wl_data_source: *WlDataSource, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_data_source), data) }
-fn wl_data_source_get_user_data(wl_data_source: *WlDataSource) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_data_source)) }
+fn wl_data_source_set_user_data(wl_data_source: *WlDataSource, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_data_source), data) }
+fn wl_data_source_get_user_data(wl_data_source: *WlDataSource) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_data_source)) }
 fn wl_data_source_get_version(wl_data_source: *WlDataSource) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_data_source)) }
 // wl_data_source.offer: add an offered mime type
 fn wl_data_source_offer(wl_data_source: *WlDataSource, mime_type: str) {
@@ -888,24 +888,24 @@ const WL_DATA_DEVICE_RELEASE: u32 = 2
 // The handlers of the events of wl_data_device, in protocol order.
 struct WlDataDeviceListener {
     // introduce a new wl_data_offer: (data, wl_data_device, id)
-    data_offer: fn(*u8, *WlDataDevice, *WlDataOffer)
+    data_offer: fn(*void, *WlDataDevice, *WlDataOffer)
     // initiate drag-and-drop session: (data, wl_data_device, serial, surface, x: wl_fixed, y: wl_fixed, id)
-    enter: fn(*u8, *WlDataDevice, u32, *WlSurface, i32, i32, *WlDataOffer)
+    enter: fn(*void, *WlDataDevice, u32, *WlSurface, i32, i32, *WlDataOffer)
     // end drag-and-drop session: (data, wl_data_device)
-    leave: fn(*u8, *WlDataDevice)
+    leave: fn(*void, *WlDataDevice)
     // drag-and-drop session motion: (data, wl_data_device, time, x: wl_fixed, y: wl_fixed)
-    motion: fn(*u8, *WlDataDevice, u32, i32, i32)
+    motion: fn(*void, *WlDataDevice, u32, i32, i32)
     // end drag-and-drop session successfully: (data, wl_data_device)
-    drop: fn(*u8, *WlDataDevice)
+    drop: fn(*void, *WlDataDevice)
     // advertise new selection: (data, wl_data_device, id)
-    selection: fn(*u8, *WlDataDevice, *WlDataOffer)
+    selection: fn(*void, *WlDataDevice, *WlDataOffer)
 }
 // Sets the event handlers of a wl_data_device (see `Listeners` at the top of this file).
-fn wl_data_device_add_listener(wl_data_device: *WlDataDevice, listener: *WlDataDeviceListener, data: *u8) -> i32 {
-    wl_listen(cast[*u8](wl_data_device), cast[*u8](listener), 6, data)
+fn wl_data_device_add_listener(wl_data_device: *WlDataDevice, listener: *WlDataDeviceListener, data: *void) -> i32 {
+    wl_listen(cast[*u8](wl_data_device), listener, 6, data)
 }
-fn wl_data_device_set_user_data(wl_data_device: *WlDataDevice, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_data_device), data) }
-fn wl_data_device_get_user_data(wl_data_device: *WlDataDevice) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_data_device)) }
+fn wl_data_device_set_user_data(wl_data_device: *WlDataDevice, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_data_device), data) }
+fn wl_data_device_get_user_data(wl_data_device: *WlDataDevice) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_data_device)) }
 fn wl_data_device_get_version(wl_data_device: *WlDataDevice) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_data_device)) }
 // Frees the client-side object; the compositor is not told (the protocol has no `destroy` request for it).
 fn wl_data_device_destroy(wl_data_device: *WlDataDevice) { wl_dl().proxy_destroy(cast[*u8](wl_data_device)) }
@@ -937,8 +937,8 @@ const WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK = 4     // ask action
 const WL_DATA_DEVICE_MANAGER_CREATE_DATA_SOURCE: u32 = 0
 const WL_DATA_DEVICE_MANAGER_GET_DATA_DEVICE: u32 = 1
 const WL_DATA_DEVICE_MANAGER_RELEASE: u32 = 2
-fn wl_data_device_manager_set_user_data(wl_data_device_manager: *WlDataDeviceManager, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_data_device_manager), data) }
-fn wl_data_device_manager_get_user_data(wl_data_device_manager: *WlDataDeviceManager) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_data_device_manager)) }
+fn wl_data_device_manager_set_user_data(wl_data_device_manager: *WlDataDeviceManager, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_data_device_manager), data) }
+fn wl_data_device_manager_get_user_data(wl_data_device_manager: *WlDataDeviceManager) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_data_device_manager)) }
 fn wl_data_device_manager_get_version(wl_data_device_manager: *WlDataDeviceManager) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_data_device_manager)) }
 // Frees the client-side object; the compositor is not told (the protocol has no `destroy` request for it).
 fn wl_data_device_manager_destroy(wl_data_device_manager: *WlDataDeviceManager) { wl_dl().proxy_destroy(cast[*u8](wl_data_device_manager)) }
@@ -965,8 +965,8 @@ extern "libwayland-client.so.0" wl_shell_interface: WlInterface
 const WL_SHELL_ERROR_ROLE = 0    // given wl_surface has another role
 // opcodes of the requests of wl_shell
 const WL_SHELL_GET_SHELL_SURFACE: u32 = 0
-fn wl_shell_set_user_data(wl_shell: *WlShell, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_shell), data) }
-fn wl_shell_get_user_data(wl_shell: *WlShell) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_shell)) }
+fn wl_shell_set_user_data(wl_shell: *WlShell, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_shell), data) }
+fn wl_shell_get_user_data(wl_shell: *WlShell) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_shell)) }
 fn wl_shell_get_version(wl_shell: *WlShell) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_shell)) }
 // Frees the client-side object; the compositor is not told (the protocol has no `destroy` request for it).
 fn wl_shell_destroy(wl_shell: *WlShell) { wl_dl().proxy_destroy(cast[*u8](wl_shell)) }
@@ -1011,18 +1011,18 @@ const WL_SHELL_SURFACE_SET_CLASS: u32 = 9
 // The handlers of the events of wl_shell_surface, in protocol order.
 struct WlShellSurfaceListener {
     // ping client: (data, wl_shell_surface, serial)
-    ping: fn(*u8, *WlShellSurface, u32)
+    ping: fn(*void, *WlShellSurface, u32)
     // suggest resize: (data, wl_shell_surface, edges: wl_shell_surface.resize, width, height)
-    configure: fn(*u8, *WlShellSurface, u32, i32, i32)
+    configure: fn(*void, *WlShellSurface, u32, i32, i32)
     // popup interaction is done: (data, wl_shell_surface)
-    popup_done: fn(*u8, *WlShellSurface)
+    popup_done: fn(*void, *WlShellSurface)
 }
 // Sets the event handlers of a wl_shell_surface (see `Listeners` at the top of this file).
-fn wl_shell_surface_add_listener(wl_shell_surface: *WlShellSurface, listener: *WlShellSurfaceListener, data: *u8) -> i32 {
-    wl_listen(cast[*u8](wl_shell_surface), cast[*u8](listener), 3, data)
+fn wl_shell_surface_add_listener(wl_shell_surface: *WlShellSurface, listener: *WlShellSurfaceListener, data: *void) -> i32 {
+    wl_listen(cast[*u8](wl_shell_surface), listener, 3, data)
 }
-fn wl_shell_surface_set_user_data(wl_shell_surface: *WlShellSurface, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_shell_surface), data) }
-fn wl_shell_surface_get_user_data(wl_shell_surface: *WlShellSurface) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_shell_surface)) }
+fn wl_shell_surface_set_user_data(wl_shell_surface: *WlShellSurface, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_shell_surface), data) }
+fn wl_shell_surface_get_user_data(wl_shell_surface: *WlShellSurface) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_shell_surface)) }
 fn wl_shell_surface_get_version(wl_shell_surface: *WlShellSurface) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_shell_surface)) }
 // Frees the client-side object; the compositor is not told (the protocol has no `destroy` request for it).
 fn wl_shell_surface_destroy(wl_shell_surface: *WlShellSurface) { wl_dl().proxy_destroy(cast[*u8](wl_shell_surface)) }
@@ -1107,20 +1107,20 @@ const WL_SURFACE_GET_RELEASE: u32 = 11
 // The handlers of the events of wl_surface, in protocol order.
 struct WlSurfaceListener {
     // surface enters an output: (data, wl_surface, output)
-    enter: fn(*u8, *WlSurface, *WlOutput)
+    enter: fn(*void, *WlSurface, *WlOutput)
     // surface leaves an output: (data, wl_surface, output)
-    leave: fn(*u8, *WlSurface, *WlOutput)
+    leave: fn(*void, *WlSurface, *WlOutput)
     // preferred buffer scale for the surface (since version 6): (data, wl_surface, factor)
-    preferred_buffer_scale: fn(*u8, *WlSurface, i32)
+    preferred_buffer_scale: fn(*void, *WlSurface, i32)
     // preferred buffer transform for the surface (since version 6): (data, wl_surface, transform: wl_output.transform)
-    preferred_buffer_transform: fn(*u8, *WlSurface, u32)
+    preferred_buffer_transform: fn(*void, *WlSurface, u32)
 }
 // Sets the event handlers of a wl_surface (see `Listeners` at the top of this file).
-fn wl_surface_add_listener(wl_surface: *WlSurface, listener: *WlSurfaceListener, data: *u8) -> i32 {
-    wl_listen(cast[*u8](wl_surface), cast[*u8](listener), 4, data)
+fn wl_surface_add_listener(wl_surface: *WlSurface, listener: *WlSurfaceListener, data: *void) -> i32 {
+    wl_listen(cast[*u8](wl_surface), listener, 4, data)
 }
-fn wl_surface_set_user_data(wl_surface: *WlSurface, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_surface), data) }
-fn wl_surface_get_user_data(wl_surface: *WlSurface) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_surface)) }
+fn wl_surface_set_user_data(wl_surface: *WlSurface, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_surface), data) }
+fn wl_surface_get_user_data(wl_surface: *WlSurface) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_surface)) }
 fn wl_surface_get_version(wl_surface: *WlSurface) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_surface)) }
 // wl_surface.destroy: delete surface. Destroys the object.
 fn wl_surface_destroy(wl_surface: *WlSurface) {
@@ -1199,16 +1199,16 @@ const WL_SEAT_RELEASE: u32 = 3
 // The handlers of the events of wl_seat, in protocol order.
 struct WlSeatListener {
     // seat capabilities changed: (data, wl_seat, capabilities: wl_seat.capability)
-    capabilities: fn(*u8, *WlSeat, u32)
+    capabilities: fn(*void, *WlSeat, u32)
     // unique identifier for this seat (since version 2): (data, wl_seat, name)
-    name: fn(*u8, *WlSeat, *u8)
+    name: fn(*void, *WlSeat, *u8)
 }
 // Sets the event handlers of a wl_seat (see `Listeners` at the top of this file).
-fn wl_seat_add_listener(wl_seat: *WlSeat, listener: *WlSeatListener, data: *u8) -> i32 {
-    wl_listen(cast[*u8](wl_seat), cast[*u8](listener), 2, data)
+fn wl_seat_add_listener(wl_seat: *WlSeat, listener: *WlSeatListener, data: *void) -> i32 {
+    wl_listen(cast[*u8](wl_seat), listener, 2, data)
 }
-fn wl_seat_set_user_data(wl_seat: *WlSeat, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_seat), data) }
-fn wl_seat_get_user_data(wl_seat: *WlSeat) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_seat)) }
+fn wl_seat_set_user_data(wl_seat: *WlSeat, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_seat), data) }
+fn wl_seat_get_user_data(wl_seat: *WlSeat) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_seat)) }
 fn wl_seat_get_version(wl_seat: *WlSeat) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_seat)) }
 // Frees the client-side object; the compositor is not told (the protocol has no `destroy` request for it).
 fn wl_seat_destroy(wl_seat: *WlSeat) { wl_dl().proxy_destroy(cast[*u8](wl_seat)) }
@@ -1258,36 +1258,36 @@ const WL_POINTER_RELEASE: u32 = 1
 // The handlers of the events of wl_pointer, in protocol order.
 struct WlPointerListener {
     // enter event: (data, wl_pointer, serial, surface, surface_x: wl_fixed, surface_y: wl_fixed)
-    enter: fn(*u8, *WlPointer, u32, *WlSurface, i32, i32)
+    enter: fn(*void, *WlPointer, u32, *WlSurface, i32, i32)
     // leave event: (data, wl_pointer, serial, surface)
-    leave: fn(*u8, *WlPointer, u32, *WlSurface)
+    leave: fn(*void, *WlPointer, u32, *WlSurface)
     // pointer motion event: (data, wl_pointer, time, surface_x: wl_fixed, surface_y: wl_fixed)
-    motion: fn(*u8, *WlPointer, u32, i32, i32)
+    motion: fn(*void, *WlPointer, u32, i32, i32)
     // pointer button event: (data, wl_pointer, serial, time, button, state: wl_pointer.button_state)
-    button: fn(*u8, *WlPointer, u32, u32, u32, u32)
+    button: fn(*void, *WlPointer, u32, u32, u32, u32)
     // axis event: (data, wl_pointer, time, axis: wl_pointer.axis, value: wl_fixed)
-    axis: fn(*u8, *WlPointer, u32, u32, i32)
+    axis: fn(*void, *WlPointer, u32, u32, i32)
     // end of a pointer event sequence (since version 5): (data, wl_pointer)
-    frame: fn(*u8, *WlPointer)
+    frame: fn(*void, *WlPointer)
     // axis source event (since version 5): (data, wl_pointer, axis_source: wl_pointer.axis_source)
-    axis_source: fn(*u8, *WlPointer, u32)
+    axis_source: fn(*void, *WlPointer, u32)
     // axis stop event (since version 5): (data, wl_pointer, time, axis: wl_pointer.axis)
-    axis_stop: fn(*u8, *WlPointer, u32, u32)
+    axis_stop: fn(*void, *WlPointer, u32, u32)
     // axis click event (since version 5): (data, wl_pointer, axis: wl_pointer.axis, discrete)
-    axis_discrete: fn(*u8, *WlPointer, u32, i32)
+    axis_discrete: fn(*void, *WlPointer, u32, i32)
     // axis high-resolution scroll event (since version 8): (data, wl_pointer, axis: wl_pointer.axis, value120)
-    axis_value120: fn(*u8, *WlPointer, u32, i32)
+    axis_value120: fn(*void, *WlPointer, u32, i32)
     // axis relative physical direction event (since version 9): (data, wl_pointer, axis: wl_pointer.axis, direction: wl_pointer.axis_relative_direction)
-    axis_relative_direction: fn(*u8, *WlPointer, u32, u32)
+    axis_relative_direction: fn(*void, *WlPointer, u32, u32)
     // pointer warp event (since version 11): (data, wl_pointer, surface_x: wl_fixed, surface_y: wl_fixed)
-    warp: fn(*u8, *WlPointer, i32, i32)
+    warp: fn(*void, *WlPointer, i32, i32)
 }
 // Sets the event handlers of a wl_pointer (see `Listeners` at the top of this file).
-fn wl_pointer_add_listener(wl_pointer: *WlPointer, listener: *WlPointerListener, data: *u8) -> i32 {
-    wl_listen(cast[*u8](wl_pointer), cast[*u8](listener), 12, data)
+fn wl_pointer_add_listener(wl_pointer: *WlPointer, listener: *WlPointerListener, data: *void) -> i32 {
+    wl_listen(cast[*u8](wl_pointer), listener, 12, data)
 }
-fn wl_pointer_set_user_data(wl_pointer: *WlPointer, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_pointer), data) }
-fn wl_pointer_get_user_data(wl_pointer: *WlPointer) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_pointer)) }
+fn wl_pointer_set_user_data(wl_pointer: *WlPointer, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_pointer), data) }
+fn wl_pointer_get_user_data(wl_pointer: *WlPointer) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_pointer)) }
 fn wl_pointer_get_version(wl_pointer: *WlPointer) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_pointer)) }
 // Frees the client-side object; the compositor is not told (the protocol has no `destroy` request for it).
 fn wl_pointer_destroy(wl_pointer: *WlPointer) { wl_dl().proxy_destroy(cast[*u8](wl_pointer)) }
@@ -1317,24 +1317,24 @@ const WL_KEYBOARD_RELEASE: u32 = 0
 // The handlers of the events of wl_keyboard, in protocol order.
 struct WlKeyboardListener {
     // keyboard mapping: (data, wl_keyboard, format: wl_keyboard.keymap_format, fd: fd, size)
-    keymap: fn(*u8, *WlKeyboard, u32, i32, u32)
+    keymap: fn(*void, *WlKeyboard, u32, i32, u32)
     // enter event: (data, wl_keyboard, serial, surface, keys)
-    enter: fn(*u8, *WlKeyboard, u32, *WlSurface, *WlArray)
+    enter: fn(*void, *WlKeyboard, u32, *WlSurface, *WlArray)
     // leave event: (data, wl_keyboard, serial, surface)
-    leave: fn(*u8, *WlKeyboard, u32, *WlSurface)
+    leave: fn(*void, *WlKeyboard, u32, *WlSurface)
     // key event: (data, wl_keyboard, serial, time, key, state: wl_keyboard.key_state)
-    key: fn(*u8, *WlKeyboard, u32, u32, u32, u32)
+    key: fn(*void, *WlKeyboard, u32, u32, u32, u32)
     // modifier and group state: (data, wl_keyboard, serial, mods_depressed, mods_latched, mods_locked, group)
-    modifiers: fn(*u8, *WlKeyboard, u32, u32, u32, u32, u32)
+    modifiers: fn(*void, *WlKeyboard, u32, u32, u32, u32, u32)
     // repeat rate and delay (since version 4): (data, wl_keyboard, rate, delay)
-    repeat_info: fn(*u8, *WlKeyboard, i32, i32)
+    repeat_info: fn(*void, *WlKeyboard, i32, i32)
 }
 // Sets the event handlers of a wl_keyboard (see `Listeners` at the top of this file).
-fn wl_keyboard_add_listener(wl_keyboard: *WlKeyboard, listener: *WlKeyboardListener, data: *u8) -> i32 {
-    wl_listen(cast[*u8](wl_keyboard), cast[*u8](listener), 6, data)
+fn wl_keyboard_add_listener(wl_keyboard: *WlKeyboard, listener: *WlKeyboardListener, data: *void) -> i32 {
+    wl_listen(cast[*u8](wl_keyboard), listener, 6, data)
 }
-fn wl_keyboard_set_user_data(wl_keyboard: *WlKeyboard, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_keyboard), data) }
-fn wl_keyboard_get_user_data(wl_keyboard: *WlKeyboard) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_keyboard)) }
+fn wl_keyboard_set_user_data(wl_keyboard: *WlKeyboard, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_keyboard), data) }
+fn wl_keyboard_get_user_data(wl_keyboard: *WlKeyboard) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_keyboard)) }
 fn wl_keyboard_get_version(wl_keyboard: *WlKeyboard) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_keyboard)) }
 // Frees the client-side object; the compositor is not told (the protocol has no `destroy` request for it).
 fn wl_keyboard_destroy(wl_keyboard: *WlKeyboard) { wl_dl().proxy_destroy(cast[*u8](wl_keyboard)) }
@@ -1352,26 +1352,26 @@ const WL_TOUCH_RELEASE: u32 = 0
 // The handlers of the events of wl_touch, in protocol order.
 struct WlTouchListener {
     // touch down event and beginning of a touch sequence: (data, wl_touch, serial, time, surface, id, x: wl_fixed, y: wl_fixed)
-    down: fn(*u8, *WlTouch, u32, u32, *WlSurface, i32, i32, i32)
+    down: fn(*void, *WlTouch, u32, u32, *WlSurface, i32, i32, i32)
     // end of a touch event sequence: (data, wl_touch, serial, time, id)
-    up: fn(*u8, *WlTouch, u32, u32, i32)
+    up: fn(*void, *WlTouch, u32, u32, i32)
     // update of touch point coordinates: (data, wl_touch, time, id, x: wl_fixed, y: wl_fixed)
-    motion: fn(*u8, *WlTouch, u32, i32, i32, i32)
+    motion: fn(*void, *WlTouch, u32, i32, i32, i32)
     // end of touch frame event: (data, wl_touch)
-    frame: fn(*u8, *WlTouch)
+    frame: fn(*void, *WlTouch)
     // touch session cancelled: (data, wl_touch)
-    cancel: fn(*u8, *WlTouch)
+    cancel: fn(*void, *WlTouch)
     // update shape of touch point (since version 6): (data, wl_touch, id, major: wl_fixed, minor: wl_fixed)
-    shape: fn(*u8, *WlTouch, i32, i32, i32)
+    shape: fn(*void, *WlTouch, i32, i32, i32)
     // update orientation of touch point (since version 6): (data, wl_touch, id, orientation: wl_fixed)
-    orientation: fn(*u8, *WlTouch, i32, i32)
+    orientation: fn(*void, *WlTouch, i32, i32)
 }
 // Sets the event handlers of a wl_touch (see `Listeners` at the top of this file).
-fn wl_touch_add_listener(wl_touch: *WlTouch, listener: *WlTouchListener, data: *u8) -> i32 {
-    wl_listen(cast[*u8](wl_touch), cast[*u8](listener), 7, data)
+fn wl_touch_add_listener(wl_touch: *WlTouch, listener: *WlTouchListener, data: *void) -> i32 {
+    wl_listen(cast[*u8](wl_touch), listener, 7, data)
 }
-fn wl_touch_set_user_data(wl_touch: *WlTouch, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_touch), data) }
-fn wl_touch_get_user_data(wl_touch: *WlTouch) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_touch)) }
+fn wl_touch_set_user_data(wl_touch: *WlTouch, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_touch), data) }
+fn wl_touch_get_user_data(wl_touch: *WlTouch) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_touch)) }
 fn wl_touch_get_version(wl_touch: *WlTouch) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_touch)) }
 // Frees the client-side object; the compositor is not told (the protocol has no `destroy` request for it).
 fn wl_touch_destroy(wl_touch: *WlTouch) { wl_dl().proxy_destroy(cast[*u8](wl_touch)) }
@@ -1408,24 +1408,24 @@ const WL_OUTPUT_RELEASE: u32 = 0
 // The handlers of the events of wl_output, in protocol order.
 struct WlOutputListener {
     // properties of the output: (data, wl_output, x, y, physical_width, physical_height, subpixel: wl_output.subpixel, make, model, transform: wl_output.transform)
-    geometry: fn(*u8, *WlOutput, i32, i32, i32, i32, i32, *u8, *u8, i32)
+    geometry: fn(*void, *WlOutput, i32, i32, i32, i32, i32, *u8, *u8, i32)
     // advertise available modes for the output: (data, wl_output, flags: wl_output.mode, width, height, refresh)
-    mode: fn(*u8, *WlOutput, u32, i32, i32, i32)
+    mode: fn(*void, *WlOutput, u32, i32, i32, i32)
     // sent all information about output (since version 2): (data, wl_output)
-    done: fn(*u8, *WlOutput)
+    done: fn(*void, *WlOutput)
     // output scaling properties (since version 2): (data, wl_output, factor)
-    scale: fn(*u8, *WlOutput, i32)
+    scale: fn(*void, *WlOutput, i32)
     // name of this output (since version 4): (data, wl_output, name)
-    name: fn(*u8, *WlOutput, *u8)
+    name: fn(*void, *WlOutput, *u8)
     // human-readable description of this output (since version 4): (data, wl_output, description)
-    description: fn(*u8, *WlOutput, *u8)
+    description: fn(*void, *WlOutput, *u8)
 }
 // Sets the event handlers of a wl_output (see `Listeners` at the top of this file).
-fn wl_output_add_listener(wl_output: *WlOutput, listener: *WlOutputListener, data: *u8) -> i32 {
-    wl_listen(cast[*u8](wl_output), cast[*u8](listener), 6, data)
+fn wl_output_add_listener(wl_output: *WlOutput, listener: *WlOutputListener, data: *void) -> i32 {
+    wl_listen(cast[*u8](wl_output), listener, 6, data)
 }
-fn wl_output_set_user_data(wl_output: *WlOutput, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_output), data) }
-fn wl_output_get_user_data(wl_output: *WlOutput) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_output)) }
+fn wl_output_set_user_data(wl_output: *WlOutput, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_output), data) }
+fn wl_output_get_user_data(wl_output: *WlOutput) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_output)) }
 fn wl_output_get_version(wl_output: *WlOutput) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_output)) }
 // Frees the client-side object; the compositor is not told (the protocol has no `destroy` request for it).
 fn wl_output_destroy(wl_output: *WlOutput) { wl_dl().proxy_destroy(cast[*u8](wl_output)) }
@@ -1442,8 +1442,8 @@ extern "libwayland-client.so.0" wl_region_interface: WlInterface
 const WL_REGION_DESTROY: u32 = 0
 const WL_REGION_ADD: u32 = 1
 const WL_REGION_SUBTRACT: u32 = 2
-fn wl_region_set_user_data(wl_region: *WlRegion, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_region), data) }
-fn wl_region_get_user_data(wl_region: *WlRegion) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_region)) }
+fn wl_region_set_user_data(wl_region: *WlRegion, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_region), data) }
+fn wl_region_get_user_data(wl_region: *WlRegion) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_region)) }
 fn wl_region_get_version(wl_region: *WlRegion) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_region)) }
 // wl_region.destroy: destroy region. Destroys the object.
 fn wl_region_destroy(wl_region: *WlRegion) {
@@ -1470,8 +1470,8 @@ const WL_SUBCOMPOSITOR_ERROR_BAD_PARENT = 1     // the to-be sub-surface parent 
 // opcodes of the requests of wl_subcompositor
 const WL_SUBCOMPOSITOR_DESTROY: u32 = 0
 const WL_SUBCOMPOSITOR_GET_SUBSURFACE: u32 = 1
-fn wl_subcompositor_set_user_data(wl_subcompositor: *WlSubcompositor, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_subcompositor), data) }
-fn wl_subcompositor_get_user_data(wl_subcompositor: *WlSubcompositor) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_subcompositor)) }
+fn wl_subcompositor_set_user_data(wl_subcompositor: *WlSubcompositor, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_subcompositor), data) }
+fn wl_subcompositor_get_user_data(wl_subcompositor: *WlSubcompositor) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_subcompositor)) }
 fn wl_subcompositor_get_version(wl_subcompositor: *WlSubcompositor) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_subcompositor)) }
 // wl_subcompositor.destroy: unbind from the subcompositor interface. Destroys the object.
 fn wl_subcompositor_destroy(wl_subcompositor: *WlSubcompositor) {
@@ -1496,8 +1496,8 @@ const WL_SUBSURFACE_PLACE_ABOVE: u32 = 2
 const WL_SUBSURFACE_PLACE_BELOW: u32 = 3
 const WL_SUBSURFACE_SET_SYNC: u32 = 4
 const WL_SUBSURFACE_SET_DESYNC: u32 = 5
-fn wl_subsurface_set_user_data(wl_subsurface: *WlSubsurface, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_subsurface), data) }
-fn wl_subsurface_get_user_data(wl_subsurface: *WlSubsurface) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_subsurface)) }
+fn wl_subsurface_set_user_data(wl_subsurface: *WlSubsurface, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_subsurface), data) }
+fn wl_subsurface_get_user_data(wl_subsurface: *WlSubsurface) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_subsurface)) }
 fn wl_subsurface_get_version(wl_subsurface: *WlSubsurface) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_subsurface)) }
 // wl_subsurface.destroy: remove sub-surface interface. Destroys the object.
 fn wl_subsurface_destroy(wl_subsurface: *WlSubsurface) {
@@ -1537,8 +1537,8 @@ const WL_FIXES_ERROR_INVALID_ACK_REMOVE = 0    // unknown global or the global i
 const WL_FIXES_DESTROY: u32 = 0
 const WL_FIXES_DESTROY_REGISTRY: u32 = 1
 const WL_FIXES_ACK_GLOBAL_REMOVE: u32 = 2
-fn wl_fixes_set_user_data(wl_fixes: *WlFixes, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](wl_fixes), data) }
-fn wl_fixes_get_user_data(wl_fixes: *WlFixes) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](wl_fixes)) }
+fn wl_fixes_set_user_data(wl_fixes: *WlFixes, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](wl_fixes), data) }
+fn wl_fixes_get_user_data(wl_fixes: *WlFixes) -> *void { wl_dl().proxy_get_user_data(cast[*u8](wl_fixes)) }
 fn wl_fixes_get_version(wl_fixes: *WlFixes) -> u32 { wl_dl().proxy_get_version(cast[*u8](wl_fixes)) }
 // wl_fixes.destroy: destroys this object. Destroys the object.
 fn wl_fixes_destroy(wl_fixes: *WlFixes) {
@@ -1576,14 +1576,14 @@ const XDG_WM_BASE_PONG: u32 = 3
 // The handlers of the events of xdg_wm_base, in protocol order.
 struct XdgWmBaseListener {
     // check if the client is alive: (data, xdg_wm_base, serial)
-    ping: fn(*u8, *XdgWmBase, u32)
+    ping: fn(*void, *XdgWmBase, u32)
 }
 // Sets the event handlers of a xdg_wm_base (see `Listeners` at the top of this file).
-fn xdg_wm_base_add_listener(xdg_wm_base: *XdgWmBase, listener: *XdgWmBaseListener, data: *u8) -> i32 {
-    wl_listen(cast[*u8](xdg_wm_base), cast[*u8](listener), 1, data)
+fn xdg_wm_base_add_listener(xdg_wm_base: *XdgWmBase, listener: *XdgWmBaseListener, data: *void) -> i32 {
+    wl_listen(cast[*u8](xdg_wm_base), listener, 1, data)
 }
-fn xdg_wm_base_set_user_data(xdg_wm_base: *XdgWmBase, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](xdg_wm_base), data) }
-fn xdg_wm_base_get_user_data(xdg_wm_base: *XdgWmBase) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](xdg_wm_base)) }
+fn xdg_wm_base_set_user_data(xdg_wm_base: *XdgWmBase, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](xdg_wm_base), data) }
+fn xdg_wm_base_get_user_data(xdg_wm_base: *XdgWmBase) -> *void { wl_dl().proxy_get_user_data(cast[*u8](xdg_wm_base)) }
 fn xdg_wm_base_get_version(xdg_wm_base: *XdgWmBase) -> u32 { wl_dl().proxy_get_version(cast[*u8](xdg_wm_base)) }
 // xdg_wm_base.destroy: destroy xdg_wm_base. Destroys the object.
 fn xdg_wm_base_destroy(xdg_wm_base: *XdgWmBase) {
@@ -1649,8 +1649,8 @@ const XDG_POSITIONER_SET_OFFSET: u32 = 6
 const XDG_POSITIONER_SET_REACTIVE: u32 = 7
 const XDG_POSITIONER_SET_PARENT_SIZE: u32 = 8
 const XDG_POSITIONER_SET_PARENT_CONFIGURE: u32 = 9
-fn xdg_positioner_set_user_data(xdg_positioner: *XdgPositioner, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](xdg_positioner), data) }
-fn xdg_positioner_get_user_data(xdg_positioner: *XdgPositioner) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](xdg_positioner)) }
+fn xdg_positioner_set_user_data(xdg_positioner: *XdgPositioner, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](xdg_positioner), data) }
+fn xdg_positioner_get_user_data(xdg_positioner: *XdgPositioner) -> *void { wl_dl().proxy_get_user_data(cast[*u8](xdg_positioner)) }
 fn xdg_positioner_get_version(xdg_positioner: *XdgPositioner) -> u32 { wl_dl().proxy_get_version(cast[*u8](xdg_positioner)) }
 // xdg_positioner.destroy: destroy the xdg_positioner object. Destroys the object.
 fn xdg_positioner_destroy(xdg_positioner: *XdgPositioner) {
@@ -1720,14 +1720,14 @@ const XDG_SURFACE_ACK_CONFIGURE: u32 = 4
 // The handlers of the events of xdg_surface, in protocol order.
 struct XdgSurfaceListener {
     // suggest a surface change: (data, xdg_surface, serial)
-    configure: fn(*u8, *XdgSurface, u32)
+    configure: fn(*void, *XdgSurface, u32)
 }
 // Sets the event handlers of a xdg_surface (see `Listeners` at the top of this file).
-fn xdg_surface_add_listener(xdg_surface: *XdgSurface, listener: *XdgSurfaceListener, data: *u8) -> i32 {
-    wl_listen(cast[*u8](xdg_surface), cast[*u8](listener), 1, data)
+fn xdg_surface_add_listener(xdg_surface: *XdgSurface, listener: *XdgSurfaceListener, data: *void) -> i32 {
+    wl_listen(cast[*u8](xdg_surface), listener, 1, data)
 }
-fn xdg_surface_set_user_data(xdg_surface: *XdgSurface, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](xdg_surface), data) }
-fn xdg_surface_get_user_data(xdg_surface: *XdgSurface) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](xdg_surface)) }
+fn xdg_surface_set_user_data(xdg_surface: *XdgSurface, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](xdg_surface), data) }
+fn xdg_surface_get_user_data(xdg_surface: *XdgSurface) -> *void { wl_dl().proxy_get_user_data(cast[*u8](xdg_surface)) }
 fn xdg_surface_get_version(xdg_surface: *XdgSurface) -> u32 { wl_dl().proxy_get_version(cast[*u8](xdg_surface)) }
 // xdg_surface.destroy: destroy the xdg_surface. Destroys the object.
 fn xdg_surface_destroy(xdg_surface: *XdgSurface) {
@@ -1808,20 +1808,20 @@ const XDG_TOPLEVEL_SET_MINIMIZED: u32 = 13
 // The handlers of the events of xdg_toplevel, in protocol order.
 struct XdgToplevelListener {
     // suggest a surface change: (data, xdg_toplevel, width, height, states)
-    configure: fn(*u8, *XdgToplevel, i32, i32, *WlArray)
+    configure: fn(*void, *XdgToplevel, i32, i32, *WlArray)
     // surface wants to be closed: (data, xdg_toplevel)
-    close: fn(*u8, *XdgToplevel)
+    close: fn(*void, *XdgToplevel)
     // recommended window geometry bounds (since version 4): (data, xdg_toplevel, width, height)
-    configure_bounds: fn(*u8, *XdgToplevel, i32, i32)
+    configure_bounds: fn(*void, *XdgToplevel, i32, i32)
     // compositor capabilities (since version 5): (data, xdg_toplevel, capabilities)
-    wm_capabilities: fn(*u8, *XdgToplevel, *WlArray)
+    wm_capabilities: fn(*void, *XdgToplevel, *WlArray)
 }
 // Sets the event handlers of a xdg_toplevel (see `Listeners` at the top of this file).
-fn xdg_toplevel_add_listener(xdg_toplevel: *XdgToplevel, listener: *XdgToplevelListener, data: *u8) -> i32 {
-    wl_listen(cast[*u8](xdg_toplevel), cast[*u8](listener), 4, data)
+fn xdg_toplevel_add_listener(xdg_toplevel: *XdgToplevel, listener: *XdgToplevelListener, data: *void) -> i32 {
+    wl_listen(cast[*u8](xdg_toplevel), listener, 4, data)
 }
-fn xdg_toplevel_set_user_data(xdg_toplevel: *XdgToplevel, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](xdg_toplevel), data) }
-fn xdg_toplevel_get_user_data(xdg_toplevel: *XdgToplevel) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](xdg_toplevel)) }
+fn xdg_toplevel_set_user_data(xdg_toplevel: *XdgToplevel, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](xdg_toplevel), data) }
+fn xdg_toplevel_get_user_data(xdg_toplevel: *XdgToplevel) -> *void { wl_dl().proxy_get_user_data(cast[*u8](xdg_toplevel)) }
 fn xdg_toplevel_get_version(xdg_toplevel: *XdgToplevel) -> u32 { wl_dl().proxy_get_version(cast[*u8](xdg_toplevel)) }
 // xdg_toplevel.destroy: destroy the xdg_toplevel. Destroys the object.
 fn xdg_toplevel_destroy(xdg_toplevel: *XdgToplevel) {
@@ -1905,18 +1905,18 @@ const XDG_POPUP_REPOSITION: u32 = 2
 // The handlers of the events of xdg_popup, in protocol order.
 struct XdgPopupListener {
     // configure the popup surface: (data, xdg_popup, x, y, width, height)
-    configure: fn(*u8, *XdgPopup, i32, i32, i32, i32)
+    configure: fn(*void, *XdgPopup, i32, i32, i32, i32)
     // popup interaction is done: (data, xdg_popup)
-    popup_done: fn(*u8, *XdgPopup)
+    popup_done: fn(*void, *XdgPopup)
     // signal the completion of a repositioned request (since version 3): (data, xdg_popup, token)
-    repositioned: fn(*u8, *XdgPopup, u32)
+    repositioned: fn(*void, *XdgPopup, u32)
 }
 // Sets the event handlers of a xdg_popup (see `Listeners` at the top of this file).
-fn xdg_popup_add_listener(xdg_popup: *XdgPopup, listener: *XdgPopupListener, data: *u8) -> i32 {
-    wl_listen(cast[*u8](xdg_popup), cast[*u8](listener), 3, data)
+fn xdg_popup_add_listener(xdg_popup: *XdgPopup, listener: *XdgPopupListener, data: *void) -> i32 {
+    wl_listen(cast[*u8](xdg_popup), listener, 3, data)
 }
-fn xdg_popup_set_user_data(xdg_popup: *XdgPopup, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](xdg_popup), data) }
-fn xdg_popup_get_user_data(xdg_popup: *XdgPopup) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](xdg_popup)) }
+fn xdg_popup_set_user_data(xdg_popup: *XdgPopup, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](xdg_popup), data) }
+fn xdg_popup_get_user_data(xdg_popup: *XdgPopup) -> *void { wl_dl().proxy_get_user_data(cast[*u8](xdg_popup)) }
 fn xdg_popup_get_version(xdg_popup: *XdgPopup) -> u32 { wl_dl().proxy_get_version(cast[*u8](xdg_popup)) }
 // xdg_popup.destroy: remove xdg_popup interface. Destroys the object.
 fn xdg_popup_destroy(xdg_popup: *XdgPopup) {
@@ -1941,8 +1941,8 @@ fn zxdg_decoration_manager_v1_interface() -> *WlInterface { wl_interface_at(5) }
 // opcodes of the requests of zxdg_decoration_manager_v1
 const ZXDG_DECORATION_MANAGER_V1_DESTROY: u32 = 0
 const ZXDG_DECORATION_MANAGER_V1_GET_TOPLEVEL_DECORATION: u32 = 1
-fn zxdg_decoration_manager_v1_set_user_data(zxdg_decoration_manager_v1: *ZxdgDecorationManagerV1, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](zxdg_decoration_manager_v1), data) }
-fn zxdg_decoration_manager_v1_get_user_data(zxdg_decoration_manager_v1: *ZxdgDecorationManagerV1) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](zxdg_decoration_manager_v1)) }
+fn zxdg_decoration_manager_v1_set_user_data(zxdg_decoration_manager_v1: *ZxdgDecorationManagerV1, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](zxdg_decoration_manager_v1), data) }
+fn zxdg_decoration_manager_v1_get_user_data(zxdg_decoration_manager_v1: *ZxdgDecorationManagerV1) -> *void { wl_dl().proxy_get_user_data(cast[*u8](zxdg_decoration_manager_v1)) }
 fn zxdg_decoration_manager_v1_get_version(zxdg_decoration_manager_v1: *ZxdgDecorationManagerV1) -> u32 { wl_dl().proxy_get_version(cast[*u8](zxdg_decoration_manager_v1)) }
 // zxdg_decoration_manager_v1.destroy: destroy the decoration manager object. Destroys the object.
 fn zxdg_decoration_manager_v1_destroy(zxdg_decoration_manager_v1: *ZxdgDecorationManagerV1) {
@@ -1972,14 +1972,14 @@ const ZXDG_TOPLEVEL_DECORATION_V1_UNSET_MODE: u32 = 2
 // The handlers of the events of zxdg_toplevel_decoration_v1, in protocol order.
 struct ZxdgToplevelDecorationV1Listener {
     // notify a decoration mode change: (data, zxdg_toplevel_decoration_v1, mode: zxdg_toplevel_decoration_v1.mode)
-    configure: fn(*u8, *ZxdgToplevelDecorationV1, u32)
+    configure: fn(*void, *ZxdgToplevelDecorationV1, u32)
 }
 // Sets the event handlers of a zxdg_toplevel_decoration_v1 (see `Listeners` at the top of this file).
-fn zxdg_toplevel_decoration_v1_add_listener(zxdg_toplevel_decoration_v1: *ZxdgToplevelDecorationV1, listener: *ZxdgToplevelDecorationV1Listener, data: *u8) -> i32 {
-    wl_listen(cast[*u8](zxdg_toplevel_decoration_v1), cast[*u8](listener), 1, data)
+fn zxdg_toplevel_decoration_v1_add_listener(zxdg_toplevel_decoration_v1: *ZxdgToplevelDecorationV1, listener: *ZxdgToplevelDecorationV1Listener, data: *void) -> i32 {
+    wl_listen(cast[*u8](zxdg_toplevel_decoration_v1), listener, 1, data)
 }
-fn zxdg_toplevel_decoration_v1_set_user_data(zxdg_toplevel_decoration_v1: *ZxdgToplevelDecorationV1, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](zxdg_toplevel_decoration_v1), data) }
-fn zxdg_toplevel_decoration_v1_get_user_data(zxdg_toplevel_decoration_v1: *ZxdgToplevelDecorationV1) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](zxdg_toplevel_decoration_v1)) }
+fn zxdg_toplevel_decoration_v1_set_user_data(zxdg_toplevel_decoration_v1: *ZxdgToplevelDecorationV1, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](zxdg_toplevel_decoration_v1), data) }
+fn zxdg_toplevel_decoration_v1_get_user_data(zxdg_toplevel_decoration_v1: *ZxdgToplevelDecorationV1) -> *void { wl_dl().proxy_get_user_data(cast[*u8](zxdg_toplevel_decoration_v1)) }
 fn zxdg_toplevel_decoration_v1_get_version(zxdg_toplevel_decoration_v1: *ZxdgToplevelDecorationV1) -> u32 { wl_dl().proxy_get_version(cast[*u8](zxdg_toplevel_decoration_v1)) }
 // zxdg_toplevel_decoration_v1.destroy: destroy the decoration object. Destroys the object.
 fn zxdg_toplevel_decoration_v1_destroy(zxdg_toplevel_decoration_v1: *ZxdgToplevelDecorationV1) {
@@ -2003,8 +2003,8 @@ fn zwp_relative_pointer_manager_v1_interface() -> *WlInterface { wl_interface_at
 // opcodes of the requests of zwp_relative_pointer_manager_v1
 const ZWP_RELATIVE_POINTER_MANAGER_V1_DESTROY: u32 = 0
 const ZWP_RELATIVE_POINTER_MANAGER_V1_GET_RELATIVE_POINTER: u32 = 1
-fn zwp_relative_pointer_manager_v1_set_user_data(zwp_relative_pointer_manager_v1: *ZwpRelativePointerManagerV1, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](zwp_relative_pointer_manager_v1), data) }
-fn zwp_relative_pointer_manager_v1_get_user_data(zwp_relative_pointer_manager_v1: *ZwpRelativePointerManagerV1) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](zwp_relative_pointer_manager_v1)) }
+fn zwp_relative_pointer_manager_v1_set_user_data(zwp_relative_pointer_manager_v1: *ZwpRelativePointerManagerV1, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](zwp_relative_pointer_manager_v1), data) }
+fn zwp_relative_pointer_manager_v1_get_user_data(zwp_relative_pointer_manager_v1: *ZwpRelativePointerManagerV1) -> *void { wl_dl().proxy_get_user_data(cast[*u8](zwp_relative_pointer_manager_v1)) }
 fn zwp_relative_pointer_manager_v1_get_version(zwp_relative_pointer_manager_v1: *ZwpRelativePointerManagerV1) -> u32 { wl_dl().proxy_get_version(cast[*u8](zwp_relative_pointer_manager_v1)) }
 // zwp_relative_pointer_manager_v1.destroy: destroy the relative pointer manager object. Destroys the object.
 fn zwp_relative_pointer_manager_v1_destroy(zwp_relative_pointer_manager_v1: *ZwpRelativePointerManagerV1) {
@@ -2024,14 +2024,14 @@ const ZWP_RELATIVE_POINTER_V1_DESTROY: u32 = 0
 // The handlers of the events of zwp_relative_pointer_v1, in protocol order.
 struct ZwpRelativePointerV1Listener {
     // relative pointer motion: (data, zwp_relative_pointer_v1, utime_hi, utime_lo, dx: wl_fixed, dy: wl_fixed, dx_unaccel: wl_fixed, dy_unaccel: wl_fixed)
-    relative_motion: fn(*u8, *ZwpRelativePointerV1, u32, u32, i32, i32, i32, i32)
+    relative_motion: fn(*void, *ZwpRelativePointerV1, u32, u32, i32, i32, i32, i32)
 }
 // Sets the event handlers of a zwp_relative_pointer_v1 (see `Listeners` at the top of this file).
-fn zwp_relative_pointer_v1_add_listener(zwp_relative_pointer_v1: *ZwpRelativePointerV1, listener: *ZwpRelativePointerV1Listener, data: *u8) -> i32 {
-    wl_listen(cast[*u8](zwp_relative_pointer_v1), cast[*u8](listener), 1, data)
+fn zwp_relative_pointer_v1_add_listener(zwp_relative_pointer_v1: *ZwpRelativePointerV1, listener: *ZwpRelativePointerV1Listener, data: *void) -> i32 {
+    wl_listen(cast[*u8](zwp_relative_pointer_v1), listener, 1, data)
 }
-fn zwp_relative_pointer_v1_set_user_data(zwp_relative_pointer_v1: *ZwpRelativePointerV1, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](zwp_relative_pointer_v1), data) }
-fn zwp_relative_pointer_v1_get_user_data(zwp_relative_pointer_v1: *ZwpRelativePointerV1) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](zwp_relative_pointer_v1)) }
+fn zwp_relative_pointer_v1_set_user_data(zwp_relative_pointer_v1: *ZwpRelativePointerV1, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](zwp_relative_pointer_v1), data) }
+fn zwp_relative_pointer_v1_get_user_data(zwp_relative_pointer_v1: *ZwpRelativePointerV1) -> *void { wl_dl().proxy_get_user_data(cast[*u8](zwp_relative_pointer_v1)) }
 fn zwp_relative_pointer_v1_get_version(zwp_relative_pointer_v1: *ZwpRelativePointerV1) -> u32 { wl_dl().proxy_get_version(cast[*u8](zwp_relative_pointer_v1)) }
 // zwp_relative_pointer_v1.destroy: release the relative pointer object. Destroys the object.
 fn zwp_relative_pointer_v1_destroy(zwp_relative_pointer_v1: *ZwpRelativePointerV1) {
@@ -2052,8 +2052,8 @@ const ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT = 2    // the pointer const
 const ZWP_POINTER_CONSTRAINTS_V1_DESTROY: u32 = 0
 const ZWP_POINTER_CONSTRAINTS_V1_LOCK_POINTER: u32 = 1
 const ZWP_POINTER_CONSTRAINTS_V1_CONFINE_POINTER: u32 = 2
-fn zwp_pointer_constraints_v1_set_user_data(zwp_pointer_constraints_v1: *ZwpPointerConstraintsV1, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](zwp_pointer_constraints_v1), data) }
-fn zwp_pointer_constraints_v1_get_user_data(zwp_pointer_constraints_v1: *ZwpPointerConstraintsV1) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](zwp_pointer_constraints_v1)) }
+fn zwp_pointer_constraints_v1_set_user_data(zwp_pointer_constraints_v1: *ZwpPointerConstraintsV1, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](zwp_pointer_constraints_v1), data) }
+fn zwp_pointer_constraints_v1_get_user_data(zwp_pointer_constraints_v1: *ZwpPointerConstraintsV1) -> *void { wl_dl().proxy_get_user_data(cast[*u8](zwp_pointer_constraints_v1)) }
 fn zwp_pointer_constraints_v1_get_version(zwp_pointer_constraints_v1: *ZwpPointerConstraintsV1) -> u32 { wl_dl().proxy_get_version(cast[*u8](zwp_pointer_constraints_v1)) }
 // zwp_pointer_constraints_v1.destroy: destroy the pointer constraints manager object. Destroys the object.
 fn zwp_pointer_constraints_v1_destroy(zwp_pointer_constraints_v1: *ZwpPointerConstraintsV1) {
@@ -2080,16 +2080,16 @@ const ZWP_LOCKED_POINTER_V1_SET_REGION: u32 = 2
 // The handlers of the events of zwp_locked_pointer_v1, in protocol order.
 struct ZwpLockedPointerV1Listener {
     // lock activation event: (data, zwp_locked_pointer_v1)
-    locked: fn(*u8, *ZwpLockedPointerV1)
+    locked: fn(*void, *ZwpLockedPointerV1)
     // lock deactivation event: (data, zwp_locked_pointer_v1)
-    unlocked: fn(*u8, *ZwpLockedPointerV1)
+    unlocked: fn(*void, *ZwpLockedPointerV1)
 }
 // Sets the event handlers of a zwp_locked_pointer_v1 (see `Listeners` at the top of this file).
-fn zwp_locked_pointer_v1_add_listener(zwp_locked_pointer_v1: *ZwpLockedPointerV1, listener: *ZwpLockedPointerV1Listener, data: *u8) -> i32 {
-    wl_listen(cast[*u8](zwp_locked_pointer_v1), cast[*u8](listener), 2, data)
+fn zwp_locked_pointer_v1_add_listener(zwp_locked_pointer_v1: *ZwpLockedPointerV1, listener: *ZwpLockedPointerV1Listener, data: *void) -> i32 {
+    wl_listen(cast[*u8](zwp_locked_pointer_v1), listener, 2, data)
 }
-fn zwp_locked_pointer_v1_set_user_data(zwp_locked_pointer_v1: *ZwpLockedPointerV1, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](zwp_locked_pointer_v1), data) }
-fn zwp_locked_pointer_v1_get_user_data(zwp_locked_pointer_v1: *ZwpLockedPointerV1) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](zwp_locked_pointer_v1)) }
+fn zwp_locked_pointer_v1_set_user_data(zwp_locked_pointer_v1: *ZwpLockedPointerV1, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](zwp_locked_pointer_v1), data) }
+fn zwp_locked_pointer_v1_get_user_data(zwp_locked_pointer_v1: *ZwpLockedPointerV1) -> *void { wl_dl().proxy_get_user_data(cast[*u8](zwp_locked_pointer_v1)) }
 fn zwp_locked_pointer_v1_get_version(zwp_locked_pointer_v1: *ZwpLockedPointerV1) -> u32 { wl_dl().proxy_get_version(cast[*u8](zwp_locked_pointer_v1)) }
 // zwp_locked_pointer_v1.destroy: destroy the locked pointer object. Destroys the object.
 fn zwp_locked_pointer_v1_destroy(zwp_locked_pointer_v1: *ZwpLockedPointerV1) {
@@ -2115,16 +2115,16 @@ const ZWP_CONFINED_POINTER_V1_SET_REGION: u32 = 1
 // The handlers of the events of zwp_confined_pointer_v1, in protocol order.
 struct ZwpConfinedPointerV1Listener {
     // pointer confined: (data, zwp_confined_pointer_v1)
-    confined: fn(*u8, *ZwpConfinedPointerV1)
+    confined: fn(*void, *ZwpConfinedPointerV1)
     // pointer unconfined: (data, zwp_confined_pointer_v1)
-    unconfined: fn(*u8, *ZwpConfinedPointerV1)
+    unconfined: fn(*void, *ZwpConfinedPointerV1)
 }
 // Sets the event handlers of a zwp_confined_pointer_v1 (see `Listeners` at the top of this file).
-fn zwp_confined_pointer_v1_add_listener(zwp_confined_pointer_v1: *ZwpConfinedPointerV1, listener: *ZwpConfinedPointerV1Listener, data: *u8) -> i32 {
-    wl_listen(cast[*u8](zwp_confined_pointer_v1), cast[*u8](listener), 2, data)
+fn zwp_confined_pointer_v1_add_listener(zwp_confined_pointer_v1: *ZwpConfinedPointerV1, listener: *ZwpConfinedPointerV1Listener, data: *void) -> i32 {
+    wl_listen(cast[*u8](zwp_confined_pointer_v1), listener, 2, data)
 }
-fn zwp_confined_pointer_v1_set_user_data(zwp_confined_pointer_v1: *ZwpConfinedPointerV1, data: *u8) { wl_dl().proxy_set_user_data(cast[*u8](zwp_confined_pointer_v1), data) }
-fn zwp_confined_pointer_v1_get_user_data(zwp_confined_pointer_v1: *ZwpConfinedPointerV1) -> *u8 { wl_dl().proxy_get_user_data(cast[*u8](zwp_confined_pointer_v1)) }
+fn zwp_confined_pointer_v1_set_user_data(zwp_confined_pointer_v1: *ZwpConfinedPointerV1, data: *void) { wl_dl().proxy_set_user_data(cast[*u8](zwp_confined_pointer_v1), data) }
+fn zwp_confined_pointer_v1_get_user_data(zwp_confined_pointer_v1: *ZwpConfinedPointerV1) -> *void { wl_dl().proxy_get_user_data(cast[*u8](zwp_confined_pointer_v1)) }
 fn zwp_confined_pointer_v1_get_version(zwp_confined_pointer_v1: *ZwpConfinedPointerV1) -> u32 { wl_dl().proxy_get_version(cast[*u8](zwp_confined_pointer_v1)) }
 // zwp_confined_pointer_v1.destroy: destroy the confined pointer object. Destroys the object.
 fn zwp_confined_pointer_v1_destroy(zwp_confined_pointer_v1: *ZwpConfinedPointerV1) {
@@ -2138,8 +2138,7 @@ fn zwp_confined_pointer_v1_set_region(zwp_confined_pointer_v1: *ZwpConfinedPoint
 
 // ---- interface tables ----
 // The tables of the core protocol are libwayland-client's (extern wl_surface_interface, ...);
-// the bindings find them with dlsym (WL_CORE_TABLES, wl_core_interface). For the other protocols,
-// what wayland-scanner writes as C data (private-code): per interface
+// the bindings find them with dlsym (WL_CORE_TABLES, wl_core_interface). For the other protocols, what wayland-scanner writes as C data (private-code): per interface
 // its name, version and numbers of requests and events; per message (the requests, then the
 // events of each interface in turn) its name, its signature and where its argument types start
 // in WL_TYPES, which holds the interface number of every object argument (-1: none; -2, -3, ...:
