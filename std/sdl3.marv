@@ -28,6 +28,54 @@ when TARGET_OS == Windows {
     priv const SDL3_LIB = "libSDL3.so.0"
 }
 
+// Opaque SDL handles. Only use pointers returned by SDL.
+struct SDL_AsyncIO {}
+struct SDL_AsyncIOQueue {}
+struct SDL_AudioStream {}
+struct SDL_Camera {}
+struct SDL_Condition {}
+struct SDL_Cursor {}
+struct SDL_DisplayModeData {}
+struct SDL_EGLConfig {}
+struct SDL_EGLDisplay {}
+struct SDL_EGLSurface {}
+struct SDL_Environment {}
+struct SDL_GLContext {}
+struct SDL_GPUBuffer {}
+struct SDL_GPUCommandBuffer {}
+struct SDL_GPUComputePass {}
+struct SDL_GPUComputePipeline {}
+struct SDL_GPUCopyPass {}
+struct SDL_GPUDevice {}
+struct SDL_GPUFence {}
+struct SDL_GPUGraphicsPipeline {}
+struct SDL_GPURenderPass {}
+struct SDL_GPURenderState {}
+struct SDL_GPUSampler {}
+struct SDL_GPUShader {}
+struct SDL_GPUTexture {}
+struct SDL_GPUTransferBuffer {}
+struct SDL_Gamepad {}
+struct SDL_Haptic {}
+struct SDL_IOStream {}
+struct SDL_Joystick {}
+struct SDL_MetalView {}
+struct SDL_Mutex {}
+struct SDL_Process {}
+struct SDL_RWLock {}
+struct SDL_Renderer {}
+struct SDL_Semaphore {}
+struct SDL_Sensor {}
+struct SDL_SharedObject {}
+struct SDL_Storage {}
+struct SDL_Thread {}
+struct SDL_Tray {}
+struct SDL_TrayEntry {}
+struct SDL_TrayMenu {}
+struct SDL_Window {}
+struct SDL_hid_device {}
+struct SDL_iconv_t {}
+
 const SDLK_0: u32 = 48
 const SDLK_1: u32 = 49
 const SDLK_2: u32 = 50
@@ -1070,13 +1118,13 @@ extern SDL3_LIB fn SDL_SetMemoryFunctions(malloc_func: fn(u64) -> *u8, calloc_fu
 extern SDL3_LIB fn SDL_aligned_alloc(alignment: u64, size: u64) -> *u8
 extern SDL3_LIB fn SDL_aligned_free(mem: *u8)
 extern SDL3_LIB fn SDL_GetNumAllocations() -> i32
-extern SDL3_LIB fn SDL_GetEnvironment() -> *u8
-extern SDL3_LIB fn SDL_CreateEnvironment(populated: bool) -> *u8
-extern SDL3_LIB fn SDL_GetEnvironmentVariable(env: *u8, name: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetEnvironmentVariables(env: *u8) -> **u8
-extern SDL3_LIB fn SDL_SetEnvironmentVariable(env: *u8, name: *u8, value: *u8, overwrite: bool) -> bool
-extern SDL3_LIB fn SDL_UnsetEnvironmentVariable(env: *u8, name: *u8) -> bool
-extern SDL3_LIB fn SDL_DestroyEnvironment(env: *u8)
+extern SDL3_LIB fn SDL_GetEnvironment() -> *SDL_Environment
+extern SDL3_LIB fn SDL_CreateEnvironment(populated: bool) -> *SDL_Environment
+extern SDL3_LIB fn SDL_GetEnvironmentVariable(env: *SDL_Environment, name: *u8) -> *u8
+extern SDL3_LIB fn SDL_GetEnvironmentVariables(env: *SDL_Environment) -> **u8
+extern SDL3_LIB fn SDL_SetEnvironmentVariable(env: *SDL_Environment, name: *u8, value: *u8, overwrite: bool) -> bool
+extern SDL3_LIB fn SDL_UnsetEnvironmentVariable(env: *SDL_Environment, name: *u8) -> bool
+extern SDL3_LIB fn SDL_DestroyEnvironment(env: *SDL_Environment)
 extern SDL3_LIB fn SDL_getenv(name: *u8) -> *u8
 extern SDL3_LIB fn SDL_getenv_unsafe(name: *u8) -> *u8
 extern SDL3_LIB fn SDL_setenv_unsafe(name: *u8, value: *u8, overwrite: i32) -> i32
@@ -1294,9 +1342,9 @@ extern SDL3_LIB fn SDL_sqrt(x: f64) -> f64
 extern SDL3_LIB fn SDL_sqrtf(x: f32) -> f32
 extern SDL3_LIB fn SDL_tan(x: f64) -> f64
 extern SDL3_LIB fn SDL_tanf(x: f32) -> f32
-extern SDL3_LIB fn SDL_iconv_open(tocode: *u8, fromcode: *u8) -> *u8
-extern SDL3_LIB fn SDL_iconv_close(cd: *u8) -> i32
-extern SDL3_LIB fn SDL_iconv(cd: *u8, inbuf: **u8, inbytesleft: *u64, outbuf: **u8, outbytesleft: *u64) -> u64
+extern SDL3_LIB fn SDL_iconv_open(tocode: *u8, fromcode: *u8) -> *SDL_iconv_t
+extern SDL3_LIB fn SDL_iconv_close(cd: *SDL_iconv_t) -> i32
+extern SDL3_LIB fn SDL_iconv(cd: *SDL_iconv_t, inbuf: **u8, inbytesleft: *u64, outbuf: **u8, outbytesleft: *u64) -> u64
 extern SDL3_LIB fn SDL_iconv_string(tocode: *u8, fromcode: *u8, inbuf: *u8, inbytesleft: u64) -> *u8
 
 // SDL_AssertState
@@ -1335,7 +1383,7 @@ const SDL_ASYNCIO_FAILURE: i32 = 1
 const SDL_ASYNCIO_CANCELED: i32 = 2
 
 struct SDL_AsyncIOOutcome {
-    asyncio: *u8
+    asyncio: *SDL_AsyncIO
     type: i32
     result: i32
     buffer: *u8
@@ -1346,17 +1394,17 @@ struct SDL_AsyncIOOutcome {
 }
 
 // SDL_asyncio.h
-extern SDL3_LIB fn SDL_AsyncIOFromFile(file: *u8, mode: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetAsyncIOSize(asyncio: *u8) -> i64
-extern SDL3_LIB fn SDL_ReadAsyncIO(asyncio: *u8, ptr: *u8, offset: u64, size: u64, queue: *u8, userdata: *u8) -> bool
-extern SDL3_LIB fn SDL_WriteAsyncIO(asyncio: *u8, ptr: *u8, offset: u64, size: u64, queue: *u8, userdata: *u8) -> bool
-extern SDL3_LIB fn SDL_CloseAsyncIO(asyncio: *u8, flush: bool, queue: *u8, userdata: *u8) -> bool
-extern SDL3_LIB fn SDL_CreateAsyncIOQueue() -> *u8
-extern SDL3_LIB fn SDL_DestroyAsyncIOQueue(queue: *u8)
-extern SDL3_LIB fn SDL_GetAsyncIOResult(queue: *u8, outcome: *SDL_AsyncIOOutcome) -> bool
-extern SDL3_LIB fn SDL_WaitAsyncIOResult(queue: *u8, outcome: *SDL_AsyncIOOutcome, timeoutMS: i32) -> bool
-extern SDL3_LIB fn SDL_SignalAsyncIOQueue(queue: *u8)
-extern SDL3_LIB fn SDL_LoadFileAsync(file: *u8, queue: *u8, userdata: *u8) -> bool
+extern SDL3_LIB fn SDL_AsyncIOFromFile(file: *u8, mode: *u8) -> *SDL_AsyncIO
+extern SDL3_LIB fn SDL_GetAsyncIOSize(asyncio: *SDL_AsyncIO) -> i64
+extern SDL3_LIB fn SDL_ReadAsyncIO(asyncio: *SDL_AsyncIO, ptr: *u8, offset: u64, size: u64, queue: *SDL_AsyncIOQueue, userdata: *u8) -> bool
+extern SDL3_LIB fn SDL_WriteAsyncIO(asyncio: *SDL_AsyncIO, ptr: *u8, offset: u64, size: u64, queue: *SDL_AsyncIOQueue, userdata: *u8) -> bool
+extern SDL3_LIB fn SDL_CloseAsyncIO(asyncio: *SDL_AsyncIO, flush: bool, queue: *SDL_AsyncIOQueue, userdata: *u8) -> bool
+extern SDL3_LIB fn SDL_CreateAsyncIOQueue() -> *SDL_AsyncIOQueue
+extern SDL3_LIB fn SDL_DestroyAsyncIOQueue(queue: *SDL_AsyncIOQueue)
+extern SDL3_LIB fn SDL_GetAsyncIOResult(queue: *SDL_AsyncIOQueue, outcome: *SDL_AsyncIOOutcome) -> bool
+extern SDL3_LIB fn SDL_WaitAsyncIOResult(queue: *SDL_AsyncIOQueue, outcome: *SDL_AsyncIOOutcome, timeoutMS: i32) -> bool
+extern SDL3_LIB fn SDL_SignalAsyncIOQueue(queue: *SDL_AsyncIOQueue)
+extern SDL3_LIB fn SDL_LoadFileAsync(file: *u8, queue: *SDL_AsyncIOQueue, userdata: *u8) -> bool
 
 // SDL_atomic.h
 extern SDL3_LIB fn SDL_TryLockSpinlock(lock: *i32) -> bool
@@ -1434,45 +1482,45 @@ const SDL_THREAD_DETACHED: i32 = 2
 const SDL_THREAD_COMPLETE: i32 = 3
 
 // SDL_thread.h
-extern SDL3_LIB fn SDL_CreateThreadRuntime(fn_: fn(*u8) -> i32, name: *u8, data: *u8, pfnBeginThread: *u8, pfnEndThread: *u8) -> *u8
-extern SDL3_LIB fn SDL_CreateThreadWithPropertiesRuntime(props: u32, pfnBeginThread: *u8, pfnEndThread: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetThreadName(thread: *u8) -> *u8
+extern SDL3_LIB fn SDL_CreateThreadRuntime(fn_: fn(*u8) -> i32, name: *u8, data: *u8, pfnBeginThread: *u8, pfnEndThread: *u8) -> *SDL_Thread
+extern SDL3_LIB fn SDL_CreateThreadWithPropertiesRuntime(props: u32, pfnBeginThread: *u8, pfnEndThread: *u8) -> *SDL_Thread
+extern SDL3_LIB fn SDL_GetThreadName(thread: *SDL_Thread) -> *u8
 extern SDL3_LIB fn SDL_GetCurrentThreadID() -> u64
-extern SDL3_LIB fn SDL_GetThreadID(thread: *u8) -> u64
+extern SDL3_LIB fn SDL_GetThreadID(thread: *SDL_Thread) -> u64
 extern SDL3_LIB fn SDL_SetCurrentThreadPriority(priority: i32) -> bool
-extern SDL3_LIB fn SDL_WaitThread(thread: *u8, status: *i32)
-extern SDL3_LIB fn SDL_GetThreadState(thread: *u8) -> i32
-extern SDL3_LIB fn SDL_DetachThread(thread: *u8)
+extern SDL3_LIB fn SDL_WaitThread(thread: *SDL_Thread, status: *i32)
+extern SDL3_LIB fn SDL_GetThreadState(thread: *SDL_Thread) -> i32
+extern SDL3_LIB fn SDL_DetachThread(thread: *SDL_Thread)
 extern SDL3_LIB fn SDL_GetTLS(id: *SDL_AtomicInt) -> *u8
 extern SDL3_LIB fn SDL_SetTLS(id: *SDL_AtomicInt, value: *u8, destructor: fn(*u8)) -> bool
 extern SDL3_LIB fn SDL_CleanupTLS()
 
 // SDL_mutex.h
-extern SDL3_LIB fn SDL_CreateMutex() -> *u8
-extern SDL3_LIB fn SDL_LockMutex(mutex: *u8)
-extern SDL3_LIB fn SDL_TryLockMutex(mutex: *u8) -> bool
-extern SDL3_LIB fn SDL_UnlockMutex(mutex: *u8)
-extern SDL3_LIB fn SDL_DestroyMutex(mutex: *u8)
-extern SDL3_LIB fn SDL_CreateRWLock() -> *u8
-extern SDL3_LIB fn SDL_LockRWLockForReading(rwlock: *u8)
-extern SDL3_LIB fn SDL_LockRWLockForWriting(rwlock: *u8)
-extern SDL3_LIB fn SDL_TryLockRWLockForReading(rwlock: *u8) -> bool
-extern SDL3_LIB fn SDL_TryLockRWLockForWriting(rwlock: *u8) -> bool
-extern SDL3_LIB fn SDL_UnlockRWLock(rwlock: *u8)
-extern SDL3_LIB fn SDL_DestroyRWLock(rwlock: *u8)
-extern SDL3_LIB fn SDL_CreateSemaphore(initial_value: u32) -> *u8
-extern SDL3_LIB fn SDL_DestroySemaphore(sem: *u8)
-extern SDL3_LIB fn SDL_WaitSemaphore(sem: *u8)
-extern SDL3_LIB fn SDL_TryWaitSemaphore(sem: *u8) -> bool
-extern SDL3_LIB fn SDL_WaitSemaphoreTimeout(sem: *u8, timeoutMS: i32) -> bool
-extern SDL3_LIB fn SDL_SignalSemaphore(sem: *u8)
-extern SDL3_LIB fn SDL_GetSemaphoreValue(sem: *u8) -> u32
-extern SDL3_LIB fn SDL_CreateCondition() -> *u8
-extern SDL3_LIB fn SDL_DestroyCondition(cond: *u8)
-extern SDL3_LIB fn SDL_SignalCondition(cond: *u8)
-extern SDL3_LIB fn SDL_BroadcastCondition(cond: *u8)
-extern SDL3_LIB fn SDL_WaitCondition(cond: *u8, mutex: *u8)
-extern SDL3_LIB fn SDL_WaitConditionTimeout(cond: *u8, mutex: *u8, timeoutMS: i32) -> bool
+extern SDL3_LIB fn SDL_CreateMutex() -> *SDL_Mutex
+extern SDL3_LIB fn SDL_LockMutex(mutex: *SDL_Mutex)
+extern SDL3_LIB fn SDL_TryLockMutex(mutex: *SDL_Mutex) -> bool
+extern SDL3_LIB fn SDL_UnlockMutex(mutex: *SDL_Mutex)
+extern SDL3_LIB fn SDL_DestroyMutex(mutex: *SDL_Mutex)
+extern SDL3_LIB fn SDL_CreateRWLock() -> *SDL_RWLock
+extern SDL3_LIB fn SDL_LockRWLockForReading(rwlock: *SDL_RWLock)
+extern SDL3_LIB fn SDL_LockRWLockForWriting(rwlock: *SDL_RWLock)
+extern SDL3_LIB fn SDL_TryLockRWLockForReading(rwlock: *SDL_RWLock) -> bool
+extern SDL3_LIB fn SDL_TryLockRWLockForWriting(rwlock: *SDL_RWLock) -> bool
+extern SDL3_LIB fn SDL_UnlockRWLock(rwlock: *SDL_RWLock)
+extern SDL3_LIB fn SDL_DestroyRWLock(rwlock: *SDL_RWLock)
+extern SDL3_LIB fn SDL_CreateSemaphore(initial_value: u32) -> *SDL_Semaphore
+extern SDL3_LIB fn SDL_DestroySemaphore(sem: *SDL_Semaphore)
+extern SDL3_LIB fn SDL_WaitSemaphore(sem: *SDL_Semaphore)
+extern SDL3_LIB fn SDL_TryWaitSemaphore(sem: *SDL_Semaphore) -> bool
+extern SDL3_LIB fn SDL_WaitSemaphoreTimeout(sem: *SDL_Semaphore, timeoutMS: i32) -> bool
+extern SDL3_LIB fn SDL_SignalSemaphore(sem: *SDL_Semaphore)
+extern SDL3_LIB fn SDL_GetSemaphoreValue(sem: *SDL_Semaphore) -> u32
+extern SDL3_LIB fn SDL_CreateCondition() -> *SDL_Condition
+extern SDL3_LIB fn SDL_DestroyCondition(cond: *SDL_Condition)
+extern SDL3_LIB fn SDL_SignalCondition(cond: *SDL_Condition)
+extern SDL3_LIB fn SDL_BroadcastCondition(cond: *SDL_Condition)
+extern SDL3_LIB fn SDL_WaitCondition(cond: *SDL_Condition, mutex: *SDL_Mutex)
+extern SDL3_LIB fn SDL_WaitConditionTimeout(cond: *SDL_Condition, mutex: *SDL_Mutex, timeoutMS: i32) -> bool
 
 // SDL_InitStatus
 const SDL_INIT_STATUS_UNINITIALIZED: i32 = 0
@@ -1513,53 +1561,53 @@ struct SDL_IOStreamInterface {
 }
 
 // SDL_iostream.h
-extern SDL3_LIB fn SDL_IOFromFile(file: *u8, mode: *u8) -> *u8
-extern SDL3_LIB fn SDL_IOFromMem(mem: *u8, size: u64) -> *u8
-extern SDL3_LIB fn SDL_IOFromConstMem(mem: *u8, size: u64) -> *u8
-extern SDL3_LIB fn SDL_IOFromDynamicMem() -> *u8
-extern SDL3_LIB fn SDL_OpenIO(iface: *SDL_IOStreamInterface, userdata: *u8) -> *u8
-extern SDL3_LIB fn SDL_CloseIO(context: *u8) -> bool
-extern SDL3_LIB fn SDL_GetIOProperties(context: *u8) -> u32
-extern SDL3_LIB fn SDL_GetIOStatus(context: *u8) -> i32
-extern SDL3_LIB fn SDL_GetIOSize(context: *u8) -> i64
-extern SDL3_LIB fn SDL_SeekIO(context: *u8, offset: i64, whence: i32) -> i64
-extern SDL3_LIB fn SDL_TellIO(context: *u8) -> i64
-extern SDL3_LIB fn SDL_ReadIO(context: *u8, ptr: *u8, size: u64) -> u64
-extern SDL3_LIB fn SDL_WriteIO(context: *u8, ptr: *u8, size: u64) -> u64
-extern SDL3_LIB fn SDL_IOprintf(context: *u8, fmt: *u8, ...) -> u64
-extern SDL3_LIB fn SDL_FlushIO(context: *u8) -> bool
-extern SDL3_LIB fn SDL_LoadFile_IO(src: *u8, datasize: *u64, closeio: bool) -> *u8
+extern SDL3_LIB fn SDL_IOFromFile(file: *u8, mode: *u8) -> *SDL_IOStream
+extern SDL3_LIB fn SDL_IOFromMem(mem: *u8, size: u64) -> *SDL_IOStream
+extern SDL3_LIB fn SDL_IOFromConstMem(mem: *u8, size: u64) -> *SDL_IOStream
+extern SDL3_LIB fn SDL_IOFromDynamicMem() -> *SDL_IOStream
+extern SDL3_LIB fn SDL_OpenIO(iface: *SDL_IOStreamInterface, userdata: *u8) -> *SDL_IOStream
+extern SDL3_LIB fn SDL_CloseIO(context: *SDL_IOStream) -> bool
+extern SDL3_LIB fn SDL_GetIOProperties(context: *SDL_IOStream) -> u32
+extern SDL3_LIB fn SDL_GetIOStatus(context: *SDL_IOStream) -> i32
+extern SDL3_LIB fn SDL_GetIOSize(context: *SDL_IOStream) -> i64
+extern SDL3_LIB fn SDL_SeekIO(context: *SDL_IOStream, offset: i64, whence: i32) -> i64
+extern SDL3_LIB fn SDL_TellIO(context: *SDL_IOStream) -> i64
+extern SDL3_LIB fn SDL_ReadIO(context: *SDL_IOStream, ptr: *u8, size: u64) -> u64
+extern SDL3_LIB fn SDL_WriteIO(context: *SDL_IOStream, ptr: *u8, size: u64) -> u64
+extern SDL3_LIB fn SDL_IOprintf(context: *SDL_IOStream, fmt: *u8, ...) -> u64
+extern SDL3_LIB fn SDL_FlushIO(context: *SDL_IOStream) -> bool
+extern SDL3_LIB fn SDL_LoadFile_IO(src: *SDL_IOStream, datasize: *u64, closeio: bool) -> *u8
 extern SDL3_LIB fn SDL_LoadFile(file: *u8, datasize: *u64) -> *u8
-extern SDL3_LIB fn SDL_SaveFile_IO(src: *u8, data: *u8, datasize: u64, closeio: bool) -> bool
+extern SDL3_LIB fn SDL_SaveFile_IO(src: *SDL_IOStream, data: *u8, datasize: u64, closeio: bool) -> bool
 extern SDL3_LIB fn SDL_SaveFile(file: *u8, data: *u8, datasize: u64) -> bool
-extern SDL3_LIB fn SDL_ReadU8(src: *u8, value: *u8) -> bool
-extern SDL3_LIB fn SDL_ReadS8(src: *u8, value: *i8) -> bool
-extern SDL3_LIB fn SDL_ReadU16LE(src: *u8, value: *u16) -> bool
-extern SDL3_LIB fn SDL_ReadS16LE(src: *u8, value: *i16) -> bool
-extern SDL3_LIB fn SDL_ReadU16BE(src: *u8, value: *u16) -> bool
-extern SDL3_LIB fn SDL_ReadS16BE(src: *u8, value: *i16) -> bool
-extern SDL3_LIB fn SDL_ReadU32LE(src: *u8, value: *u32) -> bool
-extern SDL3_LIB fn SDL_ReadS32LE(src: *u8, value: *i32) -> bool
-extern SDL3_LIB fn SDL_ReadU32BE(src: *u8, value: *u32) -> bool
-extern SDL3_LIB fn SDL_ReadS32BE(src: *u8, value: *i32) -> bool
-extern SDL3_LIB fn SDL_ReadU64LE(src: *u8, value: *u64) -> bool
-extern SDL3_LIB fn SDL_ReadS64LE(src: *u8, value: *i64) -> bool
-extern SDL3_LIB fn SDL_ReadU64BE(src: *u8, value: *u64) -> bool
-extern SDL3_LIB fn SDL_ReadS64BE(src: *u8, value: *i64) -> bool
-extern SDL3_LIB fn SDL_WriteU8(dst: *u8, value: u8) -> bool
-extern SDL3_LIB fn SDL_WriteS8(dst: *u8, value: i8) -> bool
-extern SDL3_LIB fn SDL_WriteU16LE(dst: *u8, value: u16) -> bool
-extern SDL3_LIB fn SDL_WriteS16LE(dst: *u8, value: i16) -> bool
-extern SDL3_LIB fn SDL_WriteU16BE(dst: *u8, value: u16) -> bool
-extern SDL3_LIB fn SDL_WriteS16BE(dst: *u8, value: i16) -> bool
-extern SDL3_LIB fn SDL_WriteU32LE(dst: *u8, value: u32) -> bool
-extern SDL3_LIB fn SDL_WriteS32LE(dst: *u8, value: i32) -> bool
-extern SDL3_LIB fn SDL_WriteU32BE(dst: *u8, value: u32) -> bool
-extern SDL3_LIB fn SDL_WriteS32BE(dst: *u8, value: i32) -> bool
-extern SDL3_LIB fn SDL_WriteU64LE(dst: *u8, value: u64) -> bool
-extern SDL3_LIB fn SDL_WriteS64LE(dst: *u8, value: i64) -> bool
-extern SDL3_LIB fn SDL_WriteU64BE(dst: *u8, value: u64) -> bool
-extern SDL3_LIB fn SDL_WriteS64BE(dst: *u8, value: i64) -> bool
+extern SDL3_LIB fn SDL_ReadU8(src: *SDL_IOStream, value: *u8) -> bool
+extern SDL3_LIB fn SDL_ReadS8(src: *SDL_IOStream, value: *i8) -> bool
+extern SDL3_LIB fn SDL_ReadU16LE(src: *SDL_IOStream, value: *u16) -> bool
+extern SDL3_LIB fn SDL_ReadS16LE(src: *SDL_IOStream, value: *i16) -> bool
+extern SDL3_LIB fn SDL_ReadU16BE(src: *SDL_IOStream, value: *u16) -> bool
+extern SDL3_LIB fn SDL_ReadS16BE(src: *SDL_IOStream, value: *i16) -> bool
+extern SDL3_LIB fn SDL_ReadU32LE(src: *SDL_IOStream, value: *u32) -> bool
+extern SDL3_LIB fn SDL_ReadS32LE(src: *SDL_IOStream, value: *i32) -> bool
+extern SDL3_LIB fn SDL_ReadU32BE(src: *SDL_IOStream, value: *u32) -> bool
+extern SDL3_LIB fn SDL_ReadS32BE(src: *SDL_IOStream, value: *i32) -> bool
+extern SDL3_LIB fn SDL_ReadU64LE(src: *SDL_IOStream, value: *u64) -> bool
+extern SDL3_LIB fn SDL_ReadS64LE(src: *SDL_IOStream, value: *i64) -> bool
+extern SDL3_LIB fn SDL_ReadU64BE(src: *SDL_IOStream, value: *u64) -> bool
+extern SDL3_LIB fn SDL_ReadS64BE(src: *SDL_IOStream, value: *i64) -> bool
+extern SDL3_LIB fn SDL_WriteU8(dst: *SDL_IOStream, value: u8) -> bool
+extern SDL3_LIB fn SDL_WriteS8(dst: *SDL_IOStream, value: i8) -> bool
+extern SDL3_LIB fn SDL_WriteU16LE(dst: *SDL_IOStream, value: u16) -> bool
+extern SDL3_LIB fn SDL_WriteS16LE(dst: *SDL_IOStream, value: i16) -> bool
+extern SDL3_LIB fn SDL_WriteU16BE(dst: *SDL_IOStream, value: u16) -> bool
+extern SDL3_LIB fn SDL_WriteS16BE(dst: *SDL_IOStream, value: i16) -> bool
+extern SDL3_LIB fn SDL_WriteU32LE(dst: *SDL_IOStream, value: u32) -> bool
+extern SDL3_LIB fn SDL_WriteS32LE(dst: *SDL_IOStream, value: i32) -> bool
+extern SDL3_LIB fn SDL_WriteU32BE(dst: *SDL_IOStream, value: u32) -> bool
+extern SDL3_LIB fn SDL_WriteS32BE(dst: *SDL_IOStream, value: i32) -> bool
+extern SDL3_LIB fn SDL_WriteU64LE(dst: *SDL_IOStream, value: u64) -> bool
+extern SDL3_LIB fn SDL_WriteS64LE(dst: *SDL_IOStream, value: i64) -> bool
+extern SDL3_LIB fn SDL_WriteU64BE(dst: *SDL_IOStream, value: u64) -> bool
+extern SDL3_LIB fn SDL_WriteS64BE(dst: *SDL_IOStream, value: i64) -> bool
 
 // SDL_AudioFormat
 const SDL_AUDIO_UNKNOWN: i32 = 0
@@ -1599,42 +1647,42 @@ extern SDL3_LIB fn SDL_AudioDevicePaused(devid: u32) -> bool
 extern SDL3_LIB fn SDL_GetAudioDeviceGain(devid: u32) -> f32
 extern SDL3_LIB fn SDL_SetAudioDeviceGain(devid: u32, gain: f32) -> bool
 extern SDL3_LIB fn SDL_CloseAudioDevice(devid: u32)
-extern SDL3_LIB fn SDL_BindAudioStreams(devid: u32, streams: **u8, num_streams: i32) -> bool
-extern SDL3_LIB fn SDL_BindAudioStream(devid: u32, stream: *u8) -> bool
-extern SDL3_LIB fn SDL_UnbindAudioStreams(streams: **u8, num_streams: i32)
-extern SDL3_LIB fn SDL_UnbindAudioStream(stream: *u8)
-extern SDL3_LIB fn SDL_GetAudioStreamDevice(stream: *u8) -> u32
-extern SDL3_LIB fn SDL_CreateAudioStream(src_spec: *SDL_AudioSpec, dst_spec: *SDL_AudioSpec) -> *u8
-extern SDL3_LIB fn SDL_GetAudioStreamProperties(stream: *u8) -> u32
-extern SDL3_LIB fn SDL_GetAudioStreamFormat(stream: *u8, src_spec: *SDL_AudioSpec, dst_spec: *SDL_AudioSpec) -> bool
-extern SDL3_LIB fn SDL_SetAudioStreamFormat(stream: *u8, src_spec: *SDL_AudioSpec, dst_spec: *SDL_AudioSpec) -> bool
-extern SDL3_LIB fn SDL_GetAudioStreamFrequencyRatio(stream: *u8) -> f32
-extern SDL3_LIB fn SDL_SetAudioStreamFrequencyRatio(stream: *u8, ratio: f32) -> bool
-extern SDL3_LIB fn SDL_GetAudioStreamGain(stream: *u8) -> f32
-extern SDL3_LIB fn SDL_SetAudioStreamGain(stream: *u8, gain: f32) -> bool
-extern SDL3_LIB fn SDL_GetAudioStreamInputChannelMap(stream: *u8, count: *i32) -> *i32
-extern SDL3_LIB fn SDL_GetAudioStreamOutputChannelMap(stream: *u8, count: *i32) -> *i32
-extern SDL3_LIB fn SDL_SetAudioStreamInputChannelMap(stream: *u8, chmap: *i32, count: i32) -> bool
-extern SDL3_LIB fn SDL_SetAudioStreamOutputChannelMap(stream: *u8, chmap: *i32, count: i32) -> bool
-extern SDL3_LIB fn SDL_PutAudioStreamData(stream: *u8, buf: *u8, len: i32) -> bool
-extern SDL3_LIB fn SDL_PutAudioStreamDataNoCopy(stream: *u8, buf: *u8, len: i32, callback: fn(*u8, *u8, i32), userdata: *u8) -> bool
-extern SDL3_LIB fn SDL_PutAudioStreamPlanarData(stream: *u8, channel_buffers: **u8, num_channels: i32, num_samples: i32) -> bool
-extern SDL3_LIB fn SDL_GetAudioStreamData(stream: *u8, buf: *u8, len: i32) -> i32
-extern SDL3_LIB fn SDL_GetAudioStreamAvailable(stream: *u8) -> i32
-extern SDL3_LIB fn SDL_GetAudioStreamQueued(stream: *u8) -> i32
-extern SDL3_LIB fn SDL_FlushAudioStream(stream: *u8) -> bool
-extern SDL3_LIB fn SDL_ClearAudioStream(stream: *u8) -> bool
-extern SDL3_LIB fn SDL_PauseAudioStreamDevice(stream: *u8) -> bool
-extern SDL3_LIB fn SDL_ResumeAudioStreamDevice(stream: *u8) -> bool
-extern SDL3_LIB fn SDL_AudioStreamDevicePaused(stream: *u8) -> bool
-extern SDL3_LIB fn SDL_LockAudioStream(stream: *u8) -> bool
-extern SDL3_LIB fn SDL_UnlockAudioStream(stream: *u8) -> bool
-extern SDL3_LIB fn SDL_SetAudioStreamGetCallback(stream: *u8, callback: fn(*u8, *u8, i32, i32), userdata: *u8) -> bool
-extern SDL3_LIB fn SDL_SetAudioStreamPutCallback(stream: *u8, callback: fn(*u8, *u8, i32, i32), userdata: *u8) -> bool
-extern SDL3_LIB fn SDL_DestroyAudioStream(stream: *u8)
-extern SDL3_LIB fn SDL_OpenAudioDeviceStream(devid: u32, spec: *SDL_AudioSpec, callback: fn(*u8, *u8, i32, i32), userdata: *u8) -> *u8
+extern SDL3_LIB fn SDL_BindAudioStreams(devid: u32, streams: **SDL_AudioStream, num_streams: i32) -> bool
+extern SDL3_LIB fn SDL_BindAudioStream(devid: u32, stream: *SDL_AudioStream) -> bool
+extern SDL3_LIB fn SDL_UnbindAudioStreams(streams: **SDL_AudioStream, num_streams: i32)
+extern SDL3_LIB fn SDL_UnbindAudioStream(stream: *SDL_AudioStream)
+extern SDL3_LIB fn SDL_GetAudioStreamDevice(stream: *SDL_AudioStream) -> u32
+extern SDL3_LIB fn SDL_CreateAudioStream(src_spec: *SDL_AudioSpec, dst_spec: *SDL_AudioSpec) -> *SDL_AudioStream
+extern SDL3_LIB fn SDL_GetAudioStreamProperties(stream: *SDL_AudioStream) -> u32
+extern SDL3_LIB fn SDL_GetAudioStreamFormat(stream: *SDL_AudioStream, src_spec: *SDL_AudioSpec, dst_spec: *SDL_AudioSpec) -> bool
+extern SDL3_LIB fn SDL_SetAudioStreamFormat(stream: *SDL_AudioStream, src_spec: *SDL_AudioSpec, dst_spec: *SDL_AudioSpec) -> bool
+extern SDL3_LIB fn SDL_GetAudioStreamFrequencyRatio(stream: *SDL_AudioStream) -> f32
+extern SDL3_LIB fn SDL_SetAudioStreamFrequencyRatio(stream: *SDL_AudioStream, ratio: f32) -> bool
+extern SDL3_LIB fn SDL_GetAudioStreamGain(stream: *SDL_AudioStream) -> f32
+extern SDL3_LIB fn SDL_SetAudioStreamGain(stream: *SDL_AudioStream, gain: f32) -> bool
+extern SDL3_LIB fn SDL_GetAudioStreamInputChannelMap(stream: *SDL_AudioStream, count: *i32) -> *i32
+extern SDL3_LIB fn SDL_GetAudioStreamOutputChannelMap(stream: *SDL_AudioStream, count: *i32) -> *i32
+extern SDL3_LIB fn SDL_SetAudioStreamInputChannelMap(stream: *SDL_AudioStream, chmap: *i32, count: i32) -> bool
+extern SDL3_LIB fn SDL_SetAudioStreamOutputChannelMap(stream: *SDL_AudioStream, chmap: *i32, count: i32) -> bool
+extern SDL3_LIB fn SDL_PutAudioStreamData(stream: *SDL_AudioStream, buf: *u8, len: i32) -> bool
+extern SDL3_LIB fn SDL_PutAudioStreamDataNoCopy(stream: *SDL_AudioStream, buf: *u8, len: i32, callback: fn(*u8, *u8, i32), userdata: *u8) -> bool
+extern SDL3_LIB fn SDL_PutAudioStreamPlanarData(stream: *SDL_AudioStream, channel_buffers: **u8, num_channels: i32, num_samples: i32) -> bool
+extern SDL3_LIB fn SDL_GetAudioStreamData(stream: *SDL_AudioStream, buf: *u8, len: i32) -> i32
+extern SDL3_LIB fn SDL_GetAudioStreamAvailable(stream: *SDL_AudioStream) -> i32
+extern SDL3_LIB fn SDL_GetAudioStreamQueued(stream: *SDL_AudioStream) -> i32
+extern SDL3_LIB fn SDL_FlushAudioStream(stream: *SDL_AudioStream) -> bool
+extern SDL3_LIB fn SDL_ClearAudioStream(stream: *SDL_AudioStream) -> bool
+extern SDL3_LIB fn SDL_PauseAudioStreamDevice(stream: *SDL_AudioStream) -> bool
+extern SDL3_LIB fn SDL_ResumeAudioStreamDevice(stream: *SDL_AudioStream) -> bool
+extern SDL3_LIB fn SDL_AudioStreamDevicePaused(stream: *SDL_AudioStream) -> bool
+extern SDL3_LIB fn SDL_LockAudioStream(stream: *SDL_AudioStream) -> bool
+extern SDL3_LIB fn SDL_UnlockAudioStream(stream: *SDL_AudioStream) -> bool
+extern SDL3_LIB fn SDL_SetAudioStreamGetCallback(stream: *SDL_AudioStream, callback: fn(*u8, *SDL_AudioStream, i32, i32), userdata: *u8) -> bool
+extern SDL3_LIB fn SDL_SetAudioStreamPutCallback(stream: *SDL_AudioStream, callback: fn(*u8, *SDL_AudioStream, i32, i32), userdata: *u8) -> bool
+extern SDL3_LIB fn SDL_DestroyAudioStream(stream: *SDL_AudioStream)
+extern SDL3_LIB fn SDL_OpenAudioDeviceStream(devid: u32, spec: *SDL_AudioSpec, callback: fn(*u8, *SDL_AudioStream, i32, i32), userdata: *u8) -> *SDL_AudioStream
 extern SDL3_LIB fn SDL_SetAudioPostmixCallback(devid: u32, callback: fn(*u8, *SDL_AudioSpec, *f32, i32), userdata: *u8) -> bool
-extern SDL3_LIB fn SDL_LoadWAV_IO(src: *u8, closeio: bool, spec: *SDL_AudioSpec, audio_buf: **u8, audio_len: *u32) -> bool
+extern SDL3_LIB fn SDL_LoadWAV_IO(src: *SDL_IOStream, closeio: bool, spec: *SDL_AudioSpec, audio_buf: **u8, audio_len: *u32) -> bool
 extern SDL3_LIB fn SDL_LoadWAV(path: *u8, spec: *SDL_AudioSpec, audio_buf: **u8, audio_len: *u32) -> bool
 extern SDL3_LIB fn SDL_MixAudio(dst: *u8, src: *u8, format: i32, len: u32, volume: f32) -> bool
 extern SDL3_LIB fn SDL_ConvertAudioSamples(src_spec: *SDL_AudioSpec, src_data: *u8, src_len: i32, dst_spec: *SDL_AudioSpec, dst_data: **u8, dst_len: *i32) -> bool
@@ -2002,15 +2050,15 @@ extern SDL3_LIB fn SDL_GetSurfaceImages(surface: *SDL_Surface, count: *i32) -> *
 extern SDL3_LIB fn SDL_RemoveSurfaceAlternateImages(surface: *SDL_Surface)
 extern SDL3_LIB fn SDL_LockSurface(surface: *SDL_Surface) -> bool
 extern SDL3_LIB fn SDL_UnlockSurface(surface: *SDL_Surface)
-extern SDL3_LIB fn SDL_LoadSurface_IO(src: *u8, closeio: bool) -> *SDL_Surface
+extern SDL3_LIB fn SDL_LoadSurface_IO(src: *SDL_IOStream, closeio: bool) -> *SDL_Surface
 extern SDL3_LIB fn SDL_LoadSurface(file: *u8) -> *SDL_Surface
-extern SDL3_LIB fn SDL_LoadBMP_IO(src: *u8, closeio: bool) -> *SDL_Surface
+extern SDL3_LIB fn SDL_LoadBMP_IO(src: *SDL_IOStream, closeio: bool) -> *SDL_Surface
 extern SDL3_LIB fn SDL_LoadBMP(file: *u8) -> *SDL_Surface
-extern SDL3_LIB fn SDL_SaveBMP_IO(surface: *SDL_Surface, dst: *u8, closeio: bool) -> bool
+extern SDL3_LIB fn SDL_SaveBMP_IO(surface: *SDL_Surface, dst: *SDL_IOStream, closeio: bool) -> bool
 extern SDL3_LIB fn SDL_SaveBMP(surface: *SDL_Surface, file: *u8) -> bool
-extern SDL3_LIB fn SDL_LoadPNG_IO(src: *u8, closeio: bool) -> *SDL_Surface
+extern SDL3_LIB fn SDL_LoadPNG_IO(src: *SDL_IOStream, closeio: bool) -> *SDL_Surface
 extern SDL3_LIB fn SDL_LoadPNG(file: *u8) -> *SDL_Surface
-extern SDL3_LIB fn SDL_SavePNG_IO(surface: *SDL_Surface, dst: *u8, closeio: bool) -> bool
+extern SDL3_LIB fn SDL_SavePNG_IO(surface: *SDL_Surface, dst: *SDL_IOStream, closeio: bool) -> bool
 extern SDL3_LIB fn SDL_SavePNG(surface: *SDL_Surface, file: *u8) -> bool
 extern SDL3_LIB fn SDL_SetSurfaceRLE(surface: *SDL_Surface, enabled: bool) -> bool
 extern SDL3_LIB fn SDL_SurfaceHasRLE(surface: *SDL_Surface) -> bool
@@ -2080,14 +2128,14 @@ extern SDL3_LIB fn SDL_GetCameras(count: *i32) -> *u32
 extern SDL3_LIB fn SDL_GetCameraSupportedFormats(instance_id: u32, count: *i32) -> **SDL_CameraSpec
 extern SDL3_LIB fn SDL_GetCameraName(instance_id: u32) -> *u8
 extern SDL3_LIB fn SDL_GetCameraPosition(instance_id: u32) -> i32
-extern SDL3_LIB fn SDL_OpenCamera(instance_id: u32, spec: *SDL_CameraSpec) -> *u8
-extern SDL3_LIB fn SDL_GetCameraPermissionState(camera: *u8) -> i32
-extern SDL3_LIB fn SDL_GetCameraID(camera: *u8) -> u32
-extern SDL3_LIB fn SDL_GetCameraProperties(camera: *u8) -> u32
-extern SDL3_LIB fn SDL_GetCameraFormat(camera: *u8, spec: *SDL_CameraSpec) -> bool
-extern SDL3_LIB fn SDL_AcquireCameraFrame(camera: *u8, timestampNS: *u64) -> *SDL_Surface
-extern SDL3_LIB fn SDL_ReleaseCameraFrame(camera: *u8, frame: *SDL_Surface)
-extern SDL3_LIB fn SDL_CloseCamera(camera: *u8)
+extern SDL3_LIB fn SDL_OpenCamera(instance_id: u32, spec: *SDL_CameraSpec) -> *SDL_Camera
+extern SDL3_LIB fn SDL_GetCameraPermissionState(camera: *SDL_Camera) -> i32
+extern SDL3_LIB fn SDL_GetCameraID(camera: *SDL_Camera) -> u32
+extern SDL3_LIB fn SDL_GetCameraProperties(camera: *SDL_Camera) -> u32
+extern SDL3_LIB fn SDL_GetCameraFormat(camera: *SDL_Camera, spec: *SDL_CameraSpec) -> bool
+extern SDL3_LIB fn SDL_AcquireCameraFrame(camera: *SDL_Camera, timestampNS: *u64) -> *SDL_Surface
+extern SDL3_LIB fn SDL_ReleaseCameraFrame(camera: *SDL_Camera, frame: *SDL_Surface)
+extern SDL3_LIB fn SDL_CloseCamera(camera: *SDL_Camera)
 
 // SDL_clipboard.h
 extern SDL3_LIB fn SDL_SetClipboardText(text: *u8) -> bool
@@ -2137,7 +2185,7 @@ struct SDL_DisplayMode {
     refresh_rate: f32
     refresh_rate_numerator: i32
     refresh_rate_denominator: i32
-    internal: *u8
+    internal: *SDL_DisplayModeData
 }
 
 // SDL_DisplayOrientation
@@ -2210,70 +2258,70 @@ extern SDL3_LIB fn SDL_GetDesktopDisplayMode(displayID: u32) -> *SDL_DisplayMode
 extern SDL3_LIB fn SDL_GetCurrentDisplayMode(displayID: u32) -> *SDL_DisplayMode
 extern SDL3_LIB fn SDL_GetDisplayForPoint(point: *SDL_Point) -> u32
 extern SDL3_LIB fn SDL_GetDisplayForRect(rect: *SDL_Rect) -> u32
-extern SDL3_LIB fn SDL_GetDisplayForWindow(window: *u8) -> u32
-extern SDL3_LIB fn SDL_GetWindowPixelDensity(window: *u8) -> f32
-extern SDL3_LIB fn SDL_GetWindowDisplayScale(window: *u8) -> f32
-extern SDL3_LIB fn SDL_SetWindowFullscreenMode(window: *u8, mode: *SDL_DisplayMode) -> bool
-extern SDL3_LIB fn SDL_GetWindowFullscreenMode(window: *u8) -> *SDL_DisplayMode
-extern SDL3_LIB fn SDL_GetWindowICCProfile(window: *u8, size: *u64) -> *u8
-extern SDL3_LIB fn SDL_GetWindowPixelFormat(window: *u8) -> i32
-extern SDL3_LIB fn SDL_GetWindows(count: *i32) -> **u8
-extern SDL3_LIB fn SDL_CreateWindow(title: *u8, w: i32, h: i32, flags: u64) -> *u8
-extern SDL3_LIB fn SDL_CreatePopupWindow(parent: *u8, offset_x: i32, offset_y: i32, w: i32, h: i32, flags: u64) -> *u8
-extern SDL3_LIB fn SDL_CreateWindowWithProperties(props: u32) -> *u8
-extern SDL3_LIB fn SDL_GetWindowID(window: *u8) -> u32
-extern SDL3_LIB fn SDL_GetWindowFromID(id: u32) -> *u8
-extern SDL3_LIB fn SDL_GetWindowParent(window: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetWindowProperties(window: *u8) -> u32
-extern SDL3_LIB fn SDL_GetWindowFlags(window: *u8) -> u64
-extern SDL3_LIB fn SDL_SetWindowTitle(window: *u8, title: *u8) -> bool
-extern SDL3_LIB fn SDL_GetWindowTitle(window: *u8) -> *u8
-extern SDL3_LIB fn SDL_SetWindowIcon(window: *u8, icon: *SDL_Surface) -> bool
-extern SDL3_LIB fn SDL_SetWindowPosition(window: *u8, x: i32, y: i32) -> bool
-extern SDL3_LIB fn SDL_GetWindowPosition(window: *u8, x: *i32, y: *i32) -> bool
-extern SDL3_LIB fn SDL_SetWindowSize(window: *u8, w: i32, h: i32) -> bool
-extern SDL3_LIB fn SDL_GetWindowSize(window: *u8, w: *i32, h: *i32) -> bool
-extern SDL3_LIB fn SDL_GetWindowSafeArea(window: *u8, rect: *SDL_Rect) -> bool
-extern SDL3_LIB fn SDL_SetWindowAspectRatio(window: *u8, min_aspect: f32, max_aspect: f32) -> bool
-extern SDL3_LIB fn SDL_GetWindowAspectRatio(window: *u8, min_aspect: *f32, max_aspect: *f32) -> bool
-extern SDL3_LIB fn SDL_GetWindowBordersSize(window: *u8, top: *i32, left: *i32, bottom: *i32, right: *i32) -> bool
-extern SDL3_LIB fn SDL_GetWindowSizeInPixels(window: *u8, w: *i32, h: *i32) -> bool
-extern SDL3_LIB fn SDL_SetWindowMinimumSize(window: *u8, min_w: i32, min_h: i32) -> bool
-extern SDL3_LIB fn SDL_GetWindowMinimumSize(window: *u8, w: *i32, h: *i32) -> bool
-extern SDL3_LIB fn SDL_SetWindowMaximumSize(window: *u8, max_w: i32, max_h: i32) -> bool
-extern SDL3_LIB fn SDL_GetWindowMaximumSize(window: *u8, w: *i32, h: *i32) -> bool
-extern SDL3_LIB fn SDL_SetWindowBordered(window: *u8, bordered: bool) -> bool
-extern SDL3_LIB fn SDL_SetWindowResizable(window: *u8, resizable: bool) -> bool
-extern SDL3_LIB fn SDL_SetWindowAlwaysOnTop(window: *u8, on_top: bool) -> bool
-extern SDL3_LIB fn SDL_SetWindowFillDocument(window: *u8, fill: bool) -> bool
-extern SDL3_LIB fn SDL_ShowWindow(window: *u8) -> bool
-extern SDL3_LIB fn SDL_HideWindow(window: *u8) -> bool
-extern SDL3_LIB fn SDL_RaiseWindow(window: *u8) -> bool
-extern SDL3_LIB fn SDL_MaximizeWindow(window: *u8) -> bool
-extern SDL3_LIB fn SDL_MinimizeWindow(window: *u8) -> bool
-extern SDL3_LIB fn SDL_RestoreWindow(window: *u8) -> bool
-extern SDL3_LIB fn SDL_SetWindowFullscreen(window: *u8, fullscreen: bool) -> bool
-extern SDL3_LIB fn SDL_SyncWindow(window: *u8) -> bool
-extern SDL3_LIB fn SDL_WindowHasSurface(window: *u8) -> bool
-extern SDL3_LIB fn SDL_GetWindowSurface(window: *u8) -> *SDL_Surface
-extern SDL3_LIB fn SDL_SetWindowSurfaceVSync(window: *u8, vsync: i32) -> bool
-extern SDL3_LIB fn SDL_GetWindowSurfaceVSync(window: *u8, vsync: *i32) -> bool
-extern SDL3_LIB fn SDL_UpdateWindowSurface(window: *u8) -> bool
-extern SDL3_LIB fn SDL_UpdateWindowSurfaceRects(window: *u8, rects: *SDL_Rect, numrects: i32) -> bool
-extern SDL3_LIB fn SDL_DestroyWindowSurface(window: *u8) -> bool
-extern SDL3_LIB fn SDL_SetWindowKeyboardGrab(window: *u8, grabbed: bool) -> bool
-extern SDL3_LIB fn SDL_SetWindowMouseGrab(window: *u8, grabbed: bool) -> bool
-extern SDL3_LIB fn SDL_GetWindowKeyboardGrab(window: *u8) -> bool
-extern SDL3_LIB fn SDL_GetWindowMouseGrab(window: *u8) -> bool
-extern SDL3_LIB fn SDL_GetGrabbedWindow() -> *u8
-extern SDL3_LIB fn SDL_SetWindowMouseRect(window: *u8, rect: *SDL_Rect) -> bool
-extern SDL3_LIB fn SDL_GetWindowMouseRect(window: *u8) -> *SDL_Rect
-extern SDL3_LIB fn SDL_SetWindowOpacity(window: *u8, opacity: f32) -> bool
-extern SDL3_LIB fn SDL_GetWindowOpacity(window: *u8) -> f32
-extern SDL3_LIB fn SDL_SetWindowParent(window: *u8, parent: *u8) -> bool
-extern SDL3_LIB fn SDL_SetWindowModal(window: *u8, modal: bool) -> bool
-extern SDL3_LIB fn SDL_SetWindowFocusable(window: *u8, focusable: bool) -> bool
-extern SDL3_LIB fn SDL_ShowWindowSystemMenu(window: *u8, x: i32, y: i32) -> bool
+extern SDL3_LIB fn SDL_GetDisplayForWindow(window: *SDL_Window) -> u32
+extern SDL3_LIB fn SDL_GetWindowPixelDensity(window: *SDL_Window) -> f32
+extern SDL3_LIB fn SDL_GetWindowDisplayScale(window: *SDL_Window) -> f32
+extern SDL3_LIB fn SDL_SetWindowFullscreenMode(window: *SDL_Window, mode: *SDL_DisplayMode) -> bool
+extern SDL3_LIB fn SDL_GetWindowFullscreenMode(window: *SDL_Window) -> *SDL_DisplayMode
+extern SDL3_LIB fn SDL_GetWindowICCProfile(window: *SDL_Window, size: *u64) -> *u8
+extern SDL3_LIB fn SDL_GetWindowPixelFormat(window: *SDL_Window) -> i32
+extern SDL3_LIB fn SDL_GetWindows(count: *i32) -> **SDL_Window
+extern SDL3_LIB fn SDL_CreateWindow(title: *u8, w: i32, h: i32, flags: u64) -> *SDL_Window
+extern SDL3_LIB fn SDL_CreatePopupWindow(parent: *SDL_Window, offset_x: i32, offset_y: i32, w: i32, h: i32, flags: u64) -> *SDL_Window
+extern SDL3_LIB fn SDL_CreateWindowWithProperties(props: u32) -> *SDL_Window
+extern SDL3_LIB fn SDL_GetWindowID(window: *SDL_Window) -> u32
+extern SDL3_LIB fn SDL_GetWindowFromID(id: u32) -> *SDL_Window
+extern SDL3_LIB fn SDL_GetWindowParent(window: *SDL_Window) -> *SDL_Window
+extern SDL3_LIB fn SDL_GetWindowProperties(window: *SDL_Window) -> u32
+extern SDL3_LIB fn SDL_GetWindowFlags(window: *SDL_Window) -> u64
+extern SDL3_LIB fn SDL_SetWindowTitle(window: *SDL_Window, title: *u8) -> bool
+extern SDL3_LIB fn SDL_GetWindowTitle(window: *SDL_Window) -> *u8
+extern SDL3_LIB fn SDL_SetWindowIcon(window: *SDL_Window, icon: *SDL_Surface) -> bool
+extern SDL3_LIB fn SDL_SetWindowPosition(window: *SDL_Window, x: i32, y: i32) -> bool
+extern SDL3_LIB fn SDL_GetWindowPosition(window: *SDL_Window, x: *i32, y: *i32) -> bool
+extern SDL3_LIB fn SDL_SetWindowSize(window: *SDL_Window, w: i32, h: i32) -> bool
+extern SDL3_LIB fn SDL_GetWindowSize(window: *SDL_Window, w: *i32, h: *i32) -> bool
+extern SDL3_LIB fn SDL_GetWindowSafeArea(window: *SDL_Window, rect: *SDL_Rect) -> bool
+extern SDL3_LIB fn SDL_SetWindowAspectRatio(window: *SDL_Window, min_aspect: f32, max_aspect: f32) -> bool
+extern SDL3_LIB fn SDL_GetWindowAspectRatio(window: *SDL_Window, min_aspect: *f32, max_aspect: *f32) -> bool
+extern SDL3_LIB fn SDL_GetWindowBordersSize(window: *SDL_Window, top: *i32, left: *i32, bottom: *i32, right: *i32) -> bool
+extern SDL3_LIB fn SDL_GetWindowSizeInPixels(window: *SDL_Window, w: *i32, h: *i32) -> bool
+extern SDL3_LIB fn SDL_SetWindowMinimumSize(window: *SDL_Window, min_w: i32, min_h: i32) -> bool
+extern SDL3_LIB fn SDL_GetWindowMinimumSize(window: *SDL_Window, w: *i32, h: *i32) -> bool
+extern SDL3_LIB fn SDL_SetWindowMaximumSize(window: *SDL_Window, max_w: i32, max_h: i32) -> bool
+extern SDL3_LIB fn SDL_GetWindowMaximumSize(window: *SDL_Window, w: *i32, h: *i32) -> bool
+extern SDL3_LIB fn SDL_SetWindowBordered(window: *SDL_Window, bordered: bool) -> bool
+extern SDL3_LIB fn SDL_SetWindowResizable(window: *SDL_Window, resizable: bool) -> bool
+extern SDL3_LIB fn SDL_SetWindowAlwaysOnTop(window: *SDL_Window, on_top: bool) -> bool
+extern SDL3_LIB fn SDL_SetWindowFillDocument(window: *SDL_Window, fill: bool) -> bool
+extern SDL3_LIB fn SDL_ShowWindow(window: *SDL_Window) -> bool
+extern SDL3_LIB fn SDL_HideWindow(window: *SDL_Window) -> bool
+extern SDL3_LIB fn SDL_RaiseWindow(window: *SDL_Window) -> bool
+extern SDL3_LIB fn SDL_MaximizeWindow(window: *SDL_Window) -> bool
+extern SDL3_LIB fn SDL_MinimizeWindow(window: *SDL_Window) -> bool
+extern SDL3_LIB fn SDL_RestoreWindow(window: *SDL_Window) -> bool
+extern SDL3_LIB fn SDL_SetWindowFullscreen(window: *SDL_Window, fullscreen: bool) -> bool
+extern SDL3_LIB fn SDL_SyncWindow(window: *SDL_Window) -> bool
+extern SDL3_LIB fn SDL_WindowHasSurface(window: *SDL_Window) -> bool
+extern SDL3_LIB fn SDL_GetWindowSurface(window: *SDL_Window) -> *SDL_Surface
+extern SDL3_LIB fn SDL_SetWindowSurfaceVSync(window: *SDL_Window, vsync: i32) -> bool
+extern SDL3_LIB fn SDL_GetWindowSurfaceVSync(window: *SDL_Window, vsync: *i32) -> bool
+extern SDL3_LIB fn SDL_UpdateWindowSurface(window: *SDL_Window) -> bool
+extern SDL3_LIB fn SDL_UpdateWindowSurfaceRects(window: *SDL_Window, rects: *SDL_Rect, numrects: i32) -> bool
+extern SDL3_LIB fn SDL_DestroyWindowSurface(window: *SDL_Window) -> bool
+extern SDL3_LIB fn SDL_SetWindowKeyboardGrab(window: *SDL_Window, grabbed: bool) -> bool
+extern SDL3_LIB fn SDL_SetWindowMouseGrab(window: *SDL_Window, grabbed: bool) -> bool
+extern SDL3_LIB fn SDL_GetWindowKeyboardGrab(window: *SDL_Window) -> bool
+extern SDL3_LIB fn SDL_GetWindowMouseGrab(window: *SDL_Window) -> bool
+extern SDL3_LIB fn SDL_GetGrabbedWindow() -> *SDL_Window
+extern SDL3_LIB fn SDL_SetWindowMouseRect(window: *SDL_Window, rect: *SDL_Rect) -> bool
+extern SDL3_LIB fn SDL_GetWindowMouseRect(window: *SDL_Window) -> *SDL_Rect
+extern SDL3_LIB fn SDL_SetWindowOpacity(window: *SDL_Window, opacity: f32) -> bool
+extern SDL3_LIB fn SDL_GetWindowOpacity(window: *SDL_Window) -> f32
+extern SDL3_LIB fn SDL_SetWindowParent(window: *SDL_Window, parent: *SDL_Window) -> bool
+extern SDL3_LIB fn SDL_SetWindowModal(window: *SDL_Window, modal: bool) -> bool
+extern SDL3_LIB fn SDL_SetWindowFocusable(window: *SDL_Window, focusable: bool) -> bool
+extern SDL3_LIB fn SDL_ShowWindowSystemMenu(window: *SDL_Window, x: i32, y: i32) -> bool
 
 // SDL_HitTestResult
 const SDL_HITTEST_NORMAL: i32 = 0
@@ -2286,14 +2334,14 @@ const SDL_HITTEST_RESIZE_BOTTOMRIGHT: i32 = 6
 const SDL_HITTEST_RESIZE_BOTTOM: i32 = 7
 const SDL_HITTEST_RESIZE_BOTTOMLEFT: i32 = 8
 const SDL_HITTEST_RESIZE_LEFT: i32 = 9
-extern SDL3_LIB fn SDL_SetWindowHitTest(window: *u8, callback: fn(*u8, *SDL_Point, *u8) -> i32, callback_data: *u8) -> bool
-extern SDL3_LIB fn SDL_SetWindowShape(window: *u8, shape: *SDL_Surface) -> bool
-extern SDL3_LIB fn SDL_FlashWindow(window: *u8, operation: i32) -> bool
-extern SDL3_LIB fn SDL_SetWindowProgressState(window: *u8, state: i32) -> bool
-extern SDL3_LIB fn SDL_GetWindowProgressState(window: *u8) -> i32
-extern SDL3_LIB fn SDL_SetWindowProgressValue(window: *u8, value: f32) -> bool
-extern SDL3_LIB fn SDL_GetWindowProgressValue(window: *u8) -> f32
-extern SDL3_LIB fn SDL_DestroyWindow(window: *u8)
+extern SDL3_LIB fn SDL_SetWindowHitTest(window: *SDL_Window, callback: fn(*SDL_Window, *SDL_Point, *u8) -> i32, callback_data: *u8) -> bool
+extern SDL3_LIB fn SDL_SetWindowShape(window: *SDL_Window, shape: *SDL_Surface) -> bool
+extern SDL3_LIB fn SDL_FlashWindow(window: *SDL_Window, operation: i32) -> bool
+extern SDL3_LIB fn SDL_SetWindowProgressState(window: *SDL_Window, state: i32) -> bool
+extern SDL3_LIB fn SDL_GetWindowProgressState(window: *SDL_Window) -> i32
+extern SDL3_LIB fn SDL_SetWindowProgressValue(window: *SDL_Window, value: f32) -> bool
+extern SDL3_LIB fn SDL_GetWindowProgressValue(window: *SDL_Window) -> f32
+extern SDL3_LIB fn SDL_DestroyWindow(window: *SDL_Window)
 extern SDL3_LIB fn SDL_ScreenSaverEnabled() -> bool
 extern SDL3_LIB fn SDL_EnableScreenSaver() -> bool
 extern SDL3_LIB fn SDL_DisableScreenSaver() -> bool
@@ -2305,18 +2353,18 @@ extern SDL3_LIB fn SDL_GL_ExtensionSupported(extension: *u8) -> bool
 extern SDL3_LIB fn SDL_GL_ResetAttributes()
 extern SDL3_LIB fn SDL_GL_SetAttribute(attr: i32, value: i32) -> bool
 extern SDL3_LIB fn SDL_GL_GetAttribute(attr: i32, value: *i32) -> bool
-extern SDL3_LIB fn SDL_GL_CreateContext(window: *u8) -> *u8
-extern SDL3_LIB fn SDL_GL_MakeCurrent(window: *u8, context: *u8) -> bool
-extern SDL3_LIB fn SDL_GL_GetCurrentWindow() -> *u8
-extern SDL3_LIB fn SDL_GL_GetCurrentContext() -> *u8
-extern SDL3_LIB fn SDL_EGL_GetCurrentDisplay() -> *u8
-extern SDL3_LIB fn SDL_EGL_GetCurrentConfig() -> *u8
-extern SDL3_LIB fn SDL_EGL_GetWindowSurface(window: *u8) -> *u8
-extern SDL3_LIB fn SDL_EGL_SetAttributeCallbacks(platformAttribCallback: fn(*u8) -> *i64, surfaceAttribCallback: fn(*u8, *u8, *u8) -> *i32, contextAttribCallback: fn(*u8, *u8, *u8) -> *i32, userdata: *u8)
+extern SDL3_LIB fn SDL_GL_CreateContext(window: *SDL_Window) -> *SDL_GLContext
+extern SDL3_LIB fn SDL_GL_MakeCurrent(window: *SDL_Window, context: *SDL_GLContext) -> bool
+extern SDL3_LIB fn SDL_GL_GetCurrentWindow() -> *SDL_Window
+extern SDL3_LIB fn SDL_GL_GetCurrentContext() -> *SDL_GLContext
+extern SDL3_LIB fn SDL_EGL_GetCurrentDisplay() -> *SDL_EGLDisplay
+extern SDL3_LIB fn SDL_EGL_GetCurrentConfig() -> *SDL_EGLConfig
+extern SDL3_LIB fn SDL_EGL_GetWindowSurface(window: *SDL_Window) -> *SDL_EGLSurface
+extern SDL3_LIB fn SDL_EGL_SetAttributeCallbacks(platformAttribCallback: fn(*u8) -> *i64, surfaceAttribCallback: fn(*u8, *SDL_EGLDisplay, *SDL_EGLConfig) -> *i32, contextAttribCallback: fn(*u8, *SDL_EGLDisplay, *SDL_EGLConfig) -> *i32, userdata: *u8)
 extern SDL3_LIB fn SDL_GL_SetSwapInterval(interval: i32) -> bool
 extern SDL3_LIB fn SDL_GL_GetSwapInterval(interval: *i32) -> bool
-extern SDL3_LIB fn SDL_GL_SwapWindow(window: *u8) -> bool
-extern SDL3_LIB fn SDL_GL_DestroyContext(context: *u8) -> bool
+extern SDL3_LIB fn SDL_GL_SwapWindow(window: *SDL_Window) -> bool
+extern SDL3_LIB fn SDL_GL_DestroyContext(context: *SDL_GLContext) -> bool
 
 struct SDL_DialogFileFilter {
     name: *u8
@@ -2324,9 +2372,9 @@ struct SDL_DialogFileFilter {
 }
 
 // SDL_dialog.h
-extern SDL3_LIB fn SDL_ShowOpenFileDialog(callback: fn(*u8, **u8, i32), userdata: *u8, window: *u8, filters: *SDL_DialogFileFilter, nfilters: i32, default_location: *u8, allow_many: bool)
-extern SDL3_LIB fn SDL_ShowSaveFileDialog(callback: fn(*u8, **u8, i32), userdata: *u8, window: *u8, filters: *SDL_DialogFileFilter, nfilters: i32, default_location: *u8)
-extern SDL3_LIB fn SDL_ShowOpenFolderDialog(callback: fn(*u8, **u8, i32), userdata: *u8, window: *u8, default_location: *u8, allow_many: bool)
+extern SDL3_LIB fn SDL_ShowOpenFileDialog(callback: fn(*u8, **u8, i32), userdata: *u8, window: *SDL_Window, filters: *SDL_DialogFileFilter, nfilters: i32, default_location: *u8, allow_many: bool)
+extern SDL3_LIB fn SDL_ShowSaveFileDialog(callback: fn(*u8, **u8, i32), userdata: *u8, window: *SDL_Window, filters: *SDL_DialogFileFilter, nfilters: i32, default_location: *u8)
+extern SDL3_LIB fn SDL_ShowOpenFolderDialog(callback: fn(*u8, **u8, i32), userdata: *u8, window: *SDL_Window, default_location: *u8, allow_many: bool)
 
 // SDL_FileDialogType
 const SDL_FILEDIALOG_OPENFILE: i32 = 0
@@ -2373,15 +2421,15 @@ extern SDL3_LIB fn SDL_GetSensors(count: *i32) -> *u32
 extern SDL3_LIB fn SDL_GetSensorNameForID(instance_id: u32) -> *u8
 extern SDL3_LIB fn SDL_GetSensorTypeForID(instance_id: u32) -> i32
 extern SDL3_LIB fn SDL_GetSensorNonPortableTypeForID(instance_id: u32) -> i32
-extern SDL3_LIB fn SDL_OpenSensor(instance_id: u32) -> *u8
-extern SDL3_LIB fn SDL_GetSensorFromID(instance_id: u32) -> *u8
-extern SDL3_LIB fn SDL_GetSensorProperties(sensor: *u8) -> u32
-extern SDL3_LIB fn SDL_GetSensorName(sensor: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetSensorType(sensor: *u8) -> i32
-extern SDL3_LIB fn SDL_GetSensorNonPortableType(sensor: *u8) -> i32
-extern SDL3_LIB fn SDL_GetSensorID(sensor: *u8) -> u32
-extern SDL3_LIB fn SDL_GetSensorData(sensor: *u8, data: *f32, num_values: i32) -> bool
-extern SDL3_LIB fn SDL_CloseSensor(sensor: *u8)
+extern SDL3_LIB fn SDL_OpenSensor(instance_id: u32) -> *SDL_Sensor
+extern SDL3_LIB fn SDL_GetSensorFromID(instance_id: u32) -> *SDL_Sensor
+extern SDL3_LIB fn SDL_GetSensorProperties(sensor: *SDL_Sensor) -> u32
+extern SDL3_LIB fn SDL_GetSensorName(sensor: *SDL_Sensor) -> *u8
+extern SDL3_LIB fn SDL_GetSensorType(sensor: *SDL_Sensor) -> i32
+extern SDL3_LIB fn SDL_GetSensorNonPortableType(sensor: *SDL_Sensor) -> i32
+extern SDL3_LIB fn SDL_GetSensorID(sensor: *SDL_Sensor) -> u32
+extern SDL3_LIB fn SDL_GetSensorData(sensor: *SDL_Sensor, data: *f32, num_values: i32) -> bool
+extern SDL3_LIB fn SDL_CloseSensor(sensor: *SDL_Sensor)
 extern SDL3_LIB fn SDL_UpdateSensors()
 
 // SDL_JoystickType
@@ -2418,9 +2466,9 @@ extern SDL3_LIB fn SDL_GetJoystickVendorForID(instance_id: u32) -> u16
 extern SDL3_LIB fn SDL_GetJoystickProductForID(instance_id: u32) -> u16
 extern SDL3_LIB fn SDL_GetJoystickProductVersionForID(instance_id: u32) -> u16
 extern SDL3_LIB fn SDL_GetJoystickTypeForID(instance_id: u32) -> i32
-extern SDL3_LIB fn SDL_OpenJoystick(instance_id: u32) -> *u8
-extern SDL3_LIB fn SDL_GetJoystickFromID(instance_id: u32) -> *u8
-extern SDL3_LIB fn SDL_GetJoystickFromPlayerIndex(player_index: i32) -> *u8
+extern SDL3_LIB fn SDL_OpenJoystick(instance_id: u32) -> *SDL_Joystick
+extern SDL3_LIB fn SDL_GetJoystickFromID(instance_id: u32) -> *SDL_Joystick
+extern SDL3_LIB fn SDL_GetJoystickFromPlayerIndex(player_index: i32) -> *SDL_Joystick
 
 struct SDL_VirtualJoystickTouchpadDesc {
     nfingers: u16
@@ -2463,50 +2511,50 @@ struct SDL_VirtualJoystickDesc {
 extern SDL3_LIB fn SDL_AttachVirtualJoystick(desc: *SDL_VirtualJoystickDesc) -> u32
 extern SDL3_LIB fn SDL_DetachVirtualJoystick(instance_id: u32) -> bool
 extern SDL3_LIB fn SDL_IsJoystickVirtual(instance_id: u32) -> bool
-extern SDL3_LIB fn SDL_SetJoystickVirtualAxis(joystick: *u8, axis: i32, value: i16) -> bool
-extern SDL3_LIB fn SDL_SetJoystickVirtualBall(joystick: *u8, ball: i32, xrel: i16, yrel: i16) -> bool
-extern SDL3_LIB fn SDL_SetJoystickVirtualButton(joystick: *u8, button: i32, down: bool) -> bool
-extern SDL3_LIB fn SDL_SetJoystickVirtualHat(joystick: *u8, hat: i32, value: u8) -> bool
-extern SDL3_LIB fn SDL_SetJoystickVirtualTouchpad(joystick: *u8, touchpad: i32, finger: i32, down: bool, x: f32, y: f32, pressure: f32) -> bool
-extern SDL3_LIB fn SDL_SendJoystickVirtualSensorData(joystick: *u8, type: i32, sensor_timestamp: u64, data: *f32, num_values: i32) -> bool
-extern SDL3_LIB fn SDL_GetJoystickProperties(joystick: *u8) -> u32
-extern SDL3_LIB fn SDL_GetJoystickName(joystick: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetJoystickPath(joystick: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetJoystickPlayerIndex(joystick: *u8) -> i32
-extern SDL3_LIB fn SDL_SetJoystickPlayerIndex(joystick: *u8, player_index: i32) -> bool
+extern SDL3_LIB fn SDL_SetJoystickVirtualAxis(joystick: *SDL_Joystick, axis: i32, value: i16) -> bool
+extern SDL3_LIB fn SDL_SetJoystickVirtualBall(joystick: *SDL_Joystick, ball: i32, xrel: i16, yrel: i16) -> bool
+extern SDL3_LIB fn SDL_SetJoystickVirtualButton(joystick: *SDL_Joystick, button: i32, down: bool) -> bool
+extern SDL3_LIB fn SDL_SetJoystickVirtualHat(joystick: *SDL_Joystick, hat: i32, value: u8) -> bool
+extern SDL3_LIB fn SDL_SetJoystickVirtualTouchpad(joystick: *SDL_Joystick, touchpad: i32, finger: i32, down: bool, x: f32, y: f32, pressure: f32) -> bool
+extern SDL3_LIB fn SDL_SendJoystickVirtualSensorData(joystick: *SDL_Joystick, type: i32, sensor_timestamp: u64, data: *f32, num_values: i32) -> bool
+extern SDL3_LIB fn SDL_GetJoystickProperties(joystick: *SDL_Joystick) -> u32
+extern SDL3_LIB fn SDL_GetJoystickName(joystick: *SDL_Joystick) -> *u8
+extern SDL3_LIB fn SDL_GetJoystickPath(joystick: *SDL_Joystick) -> *u8
+extern SDL3_LIB fn SDL_GetJoystickPlayerIndex(joystick: *SDL_Joystick) -> i32
+extern SDL3_LIB fn SDL_SetJoystickPlayerIndex(joystick: *SDL_Joystick, player_index: i32) -> bool
 when TARGET_ARCH != Wasm32 {
-    extern SDL3_LIB fn SDL_GetJoystickGUID(joystick: *u8) -> SDL_GUID
+    extern SDL3_LIB fn SDL_GetJoystickGUID(joystick: *SDL_Joystick) -> SDL_GUID
 }
-extern SDL3_LIB fn SDL_GetJoystickVendor(joystick: *u8) -> u16
-extern SDL3_LIB fn SDL_GetJoystickProduct(joystick: *u8) -> u16
-extern SDL3_LIB fn SDL_GetJoystickProductVersion(joystick: *u8) -> u16
-extern SDL3_LIB fn SDL_GetJoystickFirmwareVersion(joystick: *u8) -> u16
-extern SDL3_LIB fn SDL_GetJoystickSerial(joystick: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetJoystickType(joystick: *u8) -> i32
+extern SDL3_LIB fn SDL_GetJoystickVendor(joystick: *SDL_Joystick) -> u16
+extern SDL3_LIB fn SDL_GetJoystickProduct(joystick: *SDL_Joystick) -> u16
+extern SDL3_LIB fn SDL_GetJoystickProductVersion(joystick: *SDL_Joystick) -> u16
+extern SDL3_LIB fn SDL_GetJoystickFirmwareVersion(joystick: *SDL_Joystick) -> u16
+extern SDL3_LIB fn SDL_GetJoystickSerial(joystick: *SDL_Joystick) -> *u8
+extern SDL3_LIB fn SDL_GetJoystickType(joystick: *SDL_Joystick) -> i32
 when TARGET_ARCH != Wasm32 {
     extern SDL3_LIB fn SDL_GetJoystickGUIDInfo(guid: SDL_GUID, vendor: *u16, product: *u16, version: *u16, crc16: *u16)
 }
-extern SDL3_LIB fn SDL_JoystickConnected(joystick: *u8) -> bool
-extern SDL3_LIB fn SDL_GetJoystickID(joystick: *u8) -> u32
-extern SDL3_LIB fn SDL_GetNumJoystickAxes(joystick: *u8) -> i32
-extern SDL3_LIB fn SDL_GetNumJoystickBalls(joystick: *u8) -> i32
-extern SDL3_LIB fn SDL_GetNumJoystickHats(joystick: *u8) -> i32
-extern SDL3_LIB fn SDL_GetNumJoystickButtons(joystick: *u8) -> i32
+extern SDL3_LIB fn SDL_JoystickConnected(joystick: *SDL_Joystick) -> bool
+extern SDL3_LIB fn SDL_GetJoystickID(joystick: *SDL_Joystick) -> u32
+extern SDL3_LIB fn SDL_GetNumJoystickAxes(joystick: *SDL_Joystick) -> i32
+extern SDL3_LIB fn SDL_GetNumJoystickBalls(joystick: *SDL_Joystick) -> i32
+extern SDL3_LIB fn SDL_GetNumJoystickHats(joystick: *SDL_Joystick) -> i32
+extern SDL3_LIB fn SDL_GetNumJoystickButtons(joystick: *SDL_Joystick) -> i32
 extern SDL3_LIB fn SDL_SetJoystickEventsEnabled(enabled: bool)
 extern SDL3_LIB fn SDL_JoystickEventsEnabled() -> bool
 extern SDL3_LIB fn SDL_UpdateJoysticks()
-extern SDL3_LIB fn SDL_GetJoystickAxis(joystick: *u8, axis: i32) -> i16
-extern SDL3_LIB fn SDL_GetJoystickAxisInitialState(joystick: *u8, axis: i32, state: *i16) -> bool
-extern SDL3_LIB fn SDL_GetJoystickBall(joystick: *u8, ball: i32, dx: *i32, dy: *i32) -> bool
-extern SDL3_LIB fn SDL_GetJoystickHat(joystick: *u8, hat: i32) -> u8
-extern SDL3_LIB fn SDL_GetJoystickButton(joystick: *u8, button: i32) -> bool
-extern SDL3_LIB fn SDL_RumbleJoystick(joystick: *u8, low_frequency_rumble: u16, high_frequency_rumble: u16, duration_ms: u32) -> bool
-extern SDL3_LIB fn SDL_RumbleJoystickTriggers(joystick: *u8, left_rumble: u16, right_rumble: u16, duration_ms: u32) -> bool
-extern SDL3_LIB fn SDL_SetJoystickLED(joystick: *u8, red: u8, green: u8, blue: u8) -> bool
-extern SDL3_LIB fn SDL_SendJoystickEffect(joystick: *u8, data: *u8, size: i32) -> bool
-extern SDL3_LIB fn SDL_CloseJoystick(joystick: *u8)
-extern SDL3_LIB fn SDL_GetJoystickConnectionState(joystick: *u8) -> i32
-extern SDL3_LIB fn SDL_GetJoystickPowerInfo(joystick: *u8, percent: *i32) -> i32
+extern SDL3_LIB fn SDL_GetJoystickAxis(joystick: *SDL_Joystick, axis: i32) -> i16
+extern SDL3_LIB fn SDL_GetJoystickAxisInitialState(joystick: *SDL_Joystick, axis: i32, state: *i16) -> bool
+extern SDL3_LIB fn SDL_GetJoystickBall(joystick: *SDL_Joystick, ball: i32, dx: *i32, dy: *i32) -> bool
+extern SDL3_LIB fn SDL_GetJoystickHat(joystick: *SDL_Joystick, hat: i32) -> u8
+extern SDL3_LIB fn SDL_GetJoystickButton(joystick: *SDL_Joystick, button: i32) -> bool
+extern SDL3_LIB fn SDL_RumbleJoystick(joystick: *SDL_Joystick, low_frequency_rumble: u16, high_frequency_rumble: u16, duration_ms: u32) -> bool
+extern SDL3_LIB fn SDL_RumbleJoystickTriggers(joystick: *SDL_Joystick, left_rumble: u16, right_rumble: u16, duration_ms: u32) -> bool
+extern SDL3_LIB fn SDL_SetJoystickLED(joystick: *SDL_Joystick, red: u8, green: u8, blue: u8) -> bool
+extern SDL3_LIB fn SDL_SendJoystickEffect(joystick: *SDL_Joystick, data: *u8, size: i32) -> bool
+extern SDL3_LIB fn SDL_CloseJoystick(joystick: *SDL_Joystick)
+extern SDL3_LIB fn SDL_GetJoystickConnectionState(joystick: *SDL_Joystick) -> i32
+extern SDL3_LIB fn SDL_GetJoystickPowerInfo(joystick: *SDL_Joystick, percent: *i32) -> i32
 
 // SDL_GamepadType
 const SDL_GAMEPAD_TYPE_UNKNOWN: i32 = 0
@@ -2590,14 +2638,14 @@ struct SDL_GamepadBinding {
 
 // SDL_gamepad.h
 extern SDL3_LIB fn SDL_AddGamepadMapping(mapping: *u8) -> i32
-extern SDL3_LIB fn SDL_AddGamepadMappingsFromIO(src: *u8, closeio: bool) -> i32
+extern SDL3_LIB fn SDL_AddGamepadMappingsFromIO(src: *SDL_IOStream, closeio: bool) -> i32
 extern SDL3_LIB fn SDL_AddGamepadMappingsFromFile(file: *u8) -> i32
 extern SDL3_LIB fn SDL_ReloadGamepadMappings() -> bool
 extern SDL3_LIB fn SDL_GetGamepadMappings(count: *i32) -> **u8
 when TARGET_ARCH != Wasm32 {
     extern SDL3_LIB fn SDL_GetGamepadMappingForGUID(guid: SDL_GUID) -> *u8
 }
-extern SDL3_LIB fn SDL_GetGamepadMapping(gamepad: *u8) -> *u8
+extern SDL3_LIB fn SDL_GetGamepadMapping(gamepad: *SDL_Gamepad) -> *u8
 extern SDL3_LIB fn SDL_SetGamepadMapping(instance_id: u32, mapping: *u8) -> bool
 extern SDL3_LIB fn SDL_HasGamepad() -> bool
 extern SDL3_LIB fn SDL_GetGamepads(count: *i32) -> *u32
@@ -2614,58 +2662,58 @@ extern SDL3_LIB fn SDL_GetGamepadProductVersionForID(instance_id: u32) -> u16
 extern SDL3_LIB fn SDL_GetGamepadTypeForID(instance_id: u32) -> i32
 extern SDL3_LIB fn SDL_GetRealGamepadTypeForID(instance_id: u32) -> i32
 extern SDL3_LIB fn SDL_GetGamepadMappingForID(instance_id: u32) -> *u8
-extern SDL3_LIB fn SDL_OpenGamepad(instance_id: u32) -> *u8
-extern SDL3_LIB fn SDL_GetGamepadFromID(instance_id: u32) -> *u8
-extern SDL3_LIB fn SDL_GetGamepadFromPlayerIndex(player_index: i32) -> *u8
-extern SDL3_LIB fn SDL_GetGamepadProperties(gamepad: *u8) -> u32
-extern SDL3_LIB fn SDL_GetGamepadID(gamepad: *u8) -> u32
-extern SDL3_LIB fn SDL_GetGamepadName(gamepad: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetGamepadPath(gamepad: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetGamepadType(gamepad: *u8) -> i32
-extern SDL3_LIB fn SDL_GetRealGamepadType(gamepad: *u8) -> i32
-extern SDL3_LIB fn SDL_GetGamepadPlayerIndex(gamepad: *u8) -> i32
-extern SDL3_LIB fn SDL_SetGamepadPlayerIndex(gamepad: *u8, player_index: i32) -> bool
-extern SDL3_LIB fn SDL_GetGamepadVendor(gamepad: *u8) -> u16
-extern SDL3_LIB fn SDL_GetGamepadProduct(gamepad: *u8) -> u16
-extern SDL3_LIB fn SDL_GetGamepadProductVersion(gamepad: *u8) -> u16
-extern SDL3_LIB fn SDL_GetGamepadFirmwareVersion(gamepad: *u8) -> u16
-extern SDL3_LIB fn SDL_GetGamepadSerial(gamepad: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetGamepadSteamHandle(gamepad: *u8) -> u64
-extern SDL3_LIB fn SDL_GetGamepadConnectionState(gamepad: *u8) -> i32
-extern SDL3_LIB fn SDL_GetGamepadPowerInfo(gamepad: *u8, percent: *i32) -> i32
-extern SDL3_LIB fn SDL_GamepadConnected(gamepad: *u8) -> bool
-extern SDL3_LIB fn SDL_GetGamepadJoystick(gamepad: *u8) -> *u8
+extern SDL3_LIB fn SDL_OpenGamepad(instance_id: u32) -> *SDL_Gamepad
+extern SDL3_LIB fn SDL_GetGamepadFromID(instance_id: u32) -> *SDL_Gamepad
+extern SDL3_LIB fn SDL_GetGamepadFromPlayerIndex(player_index: i32) -> *SDL_Gamepad
+extern SDL3_LIB fn SDL_GetGamepadProperties(gamepad: *SDL_Gamepad) -> u32
+extern SDL3_LIB fn SDL_GetGamepadID(gamepad: *SDL_Gamepad) -> u32
+extern SDL3_LIB fn SDL_GetGamepadName(gamepad: *SDL_Gamepad) -> *u8
+extern SDL3_LIB fn SDL_GetGamepadPath(gamepad: *SDL_Gamepad) -> *u8
+extern SDL3_LIB fn SDL_GetGamepadType(gamepad: *SDL_Gamepad) -> i32
+extern SDL3_LIB fn SDL_GetRealGamepadType(gamepad: *SDL_Gamepad) -> i32
+extern SDL3_LIB fn SDL_GetGamepadPlayerIndex(gamepad: *SDL_Gamepad) -> i32
+extern SDL3_LIB fn SDL_SetGamepadPlayerIndex(gamepad: *SDL_Gamepad, player_index: i32) -> bool
+extern SDL3_LIB fn SDL_GetGamepadVendor(gamepad: *SDL_Gamepad) -> u16
+extern SDL3_LIB fn SDL_GetGamepadProduct(gamepad: *SDL_Gamepad) -> u16
+extern SDL3_LIB fn SDL_GetGamepadProductVersion(gamepad: *SDL_Gamepad) -> u16
+extern SDL3_LIB fn SDL_GetGamepadFirmwareVersion(gamepad: *SDL_Gamepad) -> u16
+extern SDL3_LIB fn SDL_GetGamepadSerial(gamepad: *SDL_Gamepad) -> *u8
+extern SDL3_LIB fn SDL_GetGamepadSteamHandle(gamepad: *SDL_Gamepad) -> u64
+extern SDL3_LIB fn SDL_GetGamepadConnectionState(gamepad: *SDL_Gamepad) -> i32
+extern SDL3_LIB fn SDL_GetGamepadPowerInfo(gamepad: *SDL_Gamepad, percent: *i32) -> i32
+extern SDL3_LIB fn SDL_GamepadConnected(gamepad: *SDL_Gamepad) -> bool
+extern SDL3_LIB fn SDL_GetGamepadJoystick(gamepad: *SDL_Gamepad) -> *SDL_Joystick
 extern SDL3_LIB fn SDL_SetGamepadEventsEnabled(enabled: bool)
 extern SDL3_LIB fn SDL_GamepadEventsEnabled() -> bool
-extern SDL3_LIB fn SDL_GetGamepadBindings(gamepad: *u8, count: *i32) -> **SDL_GamepadBinding
+extern SDL3_LIB fn SDL_GetGamepadBindings(gamepad: *SDL_Gamepad, count: *i32) -> **SDL_GamepadBinding
 extern SDL3_LIB fn SDL_UpdateGamepads()
 extern SDL3_LIB fn SDL_GetGamepadTypeFromString(str: *u8) -> i32
 extern SDL3_LIB fn SDL_GetGamepadStringForType(type: i32) -> *u8
 extern SDL3_LIB fn SDL_GetGamepadAxisFromString(str: *u8) -> i32
 extern SDL3_LIB fn SDL_GetGamepadStringForAxis(axis: i32) -> *u8
-extern SDL3_LIB fn SDL_GamepadHasAxis(gamepad: *u8, axis: i32) -> bool
-extern SDL3_LIB fn SDL_GetGamepadAxis(gamepad: *u8, axis: i32) -> i16
+extern SDL3_LIB fn SDL_GamepadHasAxis(gamepad: *SDL_Gamepad, axis: i32) -> bool
+extern SDL3_LIB fn SDL_GetGamepadAxis(gamepad: *SDL_Gamepad, axis: i32) -> i16
 extern SDL3_LIB fn SDL_GetGamepadButtonFromString(str: *u8) -> i32
 extern SDL3_LIB fn SDL_GetGamepadStringForButton(button: i32) -> *u8
-extern SDL3_LIB fn SDL_GamepadHasButton(gamepad: *u8, button: i32) -> bool
-extern SDL3_LIB fn SDL_GetGamepadButton(gamepad: *u8, button: i32) -> bool
+extern SDL3_LIB fn SDL_GamepadHasButton(gamepad: *SDL_Gamepad, button: i32) -> bool
+extern SDL3_LIB fn SDL_GetGamepadButton(gamepad: *SDL_Gamepad, button: i32) -> bool
 extern SDL3_LIB fn SDL_GetGamepadButtonLabelForType(type: i32, button: i32) -> i32
-extern SDL3_LIB fn SDL_GetGamepadButtonLabel(gamepad: *u8, button: i32) -> i32
-extern SDL3_LIB fn SDL_GetNumGamepadTouchpads(gamepad: *u8) -> i32
-extern SDL3_LIB fn SDL_GetNumGamepadTouchpadFingers(gamepad: *u8, touchpad: i32) -> i32
-extern SDL3_LIB fn SDL_GetGamepadTouchpadFinger(gamepad: *u8, touchpad: i32, finger: i32, down: *bool, x: *f32, y: *f32, pressure: *f32) -> bool
-extern SDL3_LIB fn SDL_GamepadHasSensor(gamepad: *u8, type: i32) -> bool
-extern SDL3_LIB fn SDL_SetGamepadSensorEnabled(gamepad: *u8, type: i32, enabled: bool) -> bool
-extern SDL3_LIB fn SDL_GamepadSensorEnabled(gamepad: *u8, type: i32) -> bool
-extern SDL3_LIB fn SDL_GetGamepadSensorDataRate(gamepad: *u8, type: i32) -> f32
-extern SDL3_LIB fn SDL_GetGamepadSensorData(gamepad: *u8, type: i32, data: *f32, num_values: i32) -> bool
-extern SDL3_LIB fn SDL_RumbleGamepad(gamepad: *u8, low_frequency_rumble: u16, high_frequency_rumble: u16, duration_ms: u32) -> bool
-extern SDL3_LIB fn SDL_RumbleGamepadTriggers(gamepad: *u8, left_rumble: u16, right_rumble: u16, duration_ms: u32) -> bool
-extern SDL3_LIB fn SDL_SetGamepadLED(gamepad: *u8, red: u8, green: u8, blue: u8) -> bool
-extern SDL3_LIB fn SDL_SendGamepadEffect(gamepad: *u8, data: *u8, size: i32) -> bool
-extern SDL3_LIB fn SDL_CloseGamepad(gamepad: *u8)
-extern SDL3_LIB fn SDL_GetGamepadAppleSFSymbolsNameForButton(gamepad: *u8, button: i32) -> *u8
-extern SDL3_LIB fn SDL_GetGamepadAppleSFSymbolsNameForAxis(gamepad: *u8, axis: i32) -> *u8
+extern SDL3_LIB fn SDL_GetGamepadButtonLabel(gamepad: *SDL_Gamepad, button: i32) -> i32
+extern SDL3_LIB fn SDL_GetNumGamepadTouchpads(gamepad: *SDL_Gamepad) -> i32
+extern SDL3_LIB fn SDL_GetNumGamepadTouchpadFingers(gamepad: *SDL_Gamepad, touchpad: i32) -> i32
+extern SDL3_LIB fn SDL_GetGamepadTouchpadFinger(gamepad: *SDL_Gamepad, touchpad: i32, finger: i32, down: *bool, x: *f32, y: *f32, pressure: *f32) -> bool
+extern SDL3_LIB fn SDL_GamepadHasSensor(gamepad: *SDL_Gamepad, type: i32) -> bool
+extern SDL3_LIB fn SDL_SetGamepadSensorEnabled(gamepad: *SDL_Gamepad, type: i32, enabled: bool) -> bool
+extern SDL3_LIB fn SDL_GamepadSensorEnabled(gamepad: *SDL_Gamepad, type: i32) -> bool
+extern SDL3_LIB fn SDL_GetGamepadSensorDataRate(gamepad: *SDL_Gamepad, type: i32) -> f32
+extern SDL3_LIB fn SDL_GetGamepadSensorData(gamepad: *SDL_Gamepad, type: i32, data: *f32, num_values: i32) -> bool
+extern SDL3_LIB fn SDL_RumbleGamepad(gamepad: *SDL_Gamepad, low_frequency_rumble: u16, high_frequency_rumble: u16, duration_ms: u32) -> bool
+extern SDL3_LIB fn SDL_RumbleGamepadTriggers(gamepad: *SDL_Gamepad, left_rumble: u16, right_rumble: u16, duration_ms: u32) -> bool
+extern SDL3_LIB fn SDL_SetGamepadLED(gamepad: *SDL_Gamepad, red: u8, green: u8, blue: u8) -> bool
+extern SDL3_LIB fn SDL_SendGamepadEffect(gamepad: *SDL_Gamepad, data: *u8, size: i32) -> bool
+extern SDL3_LIB fn SDL_CloseGamepad(gamepad: *SDL_Gamepad)
+extern SDL3_LIB fn SDL_GetGamepadAppleSFSymbolsNameForButton(gamepad: *SDL_Gamepad, button: i32) -> *u8
+extern SDL3_LIB fn SDL_GetGamepadAppleSFSymbolsNameForAxis(gamepad: *SDL_Gamepad, axis: i32) -> *u8
 
 // SDL_Scancode
 const SDL_SCANCODE_UNKNOWN: i32 = 0
@@ -2923,7 +2971,7 @@ const SDL_SCANCODE_COUNT: i32 = 512
 extern SDL3_LIB fn SDL_HasKeyboard() -> bool
 extern SDL3_LIB fn SDL_GetKeyboards(count: *i32) -> *u32
 extern SDL3_LIB fn SDL_GetKeyboardNameForID(instance_id: u32) -> *u8
-extern SDL3_LIB fn SDL_GetKeyboardFocus() -> *u8
+extern SDL3_LIB fn SDL_GetKeyboardFocus() -> *SDL_Window
 extern SDL3_LIB fn SDL_GetKeyboardState(numkeys: *i32) -> *bool
 extern SDL3_LIB fn SDL_ResetKeyboard()
 extern SDL3_LIB fn SDL_GetModState() -> u16
@@ -2935,7 +2983,7 @@ extern SDL3_LIB fn SDL_GetScancodeName(scancode: i32) -> *u8
 extern SDL3_LIB fn SDL_GetScancodeFromName(name: *u8) -> i32
 extern SDL3_LIB fn SDL_GetKeyName(key: u32) -> *u8
 extern SDL3_LIB fn SDL_GetKeyFromName(name: *u8) -> u32
-extern SDL3_LIB fn SDL_StartTextInput(window: *u8) -> bool
+extern SDL3_LIB fn SDL_StartTextInput(window: *SDL_Window) -> bool
 
 // SDL_TextInputType
 const SDL_TEXTINPUT_TYPE_TEXT: i32 = 0
@@ -2953,14 +3001,14 @@ const SDL_CAPITALIZE_NONE: i32 = 0
 const SDL_CAPITALIZE_SENTENCES: i32 = 1
 const SDL_CAPITALIZE_WORDS: i32 = 2
 const SDL_CAPITALIZE_LETTERS: i32 = 3
-extern SDL3_LIB fn SDL_StartTextInputWithProperties(window: *u8, props: u32) -> bool
-extern SDL3_LIB fn SDL_TextInputActive(window: *u8) -> bool
-extern SDL3_LIB fn SDL_StopTextInput(window: *u8) -> bool
-extern SDL3_LIB fn SDL_ClearComposition(window: *u8) -> bool
-extern SDL3_LIB fn SDL_SetTextInputArea(window: *u8, rect: *SDL_Rect, cursor: i32) -> bool
-extern SDL3_LIB fn SDL_GetTextInputArea(window: *u8, rect: *SDL_Rect, cursor: *i32) -> bool
+extern SDL3_LIB fn SDL_StartTextInputWithProperties(window: *SDL_Window, props: u32) -> bool
+extern SDL3_LIB fn SDL_TextInputActive(window: *SDL_Window) -> bool
+extern SDL3_LIB fn SDL_StopTextInput(window: *SDL_Window) -> bool
+extern SDL3_LIB fn SDL_ClearComposition(window: *SDL_Window) -> bool
+extern SDL3_LIB fn SDL_SetTextInputArea(window: *SDL_Window, rect: *SDL_Rect, cursor: i32) -> bool
+extern SDL3_LIB fn SDL_GetTextInputArea(window: *SDL_Window, rect: *SDL_Rect, cursor: *i32) -> bool
 extern SDL3_LIB fn SDL_HasScreenKeyboardSupport() -> bool
-extern SDL3_LIB fn SDL_ScreenKeyboardShown(window: *u8) -> bool
+extern SDL3_LIB fn SDL_ScreenKeyboardShown(window: *SDL_Window) -> bool
 
 // SDL_SystemCursor
 const SDL_SYSTEM_CURSOR_DEFAULT: i32 = 0
@@ -2998,24 +3046,24 @@ struct SDL_CursorFrameInfo {
 extern SDL3_LIB fn SDL_HasMouse() -> bool
 extern SDL3_LIB fn SDL_GetMice(count: *i32) -> *u32
 extern SDL3_LIB fn SDL_GetMouseNameForID(instance_id: u32) -> *u8
-extern SDL3_LIB fn SDL_GetMouseFocus() -> *u8
+extern SDL3_LIB fn SDL_GetMouseFocus() -> *SDL_Window
 extern SDL3_LIB fn SDL_GetMouseState(x: *f32, y: *f32) -> u32
 extern SDL3_LIB fn SDL_GetGlobalMouseState(x: *f32, y: *f32) -> u32
 extern SDL3_LIB fn SDL_GetRelativeMouseState(x: *f32, y: *f32) -> u32
-extern SDL3_LIB fn SDL_WarpMouseInWindow(window: *u8, x: f32, y: f32)
+extern SDL3_LIB fn SDL_WarpMouseInWindow(window: *SDL_Window, x: f32, y: f32)
 extern SDL3_LIB fn SDL_WarpMouseGlobal(x: f32, y: f32) -> bool
-extern SDL3_LIB fn SDL_SetRelativeMouseTransform(callback: fn(*u8, u64, *u8, u32, *f32, *f32), userdata: *u8) -> bool
-extern SDL3_LIB fn SDL_SetWindowRelativeMouseMode(window: *u8, enabled: bool) -> bool
-extern SDL3_LIB fn SDL_GetWindowRelativeMouseMode(window: *u8) -> bool
+extern SDL3_LIB fn SDL_SetRelativeMouseTransform(callback: fn(*u8, u64, *SDL_Window, u32, *f32, *f32), userdata: *u8) -> bool
+extern SDL3_LIB fn SDL_SetWindowRelativeMouseMode(window: *SDL_Window, enabled: bool) -> bool
+extern SDL3_LIB fn SDL_GetWindowRelativeMouseMode(window: *SDL_Window) -> bool
 extern SDL3_LIB fn SDL_CaptureMouse(enabled: bool) -> bool
-extern SDL3_LIB fn SDL_CreateCursor(data: *u8, mask: *u8, w: i32, h: i32, hot_x: i32, hot_y: i32) -> *u8
-extern SDL3_LIB fn SDL_CreateColorCursor(surface: *SDL_Surface, hot_x: i32, hot_y: i32) -> *u8
-extern SDL3_LIB fn SDL_CreateAnimatedCursor(frames: *SDL_CursorFrameInfo, frame_count: i32, hot_x: i32, hot_y: i32) -> *u8
-extern SDL3_LIB fn SDL_CreateSystemCursor(id: i32) -> *u8
-extern SDL3_LIB fn SDL_SetCursor(cursor: *u8) -> bool
-extern SDL3_LIB fn SDL_GetCursor() -> *u8
-extern SDL3_LIB fn SDL_GetDefaultCursor() -> *u8
-extern SDL3_LIB fn SDL_DestroyCursor(cursor: *u8)
+extern SDL3_LIB fn SDL_CreateCursor(data: *u8, mask: *u8, w: i32, h: i32, hot_x: i32, hot_y: i32) -> *SDL_Cursor
+extern SDL3_LIB fn SDL_CreateColorCursor(surface: *SDL_Surface, hot_x: i32, hot_y: i32) -> *SDL_Cursor
+extern SDL3_LIB fn SDL_CreateAnimatedCursor(frames: *SDL_CursorFrameInfo, frame_count: i32, hot_x: i32, hot_y: i32) -> *SDL_Cursor
+extern SDL3_LIB fn SDL_CreateSystemCursor(id: i32) -> *SDL_Cursor
+extern SDL3_LIB fn SDL_SetCursor(cursor: *SDL_Cursor) -> bool
+extern SDL3_LIB fn SDL_GetCursor() -> *SDL_Cursor
+extern SDL3_LIB fn SDL_GetDefaultCursor() -> *SDL_Cursor
+extern SDL3_LIB fn SDL_DestroyCursor(cursor: *SDL_Cursor)
 extern SDL3_LIB fn SDL_ShowCursor() -> bool
 extern SDL3_LIB fn SDL_HideCursor() -> bool
 extern SDL3_LIB fn SDL_CursorVisible() -> bool
@@ -3647,7 +3695,7 @@ extern SDL3_LIB fn SDL_FilterEvents(filter: fn(*u8, *SDL_Event) -> bool, userdat
 extern SDL3_LIB fn SDL_SetEventEnabled(type: u32, enabled: bool)
 extern SDL3_LIB fn SDL_EventEnabled(type: u32) -> bool
 extern SDL3_LIB fn SDL_RegisterEvents(numevents: i32) -> u32
-extern SDL3_LIB fn SDL_GetWindowFromEvent(event: *SDL_Event) -> *u8
+extern SDL3_LIB fn SDL_GetWindowFromEvent(event: *SDL_Event) -> *SDL_Window
 extern SDL3_LIB fn SDL_GetEventDescription(event: *SDL_Event, buf: *u8, buflen: i32) -> i32
 
 // SDL_filesystem.h
@@ -3984,19 +4032,19 @@ struct SDL_GPUViewport {
 }
 
 struct SDL_GPUTextureTransferInfo {
-    transfer_buffer: *u8
+    transfer_buffer: *SDL_GPUTransferBuffer
     offset: u32
     pixels_per_row: u32
     rows_per_layer: u32
 }
 
 struct SDL_GPUTransferBufferLocation {
-    transfer_buffer: *u8
+    transfer_buffer: *SDL_GPUTransferBuffer
     offset: u32
 }
 
 struct SDL_GPUTextureLocation {
-    texture: *u8
+    texture: *SDL_GPUTexture
     mip_level: u32
     layer: u32
     x: u32
@@ -4005,7 +4053,7 @@ struct SDL_GPUTextureLocation {
 }
 
 struct SDL_GPUTextureRegion {
-    texture: *u8
+    texture: *SDL_GPUTexture
     mip_level: u32
     layer: u32
     x: u32
@@ -4017,7 +4065,7 @@ struct SDL_GPUTextureRegion {
 }
 
 struct SDL_GPUBlitRegion {
-    texture: *u8
+    texture: *SDL_GPUTexture
     mip_level: u32
     layer_or_depth_plane: u32
     x: u32
@@ -4027,12 +4075,12 @@ struct SDL_GPUBlitRegion {
 }
 
 struct SDL_GPUBufferLocation {
-    buffer: *u8
+    buffer: *SDL_GPUBuffer
     offset: u32
 }
 
 struct SDL_GPUBufferRegion {
-    buffer: *u8
+    buffer: *SDL_GPUBuffer
     offset: u32
     size: u32
 }
@@ -4208,8 +4256,8 @@ struct SDL_GPUGraphicsPipelineTargetInfo {
 }
 
 struct SDL_GPUGraphicsPipelineCreateInfo {
-    vertex_shader: *u8
-    fragment_shader: *u8
+    vertex_shader: *SDL_GPUShader
+    fragment_shader: *SDL_GPUShader
     vertex_input_state: SDL_GPUVertexInputState
     primitive_type: i32
     rasterizer_state: SDL_GPURasterizerState
@@ -4237,13 +4285,13 @@ struct SDL_GPUComputePipelineCreateInfo {
 }
 
 struct SDL_GPUColorTargetInfo {
-    texture: *u8
+    texture: *SDL_GPUTexture
     mip_level: u32
     layer_or_depth_plane: u32
     clear_color: SDL_FColor
     load_op: i32
     store_op: i32
-    resolve_texture: *u8
+    resolve_texture: *SDL_GPUTexture
     resolve_mip_level: u32
     resolve_layer: u32
     cycle: bool
@@ -4253,7 +4301,7 @@ struct SDL_GPUColorTargetInfo {
 }
 
 struct SDL_GPUDepthStencilTargetInfo {
-    texture: *u8
+    texture: *SDL_GPUTexture
     clear_depth: f32
     load_op: i32
     store_op: i32
@@ -4279,17 +4327,17 @@ struct SDL_GPUBlitInfo {
 }
 
 struct SDL_GPUBufferBinding {
-    buffer: *u8
+    buffer: *SDL_GPUBuffer
     offset: u32
 }
 
 struct SDL_GPUTextureSamplerBinding {
-    texture: *u8
-    sampler: *u8
+    texture: *SDL_GPUTexture
+    sampler: *SDL_GPUSampler
 }
 
 struct SDL_GPUStorageBufferReadWriteBinding {
-    buffer: *u8
+    buffer: *SDL_GPUBuffer
     cycle: bool
     padding1: u8
     padding2: u8
@@ -4297,7 +4345,7 @@ struct SDL_GPUStorageBufferReadWriteBinding {
 }
 
 struct SDL_GPUStorageTextureReadWriteBinding {
-    texture: *u8
+    texture: *SDL_GPUTexture
     mip_level: u32
     layer: u32
     cycle: bool
@@ -4309,8 +4357,8 @@ struct SDL_GPUStorageTextureReadWriteBinding {
 // SDL_gpu.h
 extern SDL3_LIB fn SDL_GPUSupportsShaderFormats(format_flags: u32, name: *u8) -> bool
 extern SDL3_LIB fn SDL_GPUSupportsProperties(props: u32) -> bool
-extern SDL3_LIB fn SDL_CreateGPUDevice(format_flags: u32, debug_mode: bool, name: *u8) -> *u8
-extern SDL3_LIB fn SDL_CreateGPUDeviceWithProperties(props: u32) -> *u8
+extern SDL3_LIB fn SDL_CreateGPUDevice(format_flags: u32, debug_mode: bool, name: *u8) -> *SDL_GPUDevice
+extern SDL3_LIB fn SDL_CreateGPUDeviceWithProperties(props: u32) -> *SDL_GPUDevice
 
 struct SDL_GPUVulkanOptions {
     vulkan_api_version: u32
@@ -4321,96 +4369,96 @@ struct SDL_GPUVulkanOptions {
     instance_extension_count: u32
     instance_extension_names: **u8
 }
-extern SDL3_LIB fn SDL_DestroyGPUDevice(device: *u8)
+extern SDL3_LIB fn SDL_DestroyGPUDevice(device: *SDL_GPUDevice)
 extern SDL3_LIB fn SDL_GetNumGPUDrivers() -> i32
 extern SDL3_LIB fn SDL_GetGPUDriver(index: i32) -> *u8
-extern SDL3_LIB fn SDL_GetGPUDeviceDriver(device: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetGPUShaderFormats(device: *u8) -> u32
-extern SDL3_LIB fn SDL_GetGPUDeviceProperties(device: *u8) -> u32
-extern SDL3_LIB fn SDL_CreateGPUComputePipeline(device: *u8, createinfo: *SDL_GPUComputePipelineCreateInfo) -> *u8
-extern SDL3_LIB fn SDL_CreateGPUGraphicsPipeline(device: *u8, createinfo: *SDL_GPUGraphicsPipelineCreateInfo) -> *u8
-extern SDL3_LIB fn SDL_CreateGPUSampler(device: *u8, createinfo: *SDL_GPUSamplerCreateInfo) -> *u8
-extern SDL3_LIB fn SDL_CreateGPUShader(device: *u8, createinfo: *SDL_GPUShaderCreateInfo) -> *u8
-extern SDL3_LIB fn SDL_CreateGPUTexture(device: *u8, createinfo: *SDL_GPUTextureCreateInfo) -> *u8
-extern SDL3_LIB fn SDL_CreateGPUBuffer(device: *u8, createinfo: *SDL_GPUBufferCreateInfo) -> *u8
-extern SDL3_LIB fn SDL_CreateGPUTransferBuffer(device: *u8, createinfo: *SDL_GPUTransferBufferCreateInfo) -> *u8
-extern SDL3_LIB fn SDL_SetGPUBufferName(device: *u8, buffer: *u8, text: *u8)
-extern SDL3_LIB fn SDL_SetGPUTextureName(device: *u8, texture: *u8, text: *u8)
-extern SDL3_LIB fn SDL_InsertGPUDebugLabel(command_buffer: *u8, text: *u8)
-extern SDL3_LIB fn SDL_PushGPUDebugGroup(command_buffer: *u8, name: *u8)
-extern SDL3_LIB fn SDL_PopGPUDebugGroup(command_buffer: *u8)
-extern SDL3_LIB fn SDL_ReleaseGPUTexture(device: *u8, texture: *u8)
-extern SDL3_LIB fn SDL_ReleaseGPUSampler(device: *u8, sampler: *u8)
-extern SDL3_LIB fn SDL_ReleaseGPUBuffer(device: *u8, buffer: *u8)
-extern SDL3_LIB fn SDL_ReleaseGPUTransferBuffer(device: *u8, transfer_buffer: *u8)
-extern SDL3_LIB fn SDL_ReleaseGPUComputePipeline(device: *u8, compute_pipeline: *u8)
-extern SDL3_LIB fn SDL_ReleaseGPUShader(device: *u8, shader: *u8)
-extern SDL3_LIB fn SDL_ReleaseGPUGraphicsPipeline(device: *u8, graphics_pipeline: *u8)
-extern SDL3_LIB fn SDL_AcquireGPUCommandBuffer(device: *u8) -> *u8
-extern SDL3_LIB fn SDL_PushGPUVertexUniformData(command_buffer: *u8, slot_index: u32, data: *u8, length: u32)
-extern SDL3_LIB fn SDL_PushGPUFragmentUniformData(command_buffer: *u8, slot_index: u32, data: *u8, length: u32)
-extern SDL3_LIB fn SDL_PushGPUComputeUniformData(command_buffer: *u8, slot_index: u32, data: *u8, length: u32)
-extern SDL3_LIB fn SDL_BeginGPURenderPass(command_buffer: *u8, color_target_infos: *SDL_GPUColorTargetInfo, num_color_targets: u32, depth_stencil_target_info: *SDL_GPUDepthStencilTargetInfo) -> *u8
-extern SDL3_LIB fn SDL_BindGPUGraphicsPipeline(render_pass: *u8, graphics_pipeline: *u8)
-extern SDL3_LIB fn SDL_SetGPUViewport(render_pass: *u8, viewport: *SDL_GPUViewport)
-extern SDL3_LIB fn SDL_SetGPUScissor(render_pass: *u8, scissor: *SDL_Rect)
+extern SDL3_LIB fn SDL_GetGPUDeviceDriver(device: *SDL_GPUDevice) -> *u8
+extern SDL3_LIB fn SDL_GetGPUShaderFormats(device: *SDL_GPUDevice) -> u32
+extern SDL3_LIB fn SDL_GetGPUDeviceProperties(device: *SDL_GPUDevice) -> u32
+extern SDL3_LIB fn SDL_CreateGPUComputePipeline(device: *SDL_GPUDevice, createinfo: *SDL_GPUComputePipelineCreateInfo) -> *SDL_GPUComputePipeline
+extern SDL3_LIB fn SDL_CreateGPUGraphicsPipeline(device: *SDL_GPUDevice, createinfo: *SDL_GPUGraphicsPipelineCreateInfo) -> *SDL_GPUGraphicsPipeline
+extern SDL3_LIB fn SDL_CreateGPUSampler(device: *SDL_GPUDevice, createinfo: *SDL_GPUSamplerCreateInfo) -> *SDL_GPUSampler
+extern SDL3_LIB fn SDL_CreateGPUShader(device: *SDL_GPUDevice, createinfo: *SDL_GPUShaderCreateInfo) -> *SDL_GPUShader
+extern SDL3_LIB fn SDL_CreateGPUTexture(device: *SDL_GPUDevice, createinfo: *SDL_GPUTextureCreateInfo) -> *SDL_GPUTexture
+extern SDL3_LIB fn SDL_CreateGPUBuffer(device: *SDL_GPUDevice, createinfo: *SDL_GPUBufferCreateInfo) -> *SDL_GPUBuffer
+extern SDL3_LIB fn SDL_CreateGPUTransferBuffer(device: *SDL_GPUDevice, createinfo: *SDL_GPUTransferBufferCreateInfo) -> *SDL_GPUTransferBuffer
+extern SDL3_LIB fn SDL_SetGPUBufferName(device: *SDL_GPUDevice, buffer: *SDL_GPUBuffer, text: *u8)
+extern SDL3_LIB fn SDL_SetGPUTextureName(device: *SDL_GPUDevice, texture: *SDL_GPUTexture, text: *u8)
+extern SDL3_LIB fn SDL_InsertGPUDebugLabel(command_buffer: *SDL_GPUCommandBuffer, text: *u8)
+extern SDL3_LIB fn SDL_PushGPUDebugGroup(command_buffer: *SDL_GPUCommandBuffer, name: *u8)
+extern SDL3_LIB fn SDL_PopGPUDebugGroup(command_buffer: *SDL_GPUCommandBuffer)
+extern SDL3_LIB fn SDL_ReleaseGPUTexture(device: *SDL_GPUDevice, texture: *SDL_GPUTexture)
+extern SDL3_LIB fn SDL_ReleaseGPUSampler(device: *SDL_GPUDevice, sampler: *SDL_GPUSampler)
+extern SDL3_LIB fn SDL_ReleaseGPUBuffer(device: *SDL_GPUDevice, buffer: *SDL_GPUBuffer)
+extern SDL3_LIB fn SDL_ReleaseGPUTransferBuffer(device: *SDL_GPUDevice, transfer_buffer: *SDL_GPUTransferBuffer)
+extern SDL3_LIB fn SDL_ReleaseGPUComputePipeline(device: *SDL_GPUDevice, compute_pipeline: *SDL_GPUComputePipeline)
+extern SDL3_LIB fn SDL_ReleaseGPUShader(device: *SDL_GPUDevice, shader: *SDL_GPUShader)
+extern SDL3_LIB fn SDL_ReleaseGPUGraphicsPipeline(device: *SDL_GPUDevice, graphics_pipeline: *SDL_GPUGraphicsPipeline)
+extern SDL3_LIB fn SDL_AcquireGPUCommandBuffer(device: *SDL_GPUDevice) -> *SDL_GPUCommandBuffer
+extern SDL3_LIB fn SDL_PushGPUVertexUniformData(command_buffer: *SDL_GPUCommandBuffer, slot_index: u32, data: *u8, length: u32)
+extern SDL3_LIB fn SDL_PushGPUFragmentUniformData(command_buffer: *SDL_GPUCommandBuffer, slot_index: u32, data: *u8, length: u32)
+extern SDL3_LIB fn SDL_PushGPUComputeUniformData(command_buffer: *SDL_GPUCommandBuffer, slot_index: u32, data: *u8, length: u32)
+extern SDL3_LIB fn SDL_BeginGPURenderPass(command_buffer: *SDL_GPUCommandBuffer, color_target_infos: *SDL_GPUColorTargetInfo, num_color_targets: u32, depth_stencil_target_info: *SDL_GPUDepthStencilTargetInfo) -> *SDL_GPURenderPass
+extern SDL3_LIB fn SDL_BindGPUGraphicsPipeline(render_pass: *SDL_GPURenderPass, graphics_pipeline: *SDL_GPUGraphicsPipeline)
+extern SDL3_LIB fn SDL_SetGPUViewport(render_pass: *SDL_GPURenderPass, viewport: *SDL_GPUViewport)
+extern SDL3_LIB fn SDL_SetGPUScissor(render_pass: *SDL_GPURenderPass, scissor: *SDL_Rect)
 when TARGET_ARCH != Wasm32 {
-    extern SDL3_LIB fn SDL_SetGPUBlendConstants(render_pass: *u8, blend_constants: SDL_FColor)
+    extern SDL3_LIB fn SDL_SetGPUBlendConstants(render_pass: *SDL_GPURenderPass, blend_constants: SDL_FColor)
 }
-extern SDL3_LIB fn SDL_SetGPUStencilReference(render_pass: *u8, reference: u8)
-extern SDL3_LIB fn SDL_BindGPUVertexBuffers(render_pass: *u8, first_slot: u32, bindings: *SDL_GPUBufferBinding, num_bindings: u32)
-extern SDL3_LIB fn SDL_BindGPUIndexBuffer(render_pass: *u8, binding: *SDL_GPUBufferBinding, index_element_size: i32)
-extern SDL3_LIB fn SDL_BindGPUVertexSamplers(render_pass: *u8, first_slot: u32, texture_sampler_bindings: *SDL_GPUTextureSamplerBinding, num_bindings: u32)
-extern SDL3_LIB fn SDL_BindGPUVertexStorageTextures(render_pass: *u8, first_slot: u32, storage_textures: **u8, num_bindings: u32)
-extern SDL3_LIB fn SDL_BindGPUVertexStorageBuffers(render_pass: *u8, first_slot: u32, storage_buffers: **u8, num_bindings: u32)
-extern SDL3_LIB fn SDL_BindGPUFragmentSamplers(render_pass: *u8, first_slot: u32, texture_sampler_bindings: *SDL_GPUTextureSamplerBinding, num_bindings: u32)
-extern SDL3_LIB fn SDL_BindGPUFragmentStorageTextures(render_pass: *u8, first_slot: u32, storage_textures: **u8, num_bindings: u32)
-extern SDL3_LIB fn SDL_BindGPUFragmentStorageBuffers(render_pass: *u8, first_slot: u32, storage_buffers: **u8, num_bindings: u32)
-extern SDL3_LIB fn SDL_DrawGPUIndexedPrimitives(render_pass: *u8, num_indices: u32, num_instances: u32, first_index: u32, vertex_offset: i32, first_instance: u32)
-extern SDL3_LIB fn SDL_DrawGPUPrimitives(render_pass: *u8, num_vertices: u32, num_instances: u32, first_vertex: u32, first_instance: u32)
-extern SDL3_LIB fn SDL_DrawGPUPrimitivesIndirect(render_pass: *u8, buffer: *u8, offset: u32, draw_count: u32)
-extern SDL3_LIB fn SDL_DrawGPUIndexedPrimitivesIndirect(render_pass: *u8, buffer: *u8, offset: u32, draw_count: u32)
-extern SDL3_LIB fn SDL_EndGPURenderPass(render_pass: *u8)
-extern SDL3_LIB fn SDL_BeginGPUComputePass(command_buffer: *u8, storage_texture_bindings: *SDL_GPUStorageTextureReadWriteBinding, num_storage_texture_bindings: u32, storage_buffer_bindings: *SDL_GPUStorageBufferReadWriteBinding, num_storage_buffer_bindings: u32) -> *u8
-extern SDL3_LIB fn SDL_BindGPUComputePipeline(compute_pass: *u8, compute_pipeline: *u8)
-extern SDL3_LIB fn SDL_BindGPUComputeSamplers(compute_pass: *u8, first_slot: u32, texture_sampler_bindings: *SDL_GPUTextureSamplerBinding, num_bindings: u32)
-extern SDL3_LIB fn SDL_BindGPUComputeStorageTextures(compute_pass: *u8, first_slot: u32, storage_textures: **u8, num_bindings: u32)
-extern SDL3_LIB fn SDL_BindGPUComputeStorageBuffers(compute_pass: *u8, first_slot: u32, storage_buffers: **u8, num_bindings: u32)
-extern SDL3_LIB fn SDL_DispatchGPUCompute(compute_pass: *u8, groupcount_x: u32, groupcount_y: u32, groupcount_z: u32)
-extern SDL3_LIB fn SDL_DispatchGPUComputeIndirect(compute_pass: *u8, buffer: *u8, offset: u32)
-extern SDL3_LIB fn SDL_EndGPUComputePass(compute_pass: *u8)
-extern SDL3_LIB fn SDL_MapGPUTransferBuffer(device: *u8, transfer_buffer: *u8, cycle: bool) -> *u8
-extern SDL3_LIB fn SDL_UnmapGPUTransferBuffer(device: *u8, transfer_buffer: *u8)
-extern SDL3_LIB fn SDL_BeginGPUCopyPass(command_buffer: *u8) -> *u8
-extern SDL3_LIB fn SDL_UploadToGPUTexture(copy_pass: *u8, source: *SDL_GPUTextureTransferInfo, destination: *SDL_GPUTextureRegion, cycle: bool)
-extern SDL3_LIB fn SDL_UploadToGPUBuffer(copy_pass: *u8, source: *SDL_GPUTransferBufferLocation, destination: *SDL_GPUBufferRegion, cycle: bool)
-extern SDL3_LIB fn SDL_CopyGPUTextureToTexture(copy_pass: *u8, source: *SDL_GPUTextureLocation, destination: *SDL_GPUTextureLocation, w: u32, h: u32, d: u32, cycle: bool)
-extern SDL3_LIB fn SDL_CopyGPUBufferToBuffer(copy_pass: *u8, source: *SDL_GPUBufferLocation, destination: *SDL_GPUBufferLocation, size: u32, cycle: bool)
-extern SDL3_LIB fn SDL_DownloadFromGPUTexture(copy_pass: *u8, source: *SDL_GPUTextureRegion, destination: *SDL_GPUTextureTransferInfo)
-extern SDL3_LIB fn SDL_DownloadFromGPUBuffer(copy_pass: *u8, source: *SDL_GPUBufferRegion, destination: *SDL_GPUTransferBufferLocation)
-extern SDL3_LIB fn SDL_EndGPUCopyPass(copy_pass: *u8)
-extern SDL3_LIB fn SDL_GenerateMipmapsForGPUTexture(command_buffer: *u8, texture: *u8)
-extern SDL3_LIB fn SDL_BlitGPUTexture(command_buffer: *u8, info: *SDL_GPUBlitInfo)
-extern SDL3_LIB fn SDL_WindowSupportsGPUSwapchainComposition(device: *u8, window: *u8, swapchain_composition: i32) -> bool
-extern SDL3_LIB fn SDL_WindowSupportsGPUPresentMode(device: *u8, window: *u8, present_mode: i32) -> bool
-extern SDL3_LIB fn SDL_ClaimWindowForGPUDevice(device: *u8, window: *u8) -> bool
-extern SDL3_LIB fn SDL_ReleaseWindowFromGPUDevice(device: *u8, window: *u8)
-extern SDL3_LIB fn SDL_SetGPUSwapchainParameters(device: *u8, window: *u8, swapchain_composition: i32, present_mode: i32) -> bool
-extern SDL3_LIB fn SDL_SetGPUAllowedFramesInFlight(device: *u8, allowed_frames_in_flight: u32) -> bool
-extern SDL3_LIB fn SDL_GetGPUSwapchainTextureFormat(device: *u8, window: *u8) -> i32
-extern SDL3_LIB fn SDL_AcquireGPUSwapchainTexture(command_buffer: *u8, window: *u8, swapchain_texture: **u8, swapchain_texture_width: *u32, swapchain_texture_height: *u32) -> bool
-extern SDL3_LIB fn SDL_WaitForGPUSwapchain(device: *u8, window: *u8) -> bool
-extern SDL3_LIB fn SDL_WaitAndAcquireGPUSwapchainTexture(command_buffer: *u8, window: *u8, swapchain_texture: **u8, swapchain_texture_width: *u32, swapchain_texture_height: *u32) -> bool
-extern SDL3_LIB fn SDL_SubmitGPUCommandBuffer(command_buffer: *u8) -> bool
-extern SDL3_LIB fn SDL_SubmitGPUCommandBufferAndAcquireFence(command_buffer: *u8) -> *u8
-extern SDL3_LIB fn SDL_CancelGPUCommandBuffer(command_buffer: *u8) -> bool
-extern SDL3_LIB fn SDL_WaitForGPUIdle(device: *u8) -> bool
-extern SDL3_LIB fn SDL_WaitForGPUFences(device: *u8, wait_all: bool, fences: **u8, num_fences: u32) -> bool
-extern SDL3_LIB fn SDL_QueryGPUFence(device: *u8, fence: *u8) -> bool
-extern SDL3_LIB fn SDL_ReleaseGPUFence(device: *u8, fence: *u8)
+extern SDL3_LIB fn SDL_SetGPUStencilReference(render_pass: *SDL_GPURenderPass, reference: u8)
+extern SDL3_LIB fn SDL_BindGPUVertexBuffers(render_pass: *SDL_GPURenderPass, first_slot: u32, bindings: *SDL_GPUBufferBinding, num_bindings: u32)
+extern SDL3_LIB fn SDL_BindGPUIndexBuffer(render_pass: *SDL_GPURenderPass, binding: *SDL_GPUBufferBinding, index_element_size: i32)
+extern SDL3_LIB fn SDL_BindGPUVertexSamplers(render_pass: *SDL_GPURenderPass, first_slot: u32, texture_sampler_bindings: *SDL_GPUTextureSamplerBinding, num_bindings: u32)
+extern SDL3_LIB fn SDL_BindGPUVertexStorageTextures(render_pass: *SDL_GPURenderPass, first_slot: u32, storage_textures: **SDL_GPUTexture, num_bindings: u32)
+extern SDL3_LIB fn SDL_BindGPUVertexStorageBuffers(render_pass: *SDL_GPURenderPass, first_slot: u32, storage_buffers: **SDL_GPUBuffer, num_bindings: u32)
+extern SDL3_LIB fn SDL_BindGPUFragmentSamplers(render_pass: *SDL_GPURenderPass, first_slot: u32, texture_sampler_bindings: *SDL_GPUTextureSamplerBinding, num_bindings: u32)
+extern SDL3_LIB fn SDL_BindGPUFragmentStorageTextures(render_pass: *SDL_GPURenderPass, first_slot: u32, storage_textures: **SDL_GPUTexture, num_bindings: u32)
+extern SDL3_LIB fn SDL_BindGPUFragmentStorageBuffers(render_pass: *SDL_GPURenderPass, first_slot: u32, storage_buffers: **SDL_GPUBuffer, num_bindings: u32)
+extern SDL3_LIB fn SDL_DrawGPUIndexedPrimitives(render_pass: *SDL_GPURenderPass, num_indices: u32, num_instances: u32, first_index: u32, vertex_offset: i32, first_instance: u32)
+extern SDL3_LIB fn SDL_DrawGPUPrimitives(render_pass: *SDL_GPURenderPass, num_vertices: u32, num_instances: u32, first_vertex: u32, first_instance: u32)
+extern SDL3_LIB fn SDL_DrawGPUPrimitivesIndirect(render_pass: *SDL_GPURenderPass, buffer: *SDL_GPUBuffer, offset: u32, draw_count: u32)
+extern SDL3_LIB fn SDL_DrawGPUIndexedPrimitivesIndirect(render_pass: *SDL_GPURenderPass, buffer: *SDL_GPUBuffer, offset: u32, draw_count: u32)
+extern SDL3_LIB fn SDL_EndGPURenderPass(render_pass: *SDL_GPURenderPass)
+extern SDL3_LIB fn SDL_BeginGPUComputePass(command_buffer: *SDL_GPUCommandBuffer, storage_texture_bindings: *SDL_GPUStorageTextureReadWriteBinding, num_storage_texture_bindings: u32, storage_buffer_bindings: *SDL_GPUStorageBufferReadWriteBinding, num_storage_buffer_bindings: u32) -> *SDL_GPUComputePass
+extern SDL3_LIB fn SDL_BindGPUComputePipeline(compute_pass: *SDL_GPUComputePass, compute_pipeline: *SDL_GPUComputePipeline)
+extern SDL3_LIB fn SDL_BindGPUComputeSamplers(compute_pass: *SDL_GPUComputePass, first_slot: u32, texture_sampler_bindings: *SDL_GPUTextureSamplerBinding, num_bindings: u32)
+extern SDL3_LIB fn SDL_BindGPUComputeStorageTextures(compute_pass: *SDL_GPUComputePass, first_slot: u32, storage_textures: **SDL_GPUTexture, num_bindings: u32)
+extern SDL3_LIB fn SDL_BindGPUComputeStorageBuffers(compute_pass: *SDL_GPUComputePass, first_slot: u32, storage_buffers: **SDL_GPUBuffer, num_bindings: u32)
+extern SDL3_LIB fn SDL_DispatchGPUCompute(compute_pass: *SDL_GPUComputePass, groupcount_x: u32, groupcount_y: u32, groupcount_z: u32)
+extern SDL3_LIB fn SDL_DispatchGPUComputeIndirect(compute_pass: *SDL_GPUComputePass, buffer: *SDL_GPUBuffer, offset: u32)
+extern SDL3_LIB fn SDL_EndGPUComputePass(compute_pass: *SDL_GPUComputePass)
+extern SDL3_LIB fn SDL_MapGPUTransferBuffer(device: *SDL_GPUDevice, transfer_buffer: *SDL_GPUTransferBuffer, cycle: bool) -> *u8
+extern SDL3_LIB fn SDL_UnmapGPUTransferBuffer(device: *SDL_GPUDevice, transfer_buffer: *SDL_GPUTransferBuffer)
+extern SDL3_LIB fn SDL_BeginGPUCopyPass(command_buffer: *SDL_GPUCommandBuffer) -> *SDL_GPUCopyPass
+extern SDL3_LIB fn SDL_UploadToGPUTexture(copy_pass: *SDL_GPUCopyPass, source: *SDL_GPUTextureTransferInfo, destination: *SDL_GPUTextureRegion, cycle: bool)
+extern SDL3_LIB fn SDL_UploadToGPUBuffer(copy_pass: *SDL_GPUCopyPass, source: *SDL_GPUTransferBufferLocation, destination: *SDL_GPUBufferRegion, cycle: bool)
+extern SDL3_LIB fn SDL_CopyGPUTextureToTexture(copy_pass: *SDL_GPUCopyPass, source: *SDL_GPUTextureLocation, destination: *SDL_GPUTextureLocation, w: u32, h: u32, d: u32, cycle: bool)
+extern SDL3_LIB fn SDL_CopyGPUBufferToBuffer(copy_pass: *SDL_GPUCopyPass, source: *SDL_GPUBufferLocation, destination: *SDL_GPUBufferLocation, size: u32, cycle: bool)
+extern SDL3_LIB fn SDL_DownloadFromGPUTexture(copy_pass: *SDL_GPUCopyPass, source: *SDL_GPUTextureRegion, destination: *SDL_GPUTextureTransferInfo)
+extern SDL3_LIB fn SDL_DownloadFromGPUBuffer(copy_pass: *SDL_GPUCopyPass, source: *SDL_GPUBufferRegion, destination: *SDL_GPUTransferBufferLocation)
+extern SDL3_LIB fn SDL_EndGPUCopyPass(copy_pass: *SDL_GPUCopyPass)
+extern SDL3_LIB fn SDL_GenerateMipmapsForGPUTexture(command_buffer: *SDL_GPUCommandBuffer, texture: *SDL_GPUTexture)
+extern SDL3_LIB fn SDL_BlitGPUTexture(command_buffer: *SDL_GPUCommandBuffer, info: *SDL_GPUBlitInfo)
+extern SDL3_LIB fn SDL_WindowSupportsGPUSwapchainComposition(device: *SDL_GPUDevice, window: *SDL_Window, swapchain_composition: i32) -> bool
+extern SDL3_LIB fn SDL_WindowSupportsGPUPresentMode(device: *SDL_GPUDevice, window: *SDL_Window, present_mode: i32) -> bool
+extern SDL3_LIB fn SDL_ClaimWindowForGPUDevice(device: *SDL_GPUDevice, window: *SDL_Window) -> bool
+extern SDL3_LIB fn SDL_ReleaseWindowFromGPUDevice(device: *SDL_GPUDevice, window: *SDL_Window)
+extern SDL3_LIB fn SDL_SetGPUSwapchainParameters(device: *SDL_GPUDevice, window: *SDL_Window, swapchain_composition: i32, present_mode: i32) -> bool
+extern SDL3_LIB fn SDL_SetGPUAllowedFramesInFlight(device: *SDL_GPUDevice, allowed_frames_in_flight: u32) -> bool
+extern SDL3_LIB fn SDL_GetGPUSwapchainTextureFormat(device: *SDL_GPUDevice, window: *SDL_Window) -> i32
+extern SDL3_LIB fn SDL_AcquireGPUSwapchainTexture(command_buffer: *SDL_GPUCommandBuffer, window: *SDL_Window, swapchain_texture: **SDL_GPUTexture, swapchain_texture_width: *u32, swapchain_texture_height: *u32) -> bool
+extern SDL3_LIB fn SDL_WaitForGPUSwapchain(device: *SDL_GPUDevice, window: *SDL_Window) -> bool
+extern SDL3_LIB fn SDL_WaitAndAcquireGPUSwapchainTexture(command_buffer: *SDL_GPUCommandBuffer, window: *SDL_Window, swapchain_texture: **SDL_GPUTexture, swapchain_texture_width: *u32, swapchain_texture_height: *u32) -> bool
+extern SDL3_LIB fn SDL_SubmitGPUCommandBuffer(command_buffer: *SDL_GPUCommandBuffer) -> bool
+extern SDL3_LIB fn SDL_SubmitGPUCommandBufferAndAcquireFence(command_buffer: *SDL_GPUCommandBuffer) -> *SDL_GPUFence
+extern SDL3_LIB fn SDL_CancelGPUCommandBuffer(command_buffer: *SDL_GPUCommandBuffer) -> bool
+extern SDL3_LIB fn SDL_WaitForGPUIdle(device: *SDL_GPUDevice) -> bool
+extern SDL3_LIB fn SDL_WaitForGPUFences(device: *SDL_GPUDevice, wait_all: bool, fences: **SDL_GPUFence, num_fences: u32) -> bool
+extern SDL3_LIB fn SDL_QueryGPUFence(device: *SDL_GPUDevice, fence: *SDL_GPUFence) -> bool
+extern SDL3_LIB fn SDL_ReleaseGPUFence(device: *SDL_GPUDevice, fence: *SDL_GPUFence)
 extern SDL3_LIB fn SDL_GPUTextureFormatTexelBlockSize(format: i32) -> u32
-extern SDL3_LIB fn SDL_GPUTextureSupportsFormat(device: *u8, format: i32, type: i32, usage: u32) -> bool
-extern SDL3_LIB fn SDL_GPUTextureSupportsSampleCount(device: *u8, format: i32, sample_count: i32) -> bool
+extern SDL3_LIB fn SDL_GPUTextureSupportsFormat(device: *SDL_GPUDevice, format: i32, type: i32, usage: u32) -> bool
+extern SDL3_LIB fn SDL_GPUTextureSupportsSampleCount(device: *SDL_GPUDevice, format: i32, sample_count: i32) -> bool
 extern SDL3_LIB fn SDL_CalculateGPUTextureFormatSize(format: i32, width: u32, height: u32, depth_or_layer_count: u32) -> u32
 extern SDL3_LIB fn SDL_GetPixelFormatFromGPUTextureFormat(format: i32) -> i32
 extern SDL3_LIB fn SDL_GetGPUTextureFormatFromPixelFormat(format: i32) -> i32
@@ -4516,35 +4564,35 @@ fn SDL_HapticEffect_custom(e: *SDL_HapticEffect) -> *SDL_HapticCustom { return c
 // SDL_haptic.h
 extern SDL3_LIB fn SDL_GetHaptics(count: *i32) -> *u32
 extern SDL3_LIB fn SDL_GetHapticNameForID(instance_id: u32) -> *u8
-extern SDL3_LIB fn SDL_OpenHaptic(instance_id: u32) -> *u8
-extern SDL3_LIB fn SDL_GetHapticFromID(instance_id: u32) -> *u8
-extern SDL3_LIB fn SDL_GetHapticID(haptic: *u8) -> u32
-extern SDL3_LIB fn SDL_GetHapticName(haptic: *u8) -> *u8
+extern SDL3_LIB fn SDL_OpenHaptic(instance_id: u32) -> *SDL_Haptic
+extern SDL3_LIB fn SDL_GetHapticFromID(instance_id: u32) -> *SDL_Haptic
+extern SDL3_LIB fn SDL_GetHapticID(haptic: *SDL_Haptic) -> u32
+extern SDL3_LIB fn SDL_GetHapticName(haptic: *SDL_Haptic) -> *u8
 extern SDL3_LIB fn SDL_IsMouseHaptic() -> bool
-extern SDL3_LIB fn SDL_OpenHapticFromMouse() -> *u8
-extern SDL3_LIB fn SDL_IsJoystickHaptic(joystick: *u8) -> bool
-extern SDL3_LIB fn SDL_OpenHapticFromJoystick(joystick: *u8) -> *u8
-extern SDL3_LIB fn SDL_CloseHaptic(haptic: *u8)
-extern SDL3_LIB fn SDL_GetMaxHapticEffects(haptic: *u8) -> i32
-extern SDL3_LIB fn SDL_GetMaxHapticEffectsPlaying(haptic: *u8) -> i32
-extern SDL3_LIB fn SDL_GetHapticFeatures(haptic: *u8) -> u32
-extern SDL3_LIB fn SDL_GetNumHapticAxes(haptic: *u8) -> i32
-extern SDL3_LIB fn SDL_HapticEffectSupported(haptic: *u8, effect: *SDL_HapticEffect) -> bool
-extern SDL3_LIB fn SDL_CreateHapticEffect(haptic: *u8, effect: *SDL_HapticEffect) -> i32
-extern SDL3_LIB fn SDL_UpdateHapticEffect(haptic: *u8, effect: i32, data: *SDL_HapticEffect) -> bool
-extern SDL3_LIB fn SDL_RunHapticEffect(haptic: *u8, effect: i32, iterations: u32) -> bool
-extern SDL3_LIB fn SDL_StopHapticEffect(haptic: *u8, effect: i32) -> bool
-extern SDL3_LIB fn SDL_DestroyHapticEffect(haptic: *u8, effect: i32)
-extern SDL3_LIB fn SDL_GetHapticEffectStatus(haptic: *u8, effect: i32) -> bool
-extern SDL3_LIB fn SDL_SetHapticGain(haptic: *u8, gain: i32) -> bool
-extern SDL3_LIB fn SDL_SetHapticAutocenter(haptic: *u8, autocenter: i32) -> bool
-extern SDL3_LIB fn SDL_PauseHaptic(haptic: *u8) -> bool
-extern SDL3_LIB fn SDL_ResumeHaptic(haptic: *u8) -> bool
-extern SDL3_LIB fn SDL_StopHapticEffects(haptic: *u8) -> bool
-extern SDL3_LIB fn SDL_HapticRumbleSupported(haptic: *u8) -> bool
-extern SDL3_LIB fn SDL_InitHapticRumble(haptic: *u8) -> bool
-extern SDL3_LIB fn SDL_PlayHapticRumble(haptic: *u8, strength: f32, length: u32) -> bool
-extern SDL3_LIB fn SDL_StopHapticRumble(haptic: *u8) -> bool
+extern SDL3_LIB fn SDL_OpenHapticFromMouse() -> *SDL_Haptic
+extern SDL3_LIB fn SDL_IsJoystickHaptic(joystick: *SDL_Joystick) -> bool
+extern SDL3_LIB fn SDL_OpenHapticFromJoystick(joystick: *SDL_Joystick) -> *SDL_Haptic
+extern SDL3_LIB fn SDL_CloseHaptic(haptic: *SDL_Haptic)
+extern SDL3_LIB fn SDL_GetMaxHapticEffects(haptic: *SDL_Haptic) -> i32
+extern SDL3_LIB fn SDL_GetMaxHapticEffectsPlaying(haptic: *SDL_Haptic) -> i32
+extern SDL3_LIB fn SDL_GetHapticFeatures(haptic: *SDL_Haptic) -> u32
+extern SDL3_LIB fn SDL_GetNumHapticAxes(haptic: *SDL_Haptic) -> i32
+extern SDL3_LIB fn SDL_HapticEffectSupported(haptic: *SDL_Haptic, effect: *SDL_HapticEffect) -> bool
+extern SDL3_LIB fn SDL_CreateHapticEffect(haptic: *SDL_Haptic, effect: *SDL_HapticEffect) -> i32
+extern SDL3_LIB fn SDL_UpdateHapticEffect(haptic: *SDL_Haptic, effect: i32, data: *SDL_HapticEffect) -> bool
+extern SDL3_LIB fn SDL_RunHapticEffect(haptic: *SDL_Haptic, effect: i32, iterations: u32) -> bool
+extern SDL3_LIB fn SDL_StopHapticEffect(haptic: *SDL_Haptic, effect: i32) -> bool
+extern SDL3_LIB fn SDL_DestroyHapticEffect(haptic: *SDL_Haptic, effect: i32)
+extern SDL3_LIB fn SDL_GetHapticEffectStatus(haptic: *SDL_Haptic, effect: i32) -> bool
+extern SDL3_LIB fn SDL_SetHapticGain(haptic: *SDL_Haptic, gain: i32) -> bool
+extern SDL3_LIB fn SDL_SetHapticAutocenter(haptic: *SDL_Haptic, autocenter: i32) -> bool
+extern SDL3_LIB fn SDL_PauseHaptic(haptic: *SDL_Haptic) -> bool
+extern SDL3_LIB fn SDL_ResumeHaptic(haptic: *SDL_Haptic) -> bool
+extern SDL3_LIB fn SDL_StopHapticEffects(haptic: *SDL_Haptic) -> bool
+extern SDL3_LIB fn SDL_HapticRumbleSupported(haptic: *SDL_Haptic) -> bool
+extern SDL3_LIB fn SDL_InitHapticRumble(haptic: *SDL_Haptic) -> bool
+extern SDL3_LIB fn SDL_PlayHapticRumble(haptic: *SDL_Haptic, strength: f32, length: u32) -> bool
+extern SDL3_LIB fn SDL_StopHapticRumble(haptic: *SDL_Haptic) -> bool
 
 // SDL_hid_bus_type
 const SDL_HID_API_BUS_UNKNOWN: i32 = 0
@@ -4578,42 +4626,42 @@ extern SDL3_LIB fn SDL_hid_device_change_count() -> u32
 extern SDL3_LIB fn SDL_hid_enumerate(vendor_id: u16, product_id: u16) -> *SDL_hid_device_info
 extern SDL3_LIB fn SDL_hid_free_enumeration(devs: *SDL_hid_device_info)
 when TARGET_OS == Windows {
-    extern SDL3_LIB fn SDL_hid_open(vendor_id: u16, product_id: u16, serial_number: *u16) -> *u8
+    extern SDL3_LIB fn SDL_hid_open(vendor_id: u16, product_id: u16, serial_number: *u16) -> *SDL_hid_device
 } else {
-    extern SDL3_LIB fn SDL_hid_open(vendor_id: u16, product_id: u16, serial_number: *i32) -> *u8
+    extern SDL3_LIB fn SDL_hid_open(vendor_id: u16, product_id: u16, serial_number: *i32) -> *SDL_hid_device
 }
-extern SDL3_LIB fn SDL_hid_open_path(path: *u8) -> *u8
-extern SDL3_LIB fn SDL_hid_get_properties(dev: *u8) -> u32
-extern SDL3_LIB fn SDL_hid_write(dev: *u8, data: *u8, length: u64) -> i32
-extern SDL3_LIB fn SDL_hid_read_timeout(dev: *u8, data: *u8, length: u64, milliseconds: i32) -> i32
-extern SDL3_LIB fn SDL_hid_read(dev: *u8, data: *u8, length: u64) -> i32
-extern SDL3_LIB fn SDL_hid_set_nonblocking(dev: *u8, nonblock: i32) -> i32
-extern SDL3_LIB fn SDL_hid_send_feature_report(dev: *u8, data: *u8, length: u64) -> i32
-extern SDL3_LIB fn SDL_hid_get_feature_report(dev: *u8, data: *u8, length: u64) -> i32
-extern SDL3_LIB fn SDL_hid_get_input_report(dev: *u8, data: *u8, length: u64) -> i32
-extern SDL3_LIB fn SDL_hid_close(dev: *u8) -> i32
+extern SDL3_LIB fn SDL_hid_open_path(path: *u8) -> *SDL_hid_device
+extern SDL3_LIB fn SDL_hid_get_properties(dev: *SDL_hid_device) -> u32
+extern SDL3_LIB fn SDL_hid_write(dev: *SDL_hid_device, data: *u8, length: u64) -> i32
+extern SDL3_LIB fn SDL_hid_read_timeout(dev: *SDL_hid_device, data: *u8, length: u64, milliseconds: i32) -> i32
+extern SDL3_LIB fn SDL_hid_read(dev: *SDL_hid_device, data: *u8, length: u64) -> i32
+extern SDL3_LIB fn SDL_hid_set_nonblocking(dev: *SDL_hid_device, nonblock: i32) -> i32
+extern SDL3_LIB fn SDL_hid_send_feature_report(dev: *SDL_hid_device, data: *u8, length: u64) -> i32
+extern SDL3_LIB fn SDL_hid_get_feature_report(dev: *SDL_hid_device, data: *u8, length: u64) -> i32
+extern SDL3_LIB fn SDL_hid_get_input_report(dev: *SDL_hid_device, data: *u8, length: u64) -> i32
+extern SDL3_LIB fn SDL_hid_close(dev: *SDL_hid_device) -> i32
 when TARGET_OS == Windows {
-    extern SDL3_LIB fn SDL_hid_get_manufacturer_string(dev: *u8, string: *u16, maxlen: u64) -> i32
+    extern SDL3_LIB fn SDL_hid_get_manufacturer_string(dev: *SDL_hid_device, string: *u16, maxlen: u64) -> i32
 } else {
-    extern SDL3_LIB fn SDL_hid_get_manufacturer_string(dev: *u8, string: *i32, maxlen: u64) -> i32
-}
-when TARGET_OS == Windows {
-    extern SDL3_LIB fn SDL_hid_get_product_string(dev: *u8, string: *u16, maxlen: u64) -> i32
-} else {
-    extern SDL3_LIB fn SDL_hid_get_product_string(dev: *u8, string: *i32, maxlen: u64) -> i32
+    extern SDL3_LIB fn SDL_hid_get_manufacturer_string(dev: *SDL_hid_device, string: *i32, maxlen: u64) -> i32
 }
 when TARGET_OS == Windows {
-    extern SDL3_LIB fn SDL_hid_get_serial_number_string(dev: *u8, string: *u16, maxlen: u64) -> i32
+    extern SDL3_LIB fn SDL_hid_get_product_string(dev: *SDL_hid_device, string: *u16, maxlen: u64) -> i32
 } else {
-    extern SDL3_LIB fn SDL_hid_get_serial_number_string(dev: *u8, string: *i32, maxlen: u64) -> i32
+    extern SDL3_LIB fn SDL_hid_get_product_string(dev: *SDL_hid_device, string: *i32, maxlen: u64) -> i32
 }
 when TARGET_OS == Windows {
-    extern SDL3_LIB fn SDL_hid_get_indexed_string(dev: *u8, string_index: i32, string: *u16, maxlen: u64) -> i32
+    extern SDL3_LIB fn SDL_hid_get_serial_number_string(dev: *SDL_hid_device, string: *u16, maxlen: u64) -> i32
 } else {
-    extern SDL3_LIB fn SDL_hid_get_indexed_string(dev: *u8, string_index: i32, string: *i32, maxlen: u64) -> i32
+    extern SDL3_LIB fn SDL_hid_get_serial_number_string(dev: *SDL_hid_device, string: *i32, maxlen: u64) -> i32
 }
-extern SDL3_LIB fn SDL_hid_get_device_info(dev: *u8) -> *SDL_hid_device_info
-extern SDL3_LIB fn SDL_hid_get_report_descriptor(dev: *u8, buf: *u8, buf_size: u64) -> i32
+when TARGET_OS == Windows {
+    extern SDL3_LIB fn SDL_hid_get_indexed_string(dev: *SDL_hid_device, string_index: i32, string: *u16, maxlen: u64) -> i32
+} else {
+    extern SDL3_LIB fn SDL_hid_get_indexed_string(dev: *SDL_hid_device, string_index: i32, string: *i32, maxlen: u64) -> i32
+}
+extern SDL3_LIB fn SDL_hid_get_device_info(dev: *SDL_hid_device) -> *SDL_hid_device_info
+extern SDL3_LIB fn SDL_hid_get_report_descriptor(dev: *SDL_hid_device, buf: *u8, buf_size: u64) -> i32
 extern SDL3_LIB fn SDL_hid_ble_scan(active: bool)
 
 // SDL_HintPriority
@@ -4649,9 +4697,9 @@ extern SDL3_LIB fn SDL_SetAppMetadataProperty(name: *u8, value: *u8) -> bool
 extern SDL3_LIB fn SDL_GetAppMetadataProperty(name: *u8) -> *u8
 
 // SDL_loadso.h
-extern SDL3_LIB fn SDL_LoadObject(sofile: *u8) -> *u8
-extern SDL3_LIB fn SDL_LoadFunction(handle: *u8, name: *u8) -> *u8
-extern SDL3_LIB fn SDL_UnloadObject(handle: *u8)
+extern SDL3_LIB fn SDL_LoadObject(sofile: *u8) -> *SDL_SharedObject
+extern SDL3_LIB fn SDL_LoadFunction(handle: *SDL_SharedObject, name: *u8) -> *u8
+extern SDL3_LIB fn SDL_UnloadObject(handle: *SDL_SharedObject)
 
 struct SDL_Locale {
     language: *u8
@@ -4739,7 +4787,7 @@ struct SDL_MessageBoxColorScheme {
 
 struct SDL_MessageBoxData {
     flags: u32
-    window: *u8
+    window: *SDL_Window
     title: *u8
     message: *u8
     numbuttons: i32
@@ -4749,12 +4797,12 @@ struct SDL_MessageBoxData {
 
 // SDL_messagebox.h
 extern SDL3_LIB fn SDL_ShowMessageBox(messageboxdata: *SDL_MessageBoxData, buttonid: *i32) -> bool
-extern SDL3_LIB fn SDL_ShowSimpleMessageBox(flags: u32, title: *u8, message: *u8, window: *u8) -> bool
+extern SDL3_LIB fn SDL_ShowSimpleMessageBox(flags: u32, title: *u8, message: *u8, window: *SDL_Window) -> bool
 
 // SDL_metal.h
-extern SDL3_LIB fn SDL_Metal_CreateView(window: *u8) -> *u8
-extern SDL3_LIB fn SDL_Metal_DestroyView(view: *u8)
-extern SDL3_LIB fn SDL_Metal_GetLayer(view: *u8) -> *u8
+extern SDL3_LIB fn SDL_Metal_CreateView(window: *SDL_Window) -> *SDL_MetalView
+extern SDL3_LIB fn SDL_Metal_DestroyView(view: *SDL_MetalView)
+extern SDL3_LIB fn SDL_Metal_GetLayer(view: *SDL_MetalView) -> *u8
 
 // SDL_misc.h
 extern SDL3_LIB fn SDL_OpenURL(url: *u8) -> bool
@@ -4763,21 +4811,21 @@ extern SDL3_LIB fn SDL_OpenURL(url: *u8) -> bool
 extern SDL3_LIB fn SDL_GetPlatform() -> *u8
 
 // SDL_process.h
-extern SDL3_LIB fn SDL_CreateProcess(args: **u8, pipe_stdio: bool) -> *u8
+extern SDL3_LIB fn SDL_CreateProcess(args: **u8, pipe_stdio: bool) -> *SDL_Process
 
 // SDL_ProcessIO
 const SDL_PROCESS_STDIO_INHERITED: i32 = 0
 const SDL_PROCESS_STDIO_NULL: i32 = 1
 const SDL_PROCESS_STDIO_APP: i32 = 2
 const SDL_PROCESS_STDIO_REDIRECT: i32 = 3
-extern SDL3_LIB fn SDL_CreateProcessWithProperties(props: u32) -> *u8
-extern SDL3_LIB fn SDL_GetProcessProperties(process: *u8) -> u32
-extern SDL3_LIB fn SDL_ReadProcess(process: *u8, datasize: *u64, exitcode: *i32) -> *u8
-extern SDL3_LIB fn SDL_GetProcessInput(process: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetProcessOutput(process: *u8) -> *u8
-extern SDL3_LIB fn SDL_KillProcess(process: *u8, force: bool) -> bool
-extern SDL3_LIB fn SDL_WaitProcess(process: *u8, block: bool, exitcode: *i32) -> bool
-extern SDL3_LIB fn SDL_DestroyProcess(process: *u8)
+extern SDL3_LIB fn SDL_CreateProcessWithProperties(props: u32) -> *SDL_Process
+extern SDL3_LIB fn SDL_GetProcessProperties(process: *SDL_Process) -> u32
+extern SDL3_LIB fn SDL_ReadProcess(process: *SDL_Process, datasize: *u64, exitcode: *i32) -> *u8
+extern SDL3_LIB fn SDL_GetProcessInput(process: *SDL_Process) -> *SDL_IOStream
+extern SDL3_LIB fn SDL_GetProcessOutput(process: *SDL_Process) -> *SDL_IOStream
+extern SDL3_LIB fn SDL_KillProcess(process: *SDL_Process, force: bool) -> bool
+extern SDL3_LIB fn SDL_WaitProcess(process: *SDL_Process, block: bool, exitcode: *i32) -> bool
+extern SDL3_LIB fn SDL_DestroyProcess(process: *SDL_Process)
 
 struct SDL_Vertex {
     position: SDL_FPoint
@@ -4813,23 +4861,23 @@ struct SDL_Texture {
 // SDL_render.h
 extern SDL3_LIB fn SDL_GetNumRenderDrivers() -> i32
 extern SDL3_LIB fn SDL_GetRenderDriver(index: i32) -> *u8
-extern SDL3_LIB fn SDL_CreateWindowAndRenderer(title: *u8, width: i32, height: i32, window_flags: u64, window: **u8, renderer: **u8) -> bool
-extern SDL3_LIB fn SDL_CreateRenderer(window: *u8, name: *u8) -> *u8
-extern SDL3_LIB fn SDL_CreateRendererWithProperties(props: u32) -> *u8
-extern SDL3_LIB fn SDL_CreateGPURenderer(device: *u8, window: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetGPURendererDevice(renderer: *u8) -> *u8
-extern SDL3_LIB fn SDL_CreateSoftwareRenderer(surface: *SDL_Surface) -> *u8
-extern SDL3_LIB fn SDL_GetRenderer(window: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetRenderWindow(renderer: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetRendererName(renderer: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetRendererProperties(renderer: *u8) -> u32
-extern SDL3_LIB fn SDL_GetRenderOutputSize(renderer: *u8, w: *i32, h: *i32) -> bool
-extern SDL3_LIB fn SDL_GetCurrentRenderOutputSize(renderer: *u8, w: *i32, h: *i32) -> bool
-extern SDL3_LIB fn SDL_CreateTexture(renderer: *u8, format: i32, access: i32, w: i32, h: i32) -> *SDL_Texture
-extern SDL3_LIB fn SDL_CreateTextureFromSurface(renderer: *u8, surface: *SDL_Surface) -> *SDL_Texture
-extern SDL3_LIB fn SDL_CreateTextureWithProperties(renderer: *u8, props: u32) -> *SDL_Texture
+extern SDL3_LIB fn SDL_CreateWindowAndRenderer(title: *u8, width: i32, height: i32, window_flags: u64, window: **SDL_Window, renderer: **SDL_Renderer) -> bool
+extern SDL3_LIB fn SDL_CreateRenderer(window: *SDL_Window, name: *u8) -> *SDL_Renderer
+extern SDL3_LIB fn SDL_CreateRendererWithProperties(props: u32) -> *SDL_Renderer
+extern SDL3_LIB fn SDL_CreateGPURenderer(device: *SDL_GPUDevice, window: *SDL_Window) -> *SDL_Renderer
+extern SDL3_LIB fn SDL_GetGPURendererDevice(renderer: *SDL_Renderer) -> *SDL_GPUDevice
+extern SDL3_LIB fn SDL_CreateSoftwareRenderer(surface: *SDL_Surface) -> *SDL_Renderer
+extern SDL3_LIB fn SDL_GetRenderer(window: *SDL_Window) -> *SDL_Renderer
+extern SDL3_LIB fn SDL_GetRenderWindow(renderer: *SDL_Renderer) -> *SDL_Window
+extern SDL3_LIB fn SDL_GetRendererName(renderer: *SDL_Renderer) -> *u8
+extern SDL3_LIB fn SDL_GetRendererProperties(renderer: *SDL_Renderer) -> u32
+extern SDL3_LIB fn SDL_GetRenderOutputSize(renderer: *SDL_Renderer, w: *i32, h: *i32) -> bool
+extern SDL3_LIB fn SDL_GetCurrentRenderOutputSize(renderer: *SDL_Renderer, w: *i32, h: *i32) -> bool
+extern SDL3_LIB fn SDL_CreateTexture(renderer: *SDL_Renderer, format: i32, access: i32, w: i32, h: i32) -> *SDL_Texture
+extern SDL3_LIB fn SDL_CreateTextureFromSurface(renderer: *SDL_Renderer, surface: *SDL_Surface) -> *SDL_Texture
+extern SDL3_LIB fn SDL_CreateTextureWithProperties(renderer: *SDL_Renderer, props: u32) -> *SDL_Texture
 extern SDL3_LIB fn SDL_GetTextureProperties(texture: *SDL_Texture) -> u32
-extern SDL3_LIB fn SDL_GetRendererFromTexture(texture: *SDL_Texture) -> *u8
+extern SDL3_LIB fn SDL_GetRendererFromTexture(texture: *SDL_Texture) -> *SDL_Renderer
 extern SDL3_LIB fn SDL_GetTextureSize(texture: *SDL_Texture, w: *f32, h: *f32) -> bool
 extern SDL3_LIB fn SDL_SetTexturePalette(texture: *SDL_Texture, palette: *SDL_Palette) -> bool
 extern SDL3_LIB fn SDL_GetTexturePalette(texture: *SDL_Texture) -> *SDL_Palette
@@ -4851,79 +4899,79 @@ extern SDL3_LIB fn SDL_UpdateNVTexture(texture: *SDL_Texture, rect: *SDL_Rect, Y
 extern SDL3_LIB fn SDL_LockTexture(texture: *SDL_Texture, rect: *SDL_Rect, pixels: **u8, pitch: *i32) -> bool
 extern SDL3_LIB fn SDL_LockTextureToSurface(texture: *SDL_Texture, rect: *SDL_Rect, surface: **SDL_Surface) -> bool
 extern SDL3_LIB fn SDL_UnlockTexture(texture: *SDL_Texture)
-extern SDL3_LIB fn SDL_SetRenderTarget(renderer: *u8, texture: *SDL_Texture) -> bool
-extern SDL3_LIB fn SDL_GetRenderTarget(renderer: *u8) -> *SDL_Texture
-extern SDL3_LIB fn SDL_SetRenderLogicalPresentation(renderer: *u8, w: i32, h: i32, mode: i32) -> bool
-extern SDL3_LIB fn SDL_GetRenderLogicalPresentation(renderer: *u8, w: *i32, h: *i32, mode: *i32) -> bool
-extern SDL3_LIB fn SDL_GetRenderLogicalPresentationRect(renderer: *u8, rect: *SDL_FRect) -> bool
-extern SDL3_LIB fn SDL_RenderCoordinatesFromWindow(renderer: *u8, window_x: f32, window_y: f32, x: *f32, y: *f32) -> bool
-extern SDL3_LIB fn SDL_RenderCoordinatesToWindow(renderer: *u8, x: f32, y: f32, window_x: *f32, window_y: *f32) -> bool
-extern SDL3_LIB fn SDL_ConvertEventToRenderCoordinates(renderer: *u8, event: *SDL_Event) -> bool
-extern SDL3_LIB fn SDL_SetRenderViewport(renderer: *u8, rect: *SDL_Rect) -> bool
-extern SDL3_LIB fn SDL_GetRenderViewport(renderer: *u8, rect: *SDL_Rect) -> bool
-extern SDL3_LIB fn SDL_RenderViewportSet(renderer: *u8) -> bool
-extern SDL3_LIB fn SDL_GetRenderSafeArea(renderer: *u8, rect: *SDL_Rect) -> bool
-extern SDL3_LIB fn SDL_SetRenderClipRect(renderer: *u8, rect: *SDL_Rect) -> bool
-extern SDL3_LIB fn SDL_GetRenderClipRect(renderer: *u8, rect: *SDL_Rect) -> bool
-extern SDL3_LIB fn SDL_RenderClipEnabled(renderer: *u8) -> bool
-extern SDL3_LIB fn SDL_SetRenderScale(renderer: *u8, scaleX: f32, scaleY: f32) -> bool
-extern SDL3_LIB fn SDL_GetRenderScale(renderer: *u8, scaleX: *f32, scaleY: *f32) -> bool
-extern SDL3_LIB fn SDL_SetRenderDrawColor(renderer: *u8, r: u8, g: u8, b: u8, a: u8) -> bool
-extern SDL3_LIB fn SDL_SetRenderDrawColorFloat(renderer: *u8, r: f32, g: f32, b: f32, a: f32) -> bool
-extern SDL3_LIB fn SDL_GetRenderDrawColor(renderer: *u8, r: *u8, g: *u8, b: *u8, a: *u8) -> bool
-extern SDL3_LIB fn SDL_GetRenderDrawColorFloat(renderer: *u8, r: *f32, g: *f32, b: *f32, a: *f32) -> bool
-extern SDL3_LIB fn SDL_SetRenderColorScale(renderer: *u8, scale: f32) -> bool
-extern SDL3_LIB fn SDL_GetRenderColorScale(renderer: *u8, scale: *f32) -> bool
-extern SDL3_LIB fn SDL_SetRenderDrawBlendMode(renderer: *u8, blendMode: u32) -> bool
-extern SDL3_LIB fn SDL_GetRenderDrawBlendMode(renderer: *u8, blendMode: *u32) -> bool
-extern SDL3_LIB fn SDL_RenderClear(renderer: *u8) -> bool
-extern SDL3_LIB fn SDL_RenderPoint(renderer: *u8, x: f32, y: f32) -> bool
-extern SDL3_LIB fn SDL_RenderPoints(renderer: *u8, points: *SDL_FPoint, count: i32) -> bool
-extern SDL3_LIB fn SDL_RenderLine(renderer: *u8, x1: f32, y1: f32, x2: f32, y2: f32) -> bool
-extern SDL3_LIB fn SDL_RenderLines(renderer: *u8, points: *SDL_FPoint, count: i32) -> bool
-extern SDL3_LIB fn SDL_RenderRect(renderer: *u8, rect: *SDL_FRect) -> bool
-extern SDL3_LIB fn SDL_RenderRects(renderer: *u8, rects: *SDL_FRect, count: i32) -> bool
-extern SDL3_LIB fn SDL_RenderFillRect(renderer: *u8, rect: *SDL_FRect) -> bool
-extern SDL3_LIB fn SDL_RenderFillRects(renderer: *u8, rects: *SDL_FRect, count: i32) -> bool
-extern SDL3_LIB fn SDL_RenderTexture(renderer: *u8, texture: *SDL_Texture, srcrect: *SDL_FRect, dstrect: *SDL_FRect) -> bool
-extern SDL3_LIB fn SDL_RenderTextureRotated(renderer: *u8, texture: *SDL_Texture, srcrect: *SDL_FRect, dstrect: *SDL_FRect, angle: f64, center: *SDL_FPoint, flip: i32) -> bool
-extern SDL3_LIB fn SDL_RenderTextureAffine(renderer: *u8, texture: *SDL_Texture, srcrect: *SDL_FRect, origin: *SDL_FPoint, right: *SDL_FPoint, down: *SDL_FPoint) -> bool
-extern SDL3_LIB fn SDL_RenderTextureTiled(renderer: *u8, texture: *SDL_Texture, srcrect: *SDL_FRect, scale: f32, dstrect: *SDL_FRect) -> bool
-extern SDL3_LIB fn SDL_RenderTexture9Grid(renderer: *u8, texture: *SDL_Texture, srcrect: *SDL_FRect, left_width: f32, right_width: f32, top_height: f32, bottom_height: f32, scale: f32, dstrect: *SDL_FRect) -> bool
-extern SDL3_LIB fn SDL_RenderTexture9GridTiled(renderer: *u8, texture: *SDL_Texture, srcrect: *SDL_FRect, left_width: f32, right_width: f32, top_height: f32, bottom_height: f32, scale: f32, dstrect: *SDL_FRect, tileScale: f32) -> bool
-extern SDL3_LIB fn SDL_RenderGeometry(renderer: *u8, texture: *SDL_Texture, vertices: *SDL_Vertex, num_vertices: i32, indices: *i32, num_indices: i32) -> bool
-extern SDL3_LIB fn SDL_RenderGeometryRaw(renderer: *u8, texture: *SDL_Texture, xy: *f32, xy_stride: i32, color: *SDL_FColor, color_stride: i32, uv: *f32, uv_stride: i32, num_vertices: i32, indices: *u8, num_indices: i32, size_indices: i32) -> bool
-extern SDL3_LIB fn SDL_SetRenderTextureAddressMode(renderer: *u8, u_mode: i32, v_mode: i32) -> bool
-extern SDL3_LIB fn SDL_GetRenderTextureAddressMode(renderer: *u8, u_mode: *i32, v_mode: *i32) -> bool
-extern SDL3_LIB fn SDL_RenderReadPixels(renderer: *u8, rect: *SDL_Rect) -> *SDL_Surface
-extern SDL3_LIB fn SDL_RenderPresent(renderer: *u8) -> bool
+extern SDL3_LIB fn SDL_SetRenderTarget(renderer: *SDL_Renderer, texture: *SDL_Texture) -> bool
+extern SDL3_LIB fn SDL_GetRenderTarget(renderer: *SDL_Renderer) -> *SDL_Texture
+extern SDL3_LIB fn SDL_SetRenderLogicalPresentation(renderer: *SDL_Renderer, w: i32, h: i32, mode: i32) -> bool
+extern SDL3_LIB fn SDL_GetRenderLogicalPresentation(renderer: *SDL_Renderer, w: *i32, h: *i32, mode: *i32) -> bool
+extern SDL3_LIB fn SDL_GetRenderLogicalPresentationRect(renderer: *SDL_Renderer, rect: *SDL_FRect) -> bool
+extern SDL3_LIB fn SDL_RenderCoordinatesFromWindow(renderer: *SDL_Renderer, window_x: f32, window_y: f32, x: *f32, y: *f32) -> bool
+extern SDL3_LIB fn SDL_RenderCoordinatesToWindow(renderer: *SDL_Renderer, x: f32, y: f32, window_x: *f32, window_y: *f32) -> bool
+extern SDL3_LIB fn SDL_ConvertEventToRenderCoordinates(renderer: *SDL_Renderer, event: *SDL_Event) -> bool
+extern SDL3_LIB fn SDL_SetRenderViewport(renderer: *SDL_Renderer, rect: *SDL_Rect) -> bool
+extern SDL3_LIB fn SDL_GetRenderViewport(renderer: *SDL_Renderer, rect: *SDL_Rect) -> bool
+extern SDL3_LIB fn SDL_RenderViewportSet(renderer: *SDL_Renderer) -> bool
+extern SDL3_LIB fn SDL_GetRenderSafeArea(renderer: *SDL_Renderer, rect: *SDL_Rect) -> bool
+extern SDL3_LIB fn SDL_SetRenderClipRect(renderer: *SDL_Renderer, rect: *SDL_Rect) -> bool
+extern SDL3_LIB fn SDL_GetRenderClipRect(renderer: *SDL_Renderer, rect: *SDL_Rect) -> bool
+extern SDL3_LIB fn SDL_RenderClipEnabled(renderer: *SDL_Renderer) -> bool
+extern SDL3_LIB fn SDL_SetRenderScale(renderer: *SDL_Renderer, scaleX: f32, scaleY: f32) -> bool
+extern SDL3_LIB fn SDL_GetRenderScale(renderer: *SDL_Renderer, scaleX: *f32, scaleY: *f32) -> bool
+extern SDL3_LIB fn SDL_SetRenderDrawColor(renderer: *SDL_Renderer, r: u8, g: u8, b: u8, a: u8) -> bool
+extern SDL3_LIB fn SDL_SetRenderDrawColorFloat(renderer: *SDL_Renderer, r: f32, g: f32, b: f32, a: f32) -> bool
+extern SDL3_LIB fn SDL_GetRenderDrawColor(renderer: *SDL_Renderer, r: *u8, g: *u8, b: *u8, a: *u8) -> bool
+extern SDL3_LIB fn SDL_GetRenderDrawColorFloat(renderer: *SDL_Renderer, r: *f32, g: *f32, b: *f32, a: *f32) -> bool
+extern SDL3_LIB fn SDL_SetRenderColorScale(renderer: *SDL_Renderer, scale: f32) -> bool
+extern SDL3_LIB fn SDL_GetRenderColorScale(renderer: *SDL_Renderer, scale: *f32) -> bool
+extern SDL3_LIB fn SDL_SetRenderDrawBlendMode(renderer: *SDL_Renderer, blendMode: u32) -> bool
+extern SDL3_LIB fn SDL_GetRenderDrawBlendMode(renderer: *SDL_Renderer, blendMode: *u32) -> bool
+extern SDL3_LIB fn SDL_RenderClear(renderer: *SDL_Renderer) -> bool
+extern SDL3_LIB fn SDL_RenderPoint(renderer: *SDL_Renderer, x: f32, y: f32) -> bool
+extern SDL3_LIB fn SDL_RenderPoints(renderer: *SDL_Renderer, points: *SDL_FPoint, count: i32) -> bool
+extern SDL3_LIB fn SDL_RenderLine(renderer: *SDL_Renderer, x1: f32, y1: f32, x2: f32, y2: f32) -> bool
+extern SDL3_LIB fn SDL_RenderLines(renderer: *SDL_Renderer, points: *SDL_FPoint, count: i32) -> bool
+extern SDL3_LIB fn SDL_RenderRect(renderer: *SDL_Renderer, rect: *SDL_FRect) -> bool
+extern SDL3_LIB fn SDL_RenderRects(renderer: *SDL_Renderer, rects: *SDL_FRect, count: i32) -> bool
+extern SDL3_LIB fn SDL_RenderFillRect(renderer: *SDL_Renderer, rect: *SDL_FRect) -> bool
+extern SDL3_LIB fn SDL_RenderFillRects(renderer: *SDL_Renderer, rects: *SDL_FRect, count: i32) -> bool
+extern SDL3_LIB fn SDL_RenderTexture(renderer: *SDL_Renderer, texture: *SDL_Texture, srcrect: *SDL_FRect, dstrect: *SDL_FRect) -> bool
+extern SDL3_LIB fn SDL_RenderTextureRotated(renderer: *SDL_Renderer, texture: *SDL_Texture, srcrect: *SDL_FRect, dstrect: *SDL_FRect, angle: f64, center: *SDL_FPoint, flip: i32) -> bool
+extern SDL3_LIB fn SDL_RenderTextureAffine(renderer: *SDL_Renderer, texture: *SDL_Texture, srcrect: *SDL_FRect, origin: *SDL_FPoint, right: *SDL_FPoint, down: *SDL_FPoint) -> bool
+extern SDL3_LIB fn SDL_RenderTextureTiled(renderer: *SDL_Renderer, texture: *SDL_Texture, srcrect: *SDL_FRect, scale: f32, dstrect: *SDL_FRect) -> bool
+extern SDL3_LIB fn SDL_RenderTexture9Grid(renderer: *SDL_Renderer, texture: *SDL_Texture, srcrect: *SDL_FRect, left_width: f32, right_width: f32, top_height: f32, bottom_height: f32, scale: f32, dstrect: *SDL_FRect) -> bool
+extern SDL3_LIB fn SDL_RenderTexture9GridTiled(renderer: *SDL_Renderer, texture: *SDL_Texture, srcrect: *SDL_FRect, left_width: f32, right_width: f32, top_height: f32, bottom_height: f32, scale: f32, dstrect: *SDL_FRect, tileScale: f32) -> bool
+extern SDL3_LIB fn SDL_RenderGeometry(renderer: *SDL_Renderer, texture: *SDL_Texture, vertices: *SDL_Vertex, num_vertices: i32, indices: *i32, num_indices: i32) -> bool
+extern SDL3_LIB fn SDL_RenderGeometryRaw(renderer: *SDL_Renderer, texture: *SDL_Texture, xy: *f32, xy_stride: i32, color: *SDL_FColor, color_stride: i32, uv: *f32, uv_stride: i32, num_vertices: i32, indices: *u8, num_indices: i32, size_indices: i32) -> bool
+extern SDL3_LIB fn SDL_SetRenderTextureAddressMode(renderer: *SDL_Renderer, u_mode: i32, v_mode: i32) -> bool
+extern SDL3_LIB fn SDL_GetRenderTextureAddressMode(renderer: *SDL_Renderer, u_mode: *i32, v_mode: *i32) -> bool
+extern SDL3_LIB fn SDL_RenderReadPixels(renderer: *SDL_Renderer, rect: *SDL_Rect) -> *SDL_Surface
+extern SDL3_LIB fn SDL_RenderPresent(renderer: *SDL_Renderer) -> bool
 extern SDL3_LIB fn SDL_DestroyTexture(texture: *SDL_Texture)
-extern SDL3_LIB fn SDL_DestroyRenderer(renderer: *u8)
-extern SDL3_LIB fn SDL_FlushRenderer(renderer: *u8) -> bool
-extern SDL3_LIB fn SDL_GetRenderMetalLayer(renderer: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetRenderMetalCommandEncoder(renderer: *u8) -> *u8
-extern SDL3_LIB fn SDL_AddVulkanRenderSemaphores(renderer: *u8, wait_stage_mask: u32, wait_semaphore: i64, signal_semaphore: i64) -> bool
-extern SDL3_LIB fn SDL_SetRenderVSync(renderer: *u8, vsync: i32) -> bool
-extern SDL3_LIB fn SDL_GetRenderVSync(renderer: *u8, vsync: *i32) -> bool
-extern SDL3_LIB fn SDL_RenderDebugText(renderer: *u8, x: f32, y: f32, str: *u8) -> bool
-extern SDL3_LIB fn SDL_RenderDebugTextFormat(renderer: *u8, x: f32, y: f32, fmt: *u8, ...) -> bool
-extern SDL3_LIB fn SDL_SetDefaultTextureScaleMode(renderer: *u8, scale_mode: i32) -> bool
-extern SDL3_LIB fn SDL_GetDefaultTextureScaleMode(renderer: *u8, scale_mode: *i32) -> bool
+extern SDL3_LIB fn SDL_DestroyRenderer(renderer: *SDL_Renderer)
+extern SDL3_LIB fn SDL_FlushRenderer(renderer: *SDL_Renderer) -> bool
+extern SDL3_LIB fn SDL_GetRenderMetalLayer(renderer: *SDL_Renderer) -> *u8
+extern SDL3_LIB fn SDL_GetRenderMetalCommandEncoder(renderer: *SDL_Renderer) -> *u8
+extern SDL3_LIB fn SDL_AddVulkanRenderSemaphores(renderer: *SDL_Renderer, wait_stage_mask: u32, wait_semaphore: i64, signal_semaphore: i64) -> bool
+extern SDL3_LIB fn SDL_SetRenderVSync(renderer: *SDL_Renderer, vsync: i32) -> bool
+extern SDL3_LIB fn SDL_GetRenderVSync(renderer: *SDL_Renderer, vsync: *i32) -> bool
+extern SDL3_LIB fn SDL_RenderDebugText(renderer: *SDL_Renderer, x: f32, y: f32, str: *u8) -> bool
+extern SDL3_LIB fn SDL_RenderDebugTextFormat(renderer: *SDL_Renderer, x: f32, y: f32, fmt: *u8, ...) -> bool
+extern SDL3_LIB fn SDL_SetDefaultTextureScaleMode(renderer: *SDL_Renderer, scale_mode: i32) -> bool
+extern SDL3_LIB fn SDL_GetDefaultTextureScaleMode(renderer: *SDL_Renderer, scale_mode: *i32) -> bool
 
 struct SDL_GPURenderStateCreateInfo {
-    fragment_shader: *u8
+    fragment_shader: *SDL_GPUShader
     num_sampler_bindings: i32
     sampler_bindings: *SDL_GPUTextureSamplerBinding
     num_storage_textures: i32
-    storage_textures: **u8
+    storage_textures: **SDL_GPUTexture
     num_storage_buffers: i32
-    storage_buffers: **u8
+    storage_buffers: **SDL_GPUBuffer
     props: u32
 }
-extern SDL3_LIB fn SDL_CreateGPURenderState(renderer: *u8, createinfo: *SDL_GPURenderStateCreateInfo) -> *u8
-extern SDL3_LIB fn SDL_SetGPURenderStateFragmentUniforms(state: *u8, slot_index: u32, data: *u8, length: u32) -> bool
-extern SDL3_LIB fn SDL_SetGPURenderState(renderer: *u8, state: *u8) -> bool
-extern SDL3_LIB fn SDL_DestroyGPURenderState(state: *u8)
+extern SDL3_LIB fn SDL_CreateGPURenderState(renderer: *SDL_Renderer, createinfo: *SDL_GPURenderStateCreateInfo) -> *SDL_GPURenderState
+extern SDL3_LIB fn SDL_SetGPURenderStateFragmentUniforms(state: *SDL_GPURenderState, slot_index: u32, data: *u8, length: u32) -> bool
+extern SDL3_LIB fn SDL_SetGPURenderState(renderer: *SDL_Renderer, state: *SDL_GPURenderState) -> bool
+extern SDL3_LIB fn SDL_DestroyGPURenderState(state: *SDL_GPURenderState)
 
 struct SDL_StorageInterface {
     version: u32
@@ -4941,23 +4989,23 @@ struct SDL_StorageInterface {
 }
 
 // SDL_storage.h
-extern SDL3_LIB fn SDL_OpenTitleStorage(override: *u8, props: u32) -> *u8
-extern SDL3_LIB fn SDL_OpenUserStorage(org: *u8, app: *u8, props: u32) -> *u8
-extern SDL3_LIB fn SDL_OpenFileStorage(path: *u8) -> *u8
-extern SDL3_LIB fn SDL_OpenStorage(iface: *SDL_StorageInterface, userdata: *u8) -> *u8
-extern SDL3_LIB fn SDL_CloseStorage(storage: *u8) -> bool
-extern SDL3_LIB fn SDL_StorageReady(storage: *u8) -> bool
-extern SDL3_LIB fn SDL_GetStorageFileSize(storage: *u8, path: *u8, length: *u64) -> bool
-extern SDL3_LIB fn SDL_ReadStorageFile(storage: *u8, path: *u8, destination: *u8, length: u64) -> bool
-extern SDL3_LIB fn SDL_WriteStorageFile(storage: *u8, path: *u8, source: *u8, length: u64) -> bool
-extern SDL3_LIB fn SDL_CreateStorageDirectory(storage: *u8, path: *u8) -> bool
-extern SDL3_LIB fn SDL_EnumerateStorageDirectory(storage: *u8, path: *u8, callback: fn(*u8, *u8, *u8) -> i32, userdata: *u8) -> bool
-extern SDL3_LIB fn SDL_RemoveStoragePath(storage: *u8, path: *u8) -> bool
-extern SDL3_LIB fn SDL_RenameStoragePath(storage: *u8, oldpath: *u8, newpath: *u8) -> bool
-extern SDL3_LIB fn SDL_CopyStorageFile(storage: *u8, oldpath: *u8, newpath: *u8) -> bool
-extern SDL3_LIB fn SDL_GetStoragePathInfo(storage: *u8, path: *u8, info: *SDL_PathInfo) -> bool
-extern SDL3_LIB fn SDL_GetStorageSpaceRemaining(storage: *u8) -> u64
-extern SDL3_LIB fn SDL_GlobStorageDirectory(storage: *u8, path: *u8, pattern: *u8, flags: u32, count: *i32) -> **u8
+extern SDL3_LIB fn SDL_OpenTitleStorage(override: *u8, props: u32) -> *SDL_Storage
+extern SDL3_LIB fn SDL_OpenUserStorage(org: *u8, app: *u8, props: u32) -> *SDL_Storage
+extern SDL3_LIB fn SDL_OpenFileStorage(path: *u8) -> *SDL_Storage
+extern SDL3_LIB fn SDL_OpenStorage(iface: *SDL_StorageInterface, userdata: *u8) -> *SDL_Storage
+extern SDL3_LIB fn SDL_CloseStorage(storage: *SDL_Storage) -> bool
+extern SDL3_LIB fn SDL_StorageReady(storage: *SDL_Storage) -> bool
+extern SDL3_LIB fn SDL_GetStorageFileSize(storage: *SDL_Storage, path: *u8, length: *u64) -> bool
+extern SDL3_LIB fn SDL_ReadStorageFile(storage: *SDL_Storage, path: *u8, destination: *u8, length: u64) -> bool
+extern SDL3_LIB fn SDL_WriteStorageFile(storage: *SDL_Storage, path: *u8, source: *u8, length: u64) -> bool
+extern SDL3_LIB fn SDL_CreateStorageDirectory(storage: *SDL_Storage, path: *u8) -> bool
+extern SDL3_LIB fn SDL_EnumerateStorageDirectory(storage: *SDL_Storage, path: *u8, callback: fn(*u8, *u8, *u8) -> i32, userdata: *u8) -> bool
+extern SDL3_LIB fn SDL_RemoveStoragePath(storage: *SDL_Storage, path: *u8) -> bool
+extern SDL3_LIB fn SDL_RenameStoragePath(storage: *SDL_Storage, oldpath: *u8, newpath: *u8) -> bool
+extern SDL3_LIB fn SDL_CopyStorageFile(storage: *SDL_Storage, oldpath: *u8, newpath: *u8) -> bool
+extern SDL3_LIB fn SDL_GetStoragePathInfo(storage: *SDL_Storage, path: *u8, info: *SDL_PathInfo) -> bool
+extern SDL3_LIB fn SDL_GetStorageSpaceRemaining(storage: *SDL_Storage) -> u64
+extern SDL3_LIB fn SDL_GlobStorageDirectory(storage: *SDL_Storage, path: *u8, pattern: *u8, flags: u32, count: *i32) -> **u8
 
 // SDL_system.h
 when TARGET_OS == Linux {
@@ -5031,28 +5079,28 @@ extern SDL3_LIB fn SDL_AddTimerNS(interval: u64, callback: fn(*u8, u32, u64) -> 
 extern SDL3_LIB fn SDL_RemoveTimer(id: u32) -> bool
 
 // SDL_tray.h
-extern SDL3_LIB fn SDL_CreateTray(icon: *SDL_Surface, tooltip: *u8) -> *u8
-extern SDL3_LIB fn SDL_SetTrayIcon(tray: *u8, icon: *SDL_Surface)
-extern SDL3_LIB fn SDL_SetTrayTooltip(tray: *u8, tooltip: *u8)
-extern SDL3_LIB fn SDL_CreateTrayMenu(tray: *u8) -> *u8
-extern SDL3_LIB fn SDL_CreateTraySubmenu(entry: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetTrayMenu(tray: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetTraySubmenu(entry: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetTrayEntries(menu: *u8, count: *i32) -> **u8
-extern SDL3_LIB fn SDL_RemoveTrayEntry(entry: *u8)
-extern SDL3_LIB fn SDL_InsertTrayEntryAt(menu: *u8, pos: i32, label: *u8, flags: u32) -> *u8
-extern SDL3_LIB fn SDL_SetTrayEntryLabel(entry: *u8, label: *u8)
-extern SDL3_LIB fn SDL_GetTrayEntryLabel(entry: *u8) -> *u8
-extern SDL3_LIB fn SDL_SetTrayEntryChecked(entry: *u8, checked: bool)
-extern SDL3_LIB fn SDL_GetTrayEntryChecked(entry: *u8) -> bool
-extern SDL3_LIB fn SDL_SetTrayEntryEnabled(entry: *u8, enabled: bool)
-extern SDL3_LIB fn SDL_GetTrayEntryEnabled(entry: *u8) -> bool
-extern SDL3_LIB fn SDL_SetTrayEntryCallback(entry: *u8, callback: fn(*u8, *u8), userdata: *u8)
-extern SDL3_LIB fn SDL_ClickTrayEntry(entry: *u8)
-extern SDL3_LIB fn SDL_DestroyTray(tray: *u8)
-extern SDL3_LIB fn SDL_GetTrayEntryParent(entry: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetTrayMenuParentEntry(menu: *u8) -> *u8
-extern SDL3_LIB fn SDL_GetTrayMenuParentTray(menu: *u8) -> *u8
+extern SDL3_LIB fn SDL_CreateTray(icon: *SDL_Surface, tooltip: *u8) -> *SDL_Tray
+extern SDL3_LIB fn SDL_SetTrayIcon(tray: *SDL_Tray, icon: *SDL_Surface)
+extern SDL3_LIB fn SDL_SetTrayTooltip(tray: *SDL_Tray, tooltip: *u8)
+extern SDL3_LIB fn SDL_CreateTrayMenu(tray: *SDL_Tray) -> *SDL_TrayMenu
+extern SDL3_LIB fn SDL_CreateTraySubmenu(entry: *SDL_TrayEntry) -> *SDL_TrayMenu
+extern SDL3_LIB fn SDL_GetTrayMenu(tray: *SDL_Tray) -> *SDL_TrayMenu
+extern SDL3_LIB fn SDL_GetTraySubmenu(entry: *SDL_TrayEntry) -> *SDL_TrayMenu
+extern SDL3_LIB fn SDL_GetTrayEntries(menu: *SDL_TrayMenu, count: *i32) -> **SDL_TrayEntry
+extern SDL3_LIB fn SDL_RemoveTrayEntry(entry: *SDL_TrayEntry)
+extern SDL3_LIB fn SDL_InsertTrayEntryAt(menu: *SDL_TrayMenu, pos: i32, label: *u8, flags: u32) -> *SDL_TrayEntry
+extern SDL3_LIB fn SDL_SetTrayEntryLabel(entry: *SDL_TrayEntry, label: *u8)
+extern SDL3_LIB fn SDL_GetTrayEntryLabel(entry: *SDL_TrayEntry) -> *u8
+extern SDL3_LIB fn SDL_SetTrayEntryChecked(entry: *SDL_TrayEntry, checked: bool)
+extern SDL3_LIB fn SDL_GetTrayEntryChecked(entry: *SDL_TrayEntry) -> bool
+extern SDL3_LIB fn SDL_SetTrayEntryEnabled(entry: *SDL_TrayEntry, enabled: bool)
+extern SDL3_LIB fn SDL_GetTrayEntryEnabled(entry: *SDL_TrayEntry) -> bool
+extern SDL3_LIB fn SDL_SetTrayEntryCallback(entry: *SDL_TrayEntry, callback: fn(*u8, *SDL_TrayEntry), userdata: *u8)
+extern SDL3_LIB fn SDL_ClickTrayEntry(entry: *SDL_TrayEntry)
+extern SDL3_LIB fn SDL_DestroyTray(tray: *SDL_Tray)
+extern SDL3_LIB fn SDL_GetTrayEntryParent(entry: *SDL_TrayEntry) -> *SDL_TrayMenu
+extern SDL3_LIB fn SDL_GetTrayMenuParentEntry(menu: *SDL_TrayMenu) -> *SDL_TrayEntry
+extern SDL3_LIB fn SDL_GetTrayMenuParentTray(menu: *SDL_TrayMenu) -> *SDL_Tray
 extern SDL3_LIB fn SDL_UpdateTrays()
 
 // SDL_version.h
@@ -5070,7 +5118,7 @@ extern SDL3_LIB fn SDL_Vulkan_LoadLibrary(path: *u8) -> bool
 extern SDL3_LIB fn SDL_Vulkan_GetVkGetInstanceProcAddr() -> *u8
 extern SDL3_LIB fn SDL_Vulkan_UnloadLibrary()
 extern SDL3_LIB fn SDL_Vulkan_GetInstanceExtensions(count: *u32) -> **u8
-extern SDL3_LIB fn SDL_Vulkan_CreateSurface(window: *u8, instance: *u8, allocator: *u8, surface: *u64) -> bool
+extern SDL3_LIB fn SDL_Vulkan_CreateSurface(window: *SDL_Window, instance: *u8, allocator: *u8, surface: *u64) -> bool
 extern SDL3_LIB fn SDL_Vulkan_DestroySurface(instance: *u8, surface: u64, allocator: *u8)
 extern SDL3_LIB fn SDL_Vulkan_GetPresentationSupport(instance: *u8, physicalDevice: *u8, queueFamilyIndex: u32) -> bool
 
@@ -5089,9 +5137,9 @@ fn SDL_BUTTON_MASK(button: u8) -> u32 {
 fn SDL_AUDIO_BITSIZE(format: i32) -> i32 { return format & 255 }
 fn SDL_AUDIO_BYTESIZE(format: i32) -> i32 { return SDL_AUDIO_BITSIZE(format) / 8 }
 fn SDL_AUDIO_FRAMESIZE(spec: *SDL_AudioSpec) -> i32 { return SDL_AUDIO_BYTESIZE(spec.format) * spec.channels }
-fn SDL_CreateThread(entry: fn(*u8) -> i32, name: *u8, data: *u8) -> *u8 {
+fn SDL_CreateThread(entry: fn(*u8) -> i32, name: *u8, data: *u8) -> *SDL_Thread {
     return SDL_CreateThreadRuntime(entry, name, data, nil, nil)
 }
-fn SDL_CreateThreadWithProperties(props: u32) -> *u8 {
+fn SDL_CreateThreadWithProperties(props: u32) -> *SDL_Thread {
     return SDL_CreateThreadWithPropertiesRuntime(props, nil, nil)
 }

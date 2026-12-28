@@ -6,8 +6,8 @@ fn main() -> i64 {
     SDL_SetMainReady()
     if !SDL_Init(SDL_INIT_VIDEO) { print(sdl_error()); return 1 }
     defer { SDL_Quit() }
-    window: *u8
-    renderer: *u8
+    window: *SDL_Window
+    renderer: *SDL_Renderer
     flags := SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
     if !SDL_CreateWindowAndRenderer(ptr("Marvin / SDL3"), 960, 540, flags, &window, &renderer) {
         print(sdl_error())

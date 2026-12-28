@@ -45,11 +45,35 @@ def enum_type(name):
     return 'u32' if name == 'SDL_EventType' else 'i32'
 
 
+# These public SDL names already include a pointer in C. Use their public
+# spelling for the Marvin marker type, including in nested callback types.
+POINTER_HANDLES = {'SDL_GLContext', 'SDL_iconv_t', 'SDL_MetalView',
+                   'SDL_EGLDisplay', 'SDL_EGLConfig', 'SDL_EGLSurface'}
+
+
+def opaque_handles(decls):
+    # SDL_Texture and SDL_Surface have both a forward declaration and a
+    # definition. Their public fields must remain visible.
+    names = set()
+    for d in decls:
+        if d.kind != K.TYPEDEF_DECL or not d.spelling.startswith('SDL_'):
+            continue
+        c = d.type.get_canonical()
+        if d.spelling in POINTER_HANDLES:
+            assert c.kind == T.POINTER
+            names.add(d.spelling)
+        elif c.kind == T.RECORD and c.get_size() < 0:
+            names.add(c.get_declaration().spelling)
+    return sorted(names)
+
+
 def marv(t, windows=False):
     name = t.spelling.removeprefix('const ')
     if name == 'VkSurfaceKHR':
         return 'u64'
-    if name in ('SDL_FunctionPointer', 'SDL_GLContext', 'SDL_MetalView'):
+    if name in POINTER_HANDLES:
+        return '*' + name
+    if name == 'SDL_FunctionPointer':
         return '*u8'
     if windows and name in ('long', 'unsigned long', 'wchar_t'):
         return {'long': 'i32', 'unsigned long': 'u32', 'wchar_t': 'u16'}[name]
@@ -57,11 +81,15 @@ def marv(t, windows=False):
         inner = t.get_pointee()
         canon = inner.get_canonical()
         if canon.kind == T.FUNCTIONPROTO:
-            params = ', '.join(marv(a) for a in canon.argument_types())
-            result = marv(canon.get_result())
+            # Canonical function types erase typedefs such as SDL_EGLDisplay.
+            proto = inner if inner.kind == T.FUNCTIONPROTO else canon
+            params = ', '.join(marv(a, windows) for a in proto.argument_types())
+            result = marv(proto.get_result(), windows)
             return 'fn(' + params + ')' + (' -> ' + result if result else '')
         if canon.kind == T.RECORD and canon.get_size() < 0:
-            return '*u8'
+            tag = canon.get_declaration().spelling
+            # Foreign records (notably Vulkan) keep their existing std.vk ABI.
+            return '*' + tag if tag.startswith('SDL_') else '*u8'
         return '*' + (marv(inner, windows) or 'u8')
     if t.kind == T.INCOMPLETEARRAY:
         return "*" + marv(t.element_type, windows)
@@ -76,6 +104,8 @@ def marv(t, windows=False):
             return '[3]i32'
         return c.get_declaration().spelling
     if c.kind == T.POINTER:
+        if t.kind == T.TYPEDEF and c.get_pointee().kind == T.FUNCTIONPROTO:
+            return marv(t.get_declaration().underlying_typedef_type, windows)
         return marv(c, windows)
     return SCALAR[c.spelling.removeprefix('const ').removeprefix('volatile ')]
 
@@ -167,6 +197,10 @@ def generate(decls):
     priv const SDL3_LIB = "libSDL3.so.0"
 }'''
     yield ''
+    yield '// Opaque SDL handles. Only use pointers returned by SDL.'
+    for name in opaque_handles(decls):
+        yield f'struct {name} {{}}'
+    yield ''
     yield from macro_constants()
     previous = ''
     for d in decls:
@@ -214,10 +248,10 @@ fn SDL_BUTTON_MASK(button: u8) -> u32 {
 fn SDL_AUDIO_BITSIZE(format: i32) -> i32 { return format & 255 }
 fn SDL_AUDIO_BYTESIZE(format: i32) -> i32 { return SDL_AUDIO_BITSIZE(format) / 8 }
 fn SDL_AUDIO_FRAMESIZE(spec: *SDL_AudioSpec) -> i32 { return SDL_AUDIO_BYTESIZE(spec.format) * spec.channels }
-fn SDL_CreateThread(entry: fn(*u8) -> i32, name: *u8, data: *u8) -> *u8 {
+fn SDL_CreateThread(entry: fn(*u8) -> i32, name: *u8, data: *u8) -> *SDL_Thread {
     return SDL_CreateThreadRuntime(entry, name, data, nil, nil)
 }
-fn SDL_CreateThreadWithProperties(props: u32) -> *u8 {
+fn SDL_CreateThreadWithProperties(props: u32) -> *SDL_Thread {
     return SDL_CreateThreadWithPropertiesRuntime(props, nil, nil)
 }'''
 

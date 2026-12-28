@@ -8,6 +8,12 @@ can break a program is listed under **Breaking**. A patch version never breaks o
 
 ## [Unreleased]
 
+### Breaking
+- `std.sdl3` now uses distinct pointer types for opaque SDL handles. Replace explicit
+  `*u8` handle declarations with types such as `*SDL_Window` and `*SDL_Renderer`,
+  including in callbacks and output parameters. Generic user data stays `*u8`.
+  See the [migration examples](docs/std/sdl3.md#migrating-from-080).
+
 ## [0.8.0] - 2026-12-27
 
 ### Added

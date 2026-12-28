@@ -1,0 +1,7 @@
+argument `renderer` of `SDL_RenderClear`: expected *SDL_Renderer, found *SDL_Window
+argument `window` of `SDL_DestroyWindow`: expected *SDL_Window, found *SDL_Renderer
+argument `window` of `SDL_CreateWindowAndRenderer`: expected **SDL_Window, found **SDL_Renderer
+argument `renderer` of `SDL_CreateWindowAndRenderer`: expected **SDL_Renderer, found **SDL_Window
+argument `texture` of `SDL_ReleaseGPUTexture`: expected *SDL_GPUTexture, found *SDL_GPUBuffer
+argument `callback` of `SDL_SetAudioStreamGetCallback`: expected fn(*u8, *SDL_AudioStream, i32, i32), found fn(*u8, *SDL_IOStream, i32, i32)
+argument `renderer` of `SDL_DestroyRenderer`: expected *SDL_Renderer, found *u8

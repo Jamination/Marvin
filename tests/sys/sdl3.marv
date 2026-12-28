@@ -6,6 +6,10 @@ fn observe(data: *u8, event: *SDL_Event) -> bool {
     return true
 }
 
+fn observe_audio(data: *u8, stream: *SDL_AudioStream, added: i32, total: i32) {
+    *cast[**SDL_AudioStream](data) = stream
+}
+
 fn main() {
     SDL_SetMainReady()
     assert (SDL_VERSIONNUM_MAJOR(SDL_GetVersion()) == 3)
@@ -53,6 +57,11 @@ fn main() {
     assert (SDL_GetWindowFlags(window) & SDL_WINDOW_HIDDEN != 0)
     assert (SDL_GetWindowFromID(SDL_GetWindowID(window)) == window)
 
+    count: i32
+    windows: **SDL_Window = SDL_GetWindows(&count)
+    assert (windows != nil && count == 1 && *windows == window)
+    SDL_free(cast[*u8](windows))
+
     observed: i32
     code := SDL_RegisterEvents(1)
     assert (code >= SDL_EVENT_USER)
@@ -88,9 +97,13 @@ fn main() {
     stream := SDL_CreateAudioStream(&spec, &spec)
     assert stream != nil, sdl_error()
     defer { SDL_DestroyAudioStream(stream) }
+    seen: *SDL_AudioStream
+    assert (SDL_SetAudioStreamPutCallback(stream, observe_audio, cast[*u8](&seen)))
     data := [4]i16{0, -12, 32767, -32768}
     result: [4]i16
     assert (SDL_PutAudioStreamData(stream, cast[*u8](ptr(data)), 8) && SDL_FlushAudioStream(stream))
+    assert (seen == stream)
+    assert (SDL_SetAudioStreamPutCallback(stream, nil, nil))
     assert (SDL_GetAudioStreamData(stream, cast[*u8](ptr(result)), 8) == 8)
     for i in 0..4 { assert (result[i] == data[i]) }
 

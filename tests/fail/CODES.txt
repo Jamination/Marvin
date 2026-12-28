@@ -451,6 +451,13 @@ rgba8.marv 5:16 E0503
 rgba8.marv 8:25 E0403
 same_name_types.marv 7:13 E0503
 same_name_types.marv 9:21 E0503
+sdl3_handles.marv 12:21 E0503
+sdl3_handles.marv 13:23 E0503
+sdl3_handles.marv 14:57 E0503
+sdl3_handles.marv 14:68 E0503
+sdl3_handles.marv 15:35 E0503
+sdl3_handles.marv 16:43 E0503
+sdl3_handles.marv 17:28 E0503
 statements_one_line.marv 4:40 E0203
 statements_one_line.marv 7:25 E0203
 statements_one_line.marv 10:24 E0203

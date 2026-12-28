@@ -1,0 +1,18 @@
+// SDL handles are distinct even though each C pointer has the same size.
+use std.sdl3
+
+fn wrong_stream(data: *u8, stream: *SDL_IOStream, more: i32, total: i32) {}
+
+fn main() {
+    window: *SDL_Window
+    renderer: *SDL_Renderer
+    buffer: *SDL_GPUBuffer
+    device: *SDL_GPUDevice
+    stream: *SDL_AudioStream
+    SDL_RenderClear(window)
+    SDL_DestroyWindow(renderer)
+    SDL_CreateWindowAndRenderer(ptr("test"), 64, 64, 0, &renderer, &window)
+    SDL_ReleaseGPUTexture(device, buffer)
+    SDL_SetAudioStreamGetCallback(stream, wrong_stream, nil)
+    SDL_DestroyRenderer(ptr("bytes"))
+}

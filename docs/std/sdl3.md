@@ -66,10 +66,15 @@ the current thread's error text.
 
 ## C types and lifetimes
 
-- Opaque handles such as windows, renderers and devices are `*u8`. Public
-  structs keep their names and field order. For example, `SDL_Surface` and
-  `SDL_Texture` have typed pointers. A Marvin keyword in a parameter or
-  field name receives a trailing underscore.
+- Each opaque SDL handle has its own pointer type, such as `*SDL_Window`,
+  `*SDL_Renderer`, `*SDL_AudioStream` or `*SDL_GPUDevice`. The empty struct
+  declarations supply type names only. Always get the actual objects from
+  SDL and release them according to SDL's ownership rules. Public structs
+  such as `SDL_Surface` and `SDL_Texture` keep their fields. A Marvin keyword
+  in a parameter or field name receives a trailing underscore.
+- Pointer typedefs such as C's `SDL_GLContext` and `SDL_MetalView` are
+  `*SDL_GLContext` and `*SDL_MetalView` in Marvin. Raw buffers, user data,
+  C strings and untyped procedure addresses still use `*u8`.
 - `int` is `i32`, `size_t` is `u64`, and C booleans are `bool`. Enums use
   `i32` except event types, which use `u32` to match the event discriminant.
   Window flags use `u64`, init flags and keycodes use `u32`, and keyboard
@@ -92,6 +97,41 @@ the current thread's error text.
 - `SDL_Vulkan_CreateSurface` uses the same instance and surface types as
   [std.vk](vk.md). SDL_GPU and [std.gpu](gpu.md) manage separate resources.
   A handle created with one API must be released through that API.
+
+## Migrating from 0.8.0
+
+If you let Marvin infer the type of a handle, the same code usually works.
+Replace explicit `*u8` annotations on handles, including struct fields and
+callback parameters, with the matching SDL pointer type. For example,
+`SDL_CreateWindowAndRenderer` writes through two distinct output pointers.
+
+```marvin
+window: *SDL_Window
+renderer: *SDL_Renderer
+if !SDL_CreateWindowAndRenderer(ptr("Hello"), 800, 600, SDL_WINDOW_RESIZABLE, &window, &renderer) {
+    print(sdl_error())
+    return 1
+}
+```
+
+The application callbacks use a generic state pointer because the application
+chooses its contents. If the renderer is your entire state, store it with
+`*state = cast[*u8](renderer)` in the init callback. Cast it back on entry
+to the frame and shutdown callbacks. Check for `nil` during shutdown because
+initialization may have failed.
+
+```marvin
+fn app_iterate(state: *u8) -> i32 {
+    renderer := cast[*SDL_Renderer](state)
+    SDL_SetRenderDrawColor(renderer, 40, 90, 180, 255)
+    SDL_RenderClear(renderer)
+    SDL_RenderPresent(renderer)
+    return SDL_APP_CONTINUE
+}
+```
+
+Similarly, `SDL_GetWindows(&count)` returns a `**SDL_Window`. Free the array
+with `SDL_free(cast[*u8](windows))`. The windows themselves remain alive.
 
 ## Scope and regeneration
 
