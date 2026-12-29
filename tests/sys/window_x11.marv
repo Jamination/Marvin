@@ -3,6 +3,26 @@
 // presents frames, polls events and closes again.
 use std.window
 
+extern "libX11.so.6" fn XGetImage(d: *XDisplay, id: u64, x: i32, y: i32, width: u32, height: u32, mask: u64, format: i32) -> *XImage
+extern "libX11.so.6" fn XGetPixel(image: *XImage, x: i32, y: i32) -> u64
+extern "libX11.so.6" fn XDestroyImage(image: *XImage) -> i32
+
+fn check_native(w: *Window) {
+    pixels := [4]u32{0xff0000ff, 0xff00ff00, 0xffff0000, 0x00ffffff}
+    rgba := cast[[]u8](pixels[..])
+    assert (!w.prepare_native(0, 1) && !w.prepare_native(32768, 1))
+    assert (!w.present_native(rgba[..15], 2, 2))
+    if !w.prepare_native(2, 2) { return } // optional XRender
+    // Redraw after changing source size, then switch to software in the main loop.
+    if !w.present_native(rgba, 4, 1) || !w.present_native(rgba, 2, 2) { panic("native presentation failed") }
+    image := XGetImage(w.x11_display(), w.x11_window(), 0, 0, 320, 240, 0xffffffff, 2)
+    assert (image != nil)
+    defer { XDestroyImage(image) }
+    assert (XGetPixel(image, 20, 60) == 0 && XGetPixel(image, 300, 60) == 0)
+    assert (XGetPixel(image, 80, 60) == 0xff0000 && XGetPixel(image, 240, 60) == 0x00ff00)
+    assert (XGetPixel(image, 80, 180) == 0x0000ff && XGetPixel(image, 240, 180) == 0xffffff)
+}
+
 fn main() {
     display := from_cstr(getenv(ptr("MARVIN_TEST_DISPLAY")))
     if len(display) == 0 {
@@ -23,6 +43,7 @@ fn main() {
         fb[i * 4 + 2] = 128
         fb[i * 4 + 3] = 255
     }
+    check_native(w)
     presented := 0
     for frame in 0..30 {
         w.poll()
@@ -51,7 +72,9 @@ fn main() {
     }
     width, height = w.size()
     print("presented:", presented, "size ok:", width > 0 && height > 0, "closing:", w.should_close(), "dropped:", w.events.dropped)
+    w.present_native(fb, 64, 48)
     w.close()
+    assert (!w.present_native(fb, 64, 48))
     print(w.should_close(), w.x11_display() == nil, w.present(fb, 64, 48))
     w.poll()
     w.close()

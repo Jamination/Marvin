@@ -231,6 +231,7 @@ extern "libX11.so.6" fn XFreeGC(dpy: *XDisplay, gc: *XGC) -> i32
 extern "libX11.so.6" fn XCreateImage(dpy: *XDisplay, visual: *XVisual, depth: u32, format: i32, offset: i32, data: *u8, w: u32, h: u32, bitmap_pad: i32, bytes_per_line: i32) -> *XImage
 extern "libX11.so.6" fn XPutImage(dpy: *XDisplay, drawable: u64, gc: *XGC, image: *XImage, src_x: i32, src_y: i32, dst_x: i32, dst_y: i32, w: u32, h: u32) -> i32
 extern "libX11.so.6" fn XCreateBitmapFromData(dpy: *XDisplay, drawable: u64, data: *u8, w: u32, h: u32) -> u64
+extern "libX11.so.6" fn XCreatePixmap(dpy: *XDisplay, drawable: u64, width: u32, height: u32, depth: u32) -> u64
 extern "libX11.so.6" fn XFreePixmap(dpy: *XDisplay, pixmap: u64) -> i32
 extern "libX11.so.6" fn XCreatePixmapCursor(dpy: *XDisplay, source: u64, mask: u64, fg: *XColor, bg: *XColor, x: u32, y: u32) -> u64
 extern "libX11.so.6" fn XDefineCursor(dpy: *XDisplay, win: u64, cursor: u64) -> i32

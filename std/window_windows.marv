@@ -245,6 +245,7 @@ struct WindowOs {
     fake_ctrl: bool              // the left Ctrl that Windows sends with AltGr is held
     print_down: bool             // a key-down of Print Screen was seen (usually only key-up comes)
     shift_held: [2]bool          // left / right Shift went down
+    frame_timer: bool
     dib: *void                     // window-sized conversion buffer of `present` (process heap)
     dib_w: i64
     dib_h: i64
@@ -1155,6 +1156,50 @@ priv fn w32_free_dib(w: *Window) {
     }
 }
 
+priv extern "winmm.dll" fn timeBeginPeriod(ms: u32) -> u32
+priv extern "winmm.dll" fn timeEndPeriod(ms: u32) -> u32
+priv extern "gdi32.dll" fn PatBlt(dc: *u8, x: i32, y: i32, width: i32, height: i32, op: u32) -> i32
+
+fn __window_frame_timer(w: *Window) {
+    if w.os.hwnd != nil && !w.os.frame_timer { w.os.frame_timer = timeBeginPeriod(1) == 0 }
+}
+
+priv fn w32_dib(w: *Window, width: i64, height: i64) -> bool {
+    o := &w.os
+    if o.dib == nil || o.dib_w != width || o.dib_h != height {
+        w32_free_dib(w)
+        o.dib = HeapAlloc(GetProcessHeap(), 0, u64(width * height * 4))
+        if o.dib == nil {
+            return false
+        }
+        o.dib_w = width
+        o.dib_h = height
+    }
+    true
+}
+
+fn __window_native_prepare(w: *Window, pw: i64, ph: i64) -> bool {
+    w.os.hwnd != nil && w32_dib(w, pw, ph)
+}
+
+priv fn black_bar(dc: *u8, x: i64, y: i64, width: i64, height: i64) -> bool {
+    width == 0 || height == 0 || PatBlt(dc, i32(x), i32(y), i32(width), i32(height), 0x42) != 0
+}
+
+fn __window_native_draw(w: *Window, pixels: []u8, pw: i64, ph: i64) -> bool {
+    o := &w.os
+    __window_convert_rgba(o.dib, pixels, pw * ph, true)
+    dc := GetDC(o.hwnd)
+    if dc == nil { return false }
+    defer { ReleaseDC(o.hwnd, dc) }
+    x, y, width, height := fit_rect(w.width, w.height, pw, ph)
+    if !black_bar(dc, 0, 0, x, w.height) || !black_bar(dc, x + width, 0, w.width - x - width, w.height) ||
+        !black_bar(dc, 0, 0, w.width, y) || !black_bar(dc, 0, y + height, w.width, w.height - y - height) { return false }
+    bmi := W32BitmapInfo{size: 40, width: i32(pw), height: -i32(ph), planes: 1, bit_count: 32}
+    rows := StretchDIBits(dc, i32(x), i32(y), i32(width), i32(height), 0, 0, i32(pw), i32(ph), o.dib, &bmi, 0, 0x00CC0020)
+    rows != 0 && rows != -1
+}
+
 // Shows an RGBA8 framebuffer (`pw` x `ph` pixels, 4 bytes each, rows top to bottom) in the
 // window: scaled with nearest-neighbour sampling to the largest size that keeps its aspect
 // ratio, centered, black bars around it. Alpha is ignored. False if the window is closed. Keeps
@@ -1165,15 +1210,7 @@ fn present(w: *Window, pixels: []u8, pw: i64, ph: i64) -> bool {
     if o.hwnd == nil || w.width <= 0 || w.height <= 0 {
         return false
     }
-    if o.dib == nil || o.dib_w != w.width || o.dib_h != w.height {
-        w32_free_dib(w)
-        o.dib = HeapAlloc(GetProcessHeap(), 0, u64(w.width * w.height * 4))
-        if o.dib == nil {
-            return false
-        }
-        o.dib_w = w.width
-        o.dib_h = w.height
-    }
+    if !w32_dib(w, w.width, w.height) { return false }
     blit_fit(mkslice[u32](o.dib, o.dib_w * o.dib_h), o.dib_w, o.dib_h, pixels, pw, ph, true)
     // 32-bit BI_RGB, top-down (negative height): rows top to bottom, 0x00RRGGBB
     bmi := W32BitmapInfo{size: 40, width: i32(o.dib_w), height: -i32(o.dib_h), planes: 1, bit_count: 32}
@@ -1192,6 +1229,7 @@ fn close(w: *Window) {
     w.closing = true
     o := &w.os
     w32_release_pointer(w)
+    if o.frame_timer { timeEndPeriod(1); o.frame_timer = false }
     w32_free_dib(w)
     o.pending_len = 0
     hwnd := o.hwnd

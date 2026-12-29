@@ -23,6 +23,9 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   See the [migration examples](docs/std/sdl3.md#migrating-from-080).
 
 ### Added
+- `std.window` can scale an RGBA8 framebuffer with XRender or Windows GDI through
+  `present_native`. Use `pace_frame` for deadline-based frame pacing.
+  See [native scaling and frame pacing](docs/std/window.md#native-scaling-and-frame-pacing).
 - Object pointers convert implicitly to `*void`. Use `cast[*T](p)` to recover a
   typed pointer before dereferencing or indexing it.
 

@@ -249,6 +249,19 @@ fn main() {
     print()
     ReleaseDC(h, dc)
 
+    // Change the image so a stale software frame cannot pass.
+    img[0] = 0
+    img[1] = 255
+    if !w.prepare_native(4, 1) || !w.present_native(img, 2, 2) { panic("native presentation failed") }
+    dc = GetDC(h)
+    assert (GetPixel(dc, 10, 10) == 0 && GetPixel(dc, 300, 150) == 0)
+    assert (GetPixel(dc, 90, 50) == 0x00ff00 && GetPixel(dc, 90, 150) == 0xff0000)
+    ReleaseDC(h, dc)
+    assert (!w.present_native(img[..15], 2, 2))
+    pace_start := clock_ns()
+    next := w.pace_frame(pace_start - 1000000, 10000)
+    assert (next >= pace_start + 10000)
+
     print("pointer")
     w.set_cursor_visible(false)
     SendMessageW(h, 0x20, u64(cast[i64](h)), 0x02000001)   // WM_SETCURSOR, HTCLIENT
@@ -346,6 +359,7 @@ fn main() {
     show(w)
     print("should_close:", w.should_close(), "still there:", IsWindow(h) != 0)
     w.close()
+    assert (!w.present_native(img, 2, 2))
     print("closed:", IsWindow(h) == 0, w.should_close(), win32_hwnd(w) == nil, w.present(img, 2, 2))
     w.poll()
     w.close()

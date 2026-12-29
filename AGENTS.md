@@ -2,6 +2,14 @@
 
 Marvin (`marvin`) is a statically typed language for systems programming and game development with a self-hosted native compiler.
 
+## Game development
+
+Prefer Marvin's native standard library for games. Keep platform-specific code in the
+standard library and extend it with reusable functionality when practical. Avoid adding
+external dependencies by default. Use SDL3 when the user requests it or when native
+support would require disproportionate development effort. Respect the project's
+existing backend choices.
+
 ## Fast Agent Workflow
 
 Prefer `marvin`'s machine-readable CLI commands and built-in LSP/semantic queries over guessing or grepping:

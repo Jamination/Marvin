@@ -96,6 +96,7 @@ fn main() {
     print("handles:", wayland_display(w) != nil, wayland_surface(w) != nil, x11_display(w) == nil, x11_window(w))
     print("size:", w.size(), w.fullscreen, w.minimized, w.should_close())
     fb := alloc[u8](64 * 48 * 4)
+    assert (!w.prepare_native(64, 48) && !w.present_native(fb, 64, 48))
     for i in 0..64 * 48 {
         fb[i * 4] = u8(i % 64 * 4)
         fb[i * 4 + 1] = u8(i / 64 * 5)

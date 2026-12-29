@@ -134,6 +134,56 @@ when TARGET_OS == Windows {
     use std.window_linux
 }
 
+// Native presentation uploads only the unscaled RGBA8 image. A false result
+// lets the caller switch to present(), including on Wayland and the web.
+priv fn native_size_ok(pw: i64, ph: i64) -> bool {
+    // Keep signed 16.16 XRender coordinates representable, even at 1:1.
+    pw > 0 && ph > 0 && pw <= 32767 && ph <= 32767
+}
+
+fn prepare_native(w: *Window, pw: i64, ph: i64) -> bool {
+    if !native_size_ok(pw, ph) { return false }
+    when TARGET_OS == Wasm { return false } else { return __window_native_prepare(w, pw, ph) }
+}
+
+fn present_native(w: *Window, pixels: []u8, pw: i64, ph: i64) -> bool {
+    if w.width <= 0 || w.height <= 0 || !native_size_ok(pw, ph) || len(pixels) < pw * ph * 4 {
+        return false
+    }
+    when TARGET_OS == Wasm { return false } else {
+        if !__window_native_prepare(w, pw, ph) { return false }
+        return __window_native_draw(w, pixels, pw, ph)
+    }
+}
+
+// Convert only the source pixels, leaving the scaling to the window system.
+fn __window_convert_rgba(dst: *void, pixels: []u8, count: i64, swap_rb: bool) {
+    src := mkslice[u32](ptr(pixels), count)
+    out := mkslice[u32](dst, count)
+    if swap_rb {
+        for i in 0..count {
+            c := src[i]
+            out[i] = (c & 0xff00) | ((c & 255) << 16) | ((c >> 16) & 255)
+        }
+    } else {
+        for i in 0..count { out[i] = src[i] & 0xffffff }
+    }
+}
+
+// Wait until an absolute monotonic deadline and return the next one.
+// Drop the backlog after a stall. Browser frame scheduling belongs to run_frames.
+fn pace_frame(w: *Window, deadline_ns: i64, interval_ns: i64) -> i64 {
+    now := clock_ns()
+    if interval_ns <= 0 { return now }
+    when TARGET_OS == Wasm { return now + interval_ns }
+    when TARGET_OS == Windows { __window_frame_timer(w) }
+    if now > deadline_ns + interval_ns { return now + interval_ns }
+    margin := if TARGET_OS == Windows { 1100000 } else { 180000 }
+    if deadline_ns > now + margin { sleep_ns(deadline_ns - now - margin) }
+    while clock_ns() < deadline_ns {}
+    deadline_ns + interval_ns
+}
+
 // ---- the frame loop ----
 priv struct FrameJob[C] {
     frame: fn(C) -> bool

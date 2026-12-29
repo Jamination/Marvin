@@ -22,7 +22,7 @@ between X11 and Wayland, whose backend is `std/window_wayland.marv`) or `std/win
   [std.wayland](wayland.md) (also on the window's own `wl_display` / `wl_surface`). The
   helper functions that need no display (`key_from_keysym`, `fit_rect`, `blit_fit`,
   `window_systems`, ...) do not need the libraries.
-- **Windows:** the program imports `user32.dll`, `gdi32.dll`, `imm32.dll` and `kernel32.dll`
+- **Windows:** the program imports `user32.dll`, `gdi32.dll`, `imm32.dll`, `winmm.dll` and `kernel32.dll`
   (all part of Windows); no C run-time library.
 
 ## Opening a window
@@ -87,6 +87,9 @@ got.
 | `set_cursor_locked(w, locked: bool)` | lock / free the pointer for mouse-look: hidden, held in the window, `mouse_delta` reports the raw, unbounded motion of the mouse (see [Mouse-look](#mouse-look)) |
 | `set_text_input(w, on: bool)` | the user types text / plays: allows the input method editor while on (see [Keys and text](#keys-and-text)) |
 | `set_fullscreen(w, on: bool)` | switch between fullscreen and windowed |
+| `prepare_native(w, pw, ph) -> bool` | optionally prepare native scaling for a source size |
+| `present_native(w, pixels: []u8, pw, ph) -> bool` | ask the window system to scale an RGBA8 frame |
+| `pace_frame(w, deadline_ns, interval_ns) -> i64` | wait for the deadline and return the next one |
 | `present(w, pixels: []u8, pw, ph) -> bool` | show an RGBA8 framebuffer of `pw` x `ph` pixels |
 | `mouse_in_frame(w, pw, ph) -> vec2` | mouse position in pixels of a framebuffer shown with `present` |
 | `close(w)` | destroy the window and disconnect |
@@ -278,6 +281,43 @@ There is no vertical sync on this path: pace the loop yourself (sleep, as in the
 The pure helpers behind it are public: `fit_rect(dw, dh, sw, sh) -> (x, y, w, h)` (the centered
 aspect-preserving rectangle) and `blit_fit(dst: []u32, dw, dh, src: []u8, sw, sh, swap_rb)`
 (scale + convert RGBA8 to packed 32-bit pixels).
+
+### Native scaling and frame pacing
+
+For a small framebuffer in a large window, `present_native` converts and uploads only
+the source pixels. The window system scales them into the same centered rectangle as
+`present`, with black bars. Each window owns its buffers and releases them on close.
+A change of source size may reallocate them. The source is top-down RGBA8 with ignored
+alpha. Each source dimension must be between 1 and 32767.
+
+On 24-bit X11, Marvin loads `libXrender.so.1` on demand and needs Render 0.6 or newer.
+On Windows it uses GDI's `StretchDIBits`. On Wayland and the web, or if native scaling
+is unavailable, `present_native` returns false. Pass the same frame to `present` for
+software scaling. Calling `prepare_native` first is optional and lets you select a
+backend before the first frame.
+
+```marvin
+// Given an open window w and a 480 by 270 framebuffer.
+interval := 16666667
+deadline := clock_ns() + interval
+native := w.prepare_native(480, 270)
+loop {
+    w.poll()
+    if w.should_close() { break }
+    // Draw into pixels here.
+    if !native || !w.present_native(pixels, 480, 270) {
+        w.present(pixels, 480, 270)
+    }
+    deadline = w.pace_frame(deadline, interval)
+}
+w.close()
+```
+
+`pace_frame` sleeps for most of the remaining time, then briefly spins. If a frame
+is more than one interval late, the next deadline starts from the current time.
+Windows requests a 1 ms timer period on first use and releases it on close. This
+limits the loop rate independently of vertical sync. On the web use `run_frames`
+for browser scheduling. There `pace_frame` returns immediately.
 
 ### Vulkan
 

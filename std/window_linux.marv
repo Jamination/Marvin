@@ -59,6 +59,9 @@ struct WindowOs {
     raw_y: f64
     abs_devs: [XI_ABS_CAP]XiAbsDevice    // the display's devices that report positions, read at the grab
     abs_len: i64
+    canvas: u64
+    source_pic: u64
+    window_pic: u64
     image: *XImage
     image_data: *u8
     image_w: i64
@@ -882,14 +885,101 @@ priv fn x_request_fullscreen(w: *Window, on: bool) {
     XFlush(o.dpy)
 }
 
+// XRender is optional. Keep the library loaded because Xlib retains
+// extension callbacks until the last display closes.
+priv struct XRenderFormat {}
+priv struct XRenderApi {
+    version: fn(*XDisplay, *i32, *i32) -> i32
+    format: fn(*XDisplay, *XVisual) -> *XRenderFormat
+    create: fn(*XDisplay, u64, *XRenderFormat, u64, *void) -> u64
+    destroy: fn(*XDisplay, u64)
+    transform: fn(*XDisplay, u64, *i32)
+    composite: fn(*XDisplay, i32, u64, u64, u64, i32, i32, i32, i32, i32, i32, u32, u32)
+}
+priv xr: XRenderApi
+priv xr_tried: bool
+priv fn xrender_available() -> bool {
+    if !xr_tried {
+        xr_tried = true
+        lib := dlopen(ptr("libXrender.so.1"), 2)
+        if lib == nil { return false }
+        xr.version = cast[fn(*XDisplay, *i32, *i32) -> i32](dlsym(lib, ptr("XRenderQueryVersion")))
+        xr.format = cast[fn(*XDisplay, *XVisual) -> *XRenderFormat](dlsym(lib, ptr("XRenderFindVisualFormat")))
+        xr.create = cast[fn(*XDisplay, u64, *XRenderFormat, u64, *void) -> u64](dlsym(lib, ptr("XRenderCreatePicture")))
+        xr.destroy = cast[fn(*XDisplay, u64)](dlsym(lib, ptr("XRenderFreePicture")))
+        xr.transform = cast[fn(*XDisplay, u64, *i32)](dlsym(lib, ptr("XRenderSetPictureTransform")))
+        xr.composite = cast[fn(*XDisplay, i32, u64, u64, u64, i32, i32, i32, i32, i32, i32, u32, u32)](dlsym(lib, ptr("XRenderComposite")))
+    }
+    xr.version != nil && xr.format != nil && xr.create != nil && xr.destroy != nil && xr.transform != nil && xr.composite != nil
+}
+
 priv fn window_free_image(w: *Window) {
     o := &w.os
+    if o.source_pic != 0 { xr.destroy(o.dpy, o.source_pic); o.source_pic = 0 }
+    if o.window_pic != 0 { xr.destroy(o.dpy, o.window_pic); o.window_pic = 0 }
+    if o.canvas != 0 { XFreePixmap(o.dpy, o.canvas); o.canvas = 0 }
     if o.image != nil {
         free(o.image_data)
         XFree(o.image)
         o.image = nil
         o.image_data = nil
     }
+}
+
+priv fn window_image(w: *Window, width: i64, height: i64) -> bool {
+    o := &w.os
+    if o.image == nil || o.image_w != width || o.image_h != height {
+        window_free_image(w)
+        o.image_data = cast[*u8](malloc(width * height * 4))
+        if o.image_data == nil {
+            return false
+        }
+        o.image = XCreateImage(o.dpy, o.visual, u32(o.depth), X_Z_PIXMAP, 0, o.image_data, u32(width), u32(height), 32, 0)
+        if o.image == nil {
+            free(o.image_data)
+            o.image_data = nil
+            return false
+        }
+        o.image_w = width
+        o.image_h = height
+    }
+    true
+}
+
+fn __window_native_prepare(w: *Window, pw: i64, ph: i64) -> bool {
+    o := &w.os
+    if o.dpy == nil || o.depth != 24 { return false }
+    if o.window_pic != 0 && o.image_w == pw && o.image_h == ph { return true }
+    major: i32
+    minor: i32
+    // Picture transforms were added in Render 0.6.
+    if !xrender_available() || xr.version(o.dpy, &major, &minor) == 0 || (major == 0 && minor < 6) { return false }
+    format := xr.format(o.dpy, o.visual)
+    if format == nil || !window_image(w, pw, ph) { return false }
+    o.canvas = XCreatePixmap(o.dpy, o.win, u32(pw), u32(ph), 24)
+    if o.canvas != 0 {
+        o.source_pic = xr.create(o.dpy, o.canvas, format, 0, nil)
+        o.window_pic = xr.create(o.dpy, o.win, format, 0, nil)
+    }
+    if o.source_pic == 0 || o.window_pic == 0 {
+        window_free_image(w)
+        return false
+    }
+    true
+}
+
+fn __window_native_draw(w: *Window, pixels: []u8, pw: i64, ph: i64) -> bool {
+    if w.width > 32767 || w.height > 32767 { return false }
+    o := &w.os
+    __window_convert_rgba(o.image_data, pixels, pw * ph, o.swap_rb)
+    XPutImage(o.dpy, o.canvas, o.gc, o.image, 0, 0, 0, 0, u32(pw), u32(ph))
+    x, y, width, height := fit_rect(w.width, w.height, pw, ph)
+    matrix := [9]i32{i32((pw << 16) / width), 0, 0, 0, i32((ph << 16) / height), 0, 0, 0, 65536}
+    xr.transform(o.dpy, o.source_pic, ptr(matrix))
+    // PictOpSrc with RepeatNone clears the area outside the source to black.
+    xr.composite(o.dpy, 1, o.source_pic, 0, o.window_pic, -i32(x), -i32(y), 0, 0, 0, 0, u32(w.width), u32(w.height))
+    XFlush(o.dpy)
+    true
 }
 
 // Shows an RGBA8 framebuffer (`pw` x `ph` pixels, 4 bytes each, rows top to bottom) in the
@@ -905,20 +995,7 @@ fn present(w: *Window, pixels: []u8, pw: i64, ph: i64) -> bool {
     if o.dpy == nil || o.depth < 24 || x_visual_class(o.visual) != X_TRUE_COLOR || w.width <= 0 || w.height <= 0 {
         return false
     }
-    if o.image == nil || o.image_w != w.width || o.image_h != w.height {
-        window_free_image(w)
-        o.image_data = cast[*u8](malloc(w.width * w.height * 4))
-        if o.image_data == nil {
-            return false
-        }
-        o.image = XCreateImage(o.dpy, o.visual, u32(o.depth), X_Z_PIXMAP, 0, o.image_data, u32(w.width), u32(w.height), 32, 0)
-        if o.image == nil {
-            free(o.image_data)
-            return false
-        }
-        o.image_w = w.width
-        o.image_h = w.height
-    }
+    if !window_image(w, w.width, w.height) { return false }
     blit_fit(mkslice[u32](o.image_data, o.image_w * o.image_h), o.image_w, o.image_h, pixels, pw, ph, o.swap_rb)
     XPutImage(o.dpy, o.win, o.gc, o.image, 0, 0, 0, 0, u32(o.image_w), u32(o.image_h))
     XFlush(o.dpy)
