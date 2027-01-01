@@ -23,6 +23,7 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   See the [migration examples](docs/std/sdl3.md#migrating-from-080).
 
 ### Added
+- [Property testing](docs/std/property.md) with `std.property` generates inputs, shrinks failing cases and reports replay flags. Use `marvin test --seed N --cases N --shrinks N` to control each run.
 - Track frame deadlines, missed frames and rolling percentiles with the allocation-free
   [frame budget](docs/std/time.md#frame-budgets) in `std.time`.
 - Linux CI and local verification check [game performance budgets](bench/game/README.md#regression-checks)

@@ -135,6 +135,7 @@ priv const STD_MODULES = [_](str, str){
     ("geometry", embed("../std/geometry.marv")),
     ("gltf", embed("../std/gltf.marv")),
     ("rand", embed("../std/rand.marv")),
+    ("property", embed("../std/property.marv")),
     ("time", embed("../std/time.marv")),
     ("mem", embed("../std/mem.marv")),
     ("libc", embed("../std/libc.marv")),
@@ -450,6 +451,7 @@ priv struct Args {
     sigs_std: bool
     sigs_pub: bool
     filter: str
+    property_env: Vec[str]
 }
 
 priv deny_warnings: bool
@@ -488,7 +490,7 @@ priv fn only_has(names: *Vec[str], file: i64) -> bool {
 priv fn usage_text() -> str {
     return concat("usage: marvin <command> <file.marv> [options]   (options may also stand before the command or the file)\n       marvin --version [--json]\n       marvin --help\n",
         concat("commands:\n  new     PATH [--template empty|library|game2d|game3d]\n  package [--target linux|windows | --all-targets] [--zip] from marvin.toml\n  debug   run with symbols, memory checks and GPU validation\n  build   compile to a static x86-64 executable (Linux ELF, or Windows PE with --target windows)\n  run     build and run (arguments after `--` are passed on)\n  shader  compile SPIR-V (--vertex NAME, --fragment NAME or --compute NAME, -o FILE, -g, --watch NAME, --reflect, --bindings NAME, --workgroup X,Y,Z, --binding-base N)\n          --vertex V --fragment F checks a pair, optional -o PREFIX writes PREFIX.vert.spv and PREFIX.frag.spv\n  profile build and run with per-function timings on stderr\n  test    build and run all `test` blocks (`--filter <pat>`, `--only <file>`, `--json`)\n  check   type-check only (`main` need not exist: one file of a program can be checked alone)\n  sigs    list the declarations of a file (`--std`, `--pub`, `--filter <pat>`, `--json`)\n  fmt     rewrite files in the canonical layout (`marvin fmt --check` lists those that would change)\n  lsp     run the Language Server Protocol (LSP) server over stdio\n  query   one-shot JSON semantic queries (`hover`, `def`, `refs`, `complete`, `symbols`)\n  capabilities  describe the language and compiler as one JSON object (keywords, types,\n          modules, limits, defined behaviour, diagnostic codes)\n  explain print what a diagnostic code means: `marvin explain E0401`\n  version print the compiler's version and default target (also --version)\n  help    print this help message (also --help, -h)\n",
-            "options:\n  -o <path>       output path (default: input without .marv; with .exe for windows)\n  --target <os>   linux or windows (default: the system marvin runs on); linux-arm64 (experimental:\n                  AArch64, see docs/ARM64_TEST.md); macos (experimental:\n                  arm64, never run: see docs/MACOS_TEST.md); wasm (experimental: a\n                  WebAssembly module and its loader, run by Node.js or a browser)\n  --all-targets   check: type-check once for every target\n  -D NAME=VALUE   set the program's constant NAME (-D NAME: a bool constant set to true)\n  -W, --warn      enable compiler warnings (unused locals, shadowing, unreachable code, self-assignment)\n  --deny-warnings treat warnings as errors (implies -W)\n  --std           sigs: include the standard library (same as `-- std`)\n  --pub           sigs: omit `priv` declarations\n  --filter <pat>  sigs / test / profile: only declarations or tests whose name contains <pat>\n  --only <file>   check: the warnings of <file> only; test: the tests of <file> only\n                  (may be given several times)\n  --gui           windows: a GUI program (no console window of its own)\n  --icon <ico>    windows: the icon of the executable (an .ico file)\n  --version-info NAME=VALUE\n                  windows: version information (FileDescription, ProductName, CompanyName,\n                  FileVersion, LegalCopyright, ...), once per name\n  --cpu <level>   generic (default), native, avx or avx2 (x86-64)\n  --report-vectorization   explain loop vectorization on stderr\n  --unchecked     disable bounds/division checks\n  -O0, -O1, -O2   optimization level (default: -O2; -O0 disables optimizations)\n  -g              debug information for debuggers and profilers (DWARF; Windows: also a .pdb)\n  --json          print diagnostics, sigs, test results or version as JSON on stdout\n  --emit-ir       print optimized IR to stdout\n  --emit-asm      print the selected machine code to stdout\n  --version       print the compiler's version and default target\n  -h, --help      print this help message\n"))
+            "options:\n  -o <path>       output path (default: input without .marv; with .exe for windows)\n  --target <os>   linux or windows (default: the system marvin runs on); linux-arm64 (experimental:\n                  AArch64, see docs/ARM64_TEST.md); macos (experimental:\n                  arm64, never run: see docs/MACOS_TEST.md); wasm (experimental: a\n                  WebAssembly module and its loader, run by Node.js or a browser)\n  --all-targets   check: type-check once for every target\n  -D NAME=VALUE   set the program's constant NAME (-D NAME: a bool constant set to true)\n  -W, --warn      enable compiler warnings (unused locals, shadowing, unreachable code, self-assignment)\n  --deny-warnings treat warnings as errors (implies -W)\n  --std           sigs: include the standard library (same as `-- std`)\n  --pub           sigs: omit `priv` declarations\n  --filter <pat>  sigs / test / profile: only declarations or tests whose name contains <pat>\n  --seed <n>      test: first property case seed (u64, default 0)\n  --cases <n>     test: cases per property (default 100)\n  --shrinks <n>   test: maximum attempts per failure (default 512, 0 disables)\n  --only <file>   check: the warnings of <file> only; test: the tests of <file> only\n                  (may be given several times)\n  --gui           windows: a GUI program (no console window of its own)\n  --icon <ico>    windows: the icon of the executable (an .ico file)\n  --version-info NAME=VALUE\n                  windows: version information (FileDescription, ProductName, CompanyName,\n                  FileVersion, LegalCopyright, ...), once per name\n  --cpu <level>   generic (default), native, avx or avx2 (x86-64)\n  --report-vectorization   explain loop vectorization on stderr\n  --unchecked     disable bounds/division checks\n  -O0, -O1, -O2   optimization level (default: -O2; -O0 disables optimizations)\n  -g              debug information for debuggers and profilers (DWARF; Windows: also a .pdb)\n  --json          print diagnostics, sigs, test results or version as JSON on stdout\n  --emit-ir       print optimized IR to stdout\n  --emit-asm      print the selected machine code to stdout\n  --version       print the compiler's version and default target\n  -h, --help      print this help message\n"))
 }
 
 // `"a","b"`: the elements of a JSON array of strings
@@ -643,6 +645,15 @@ priv fn parse_define(a: *Args, s: str) {
     a.defs.push((name, if eq < 0 { "" } else { s[eq + 1..] }, eq >= 0))
 }
 
+priv fn property_option(flag: str) -> str {
+    match flag {
+        "--seed" => "MARVIN_TEST_SEED"
+        "--cases" => "MARVIN_TEST_CASES"
+        "--shrinks" => "MARVIN_TEST_SHRINKS"
+        _ => ""
+    }
+}
+
 priv fn parse_args() -> Args {
     cpu := ""
     all := args()
@@ -657,7 +668,7 @@ priv fn parse_args() -> Args {
         if s == "--" {
             break
         }
-        if s == "--vertex" || s == "--fragment" || s == "--compute" || s == "--watch" || s == "--bindings" || s == "--binding-base" || s == "--workgroup" || s == "-o" || s == "--target" || s == "--cpu" || s == "--icon" || s == "--version-info" || s == "-D" || s == "--filter" || s == "--only" {
+        if s == "--vertex" || s == "--fragment" || s == "--compute" || s == "--watch" || s == "--bindings" || s == "--binding-base" || s == "--workgroup" || s == "-o" || s == "--target" || s == "--cpu" || s == "--icon" || s == "--version-info" || s == "-D" || property_option(s) != "" || s == "--filter" || s == "--only" {
             k += 2
             continue
         }
@@ -703,7 +714,7 @@ priv fn parse_args() -> Args {
     if av.len >= 1 && starts_with(av[0], "-") {
         c := 0
         while c < av.len && starts_with(av[c], "-") && av[c] != "--" {
-            if av[c] == "--vertex" || av[c] == "--fragment" || av[c] == "--compute" || av[c] == "--watch" || av[c] == "--bindings" || av[c] == "--binding-base" || av[c] == "--workgroup" || av[c] == "-o" || av[c] == "--target" || av[c] == "--cpu" || av[c] == "--icon" || av[c] == "--version-info" || av[c] == "-D" || av[c] == "--filter" || av[c] == "--only" {
+            if av[c] == "--vertex" || av[c] == "--fragment" || av[c] == "--compute" || av[c] == "--watch" || av[c] == "--bindings" || av[c] == "--binding-base" || av[c] == "--workgroup" || av[c] == "-o" || av[c] == "--target" || av[c] == "--cpu" || av[c] == "--icon" || av[c] == "--version-info" || av[c] == "-D" || property_option(av[c]) != "" || av[c] == "--filter" || av[c] == "--only" {
                 c += 1
             }
             c += 1
@@ -853,6 +864,20 @@ priv fn parse_args() -> Args {
             }
             "--std" => a.sigs_std = true
             "--pub" => a.sigs_pub = true
+            "--seed", "--cases", "--shrinks" => {
+                i += 1
+                if a.cmd != "test" { usage(fmt(s, " requires marvin test")) }
+                if i >= av.len { usage(fmt(s, " needs an unsigned integer")) }
+                n, valid := parse_u64(av[i])
+                if !valid { usage(fmt(s, " needs an unsigned 64-bit integer")) }
+                if s != "--seed" && n > 0x7fff_ffff_ffff_ffff { usage(fmt(s, " exceeds the i64 limit")) }
+                if s == "--cases" && n == 0 { usage("--cases must be positive") }
+                prefix := concat(property_option(s), "=")
+                for entry in a.property_env {
+                    if starts_with(entry, prefix) { usage(fmt(s, " is given twice")) }
+                }
+                a.property_env.push(fmt(prefix, n))
+            }
             "--filter" => {
                 i += 1
                 if i >= av.len {
@@ -2147,6 +2172,7 @@ priv fn real_main() -> i64 {
         extra_env := vec[str]()
         if ar.debugging { extra_env.extend([]str{"MARVIN_CHECK_MEMORY=1", "MARVIN_GPU_VALIDATE=1", "MARVIN_BACKTRACE=1"}) }
         if test_mode {
+            extra_env.extend(ar.property_env.items())
             if len(ar.filter) != 0 {
                 extra_env.push(concat("MARVIN_TEST_FILTER=", ar.filter))
             }
@@ -2173,7 +2199,7 @@ priv fn real_main() -> i64 {
             driver_error(out_path, fmt("built `", out_path, "`, an ", if target_arch == ArchArm64 { "arm64" } else { "x86-64" }, " executable, which cannot run on this processor"))
             return 1
         }
-        code := if extra_env.is_empty() { run_program(out_path, ar.rest.items()) } else { run_program_env(out_path, ar.rest.items(), if ar.debugging { []str{"MARVIN_CHECK_MEMORY", "MARVIN_BACKTRACE", "MARVIN_GPU_VALIDATE"} } else { []str{} }, extra_env.items()) }
+        code := if extra_env.is_empty() { run_program(out_path, ar.rest.items()) } else { run_program_env(out_path, ar.rest.items(), env_keys(extra_env.items()), extra_env.items()) }
         if code < 0 {
             driver_error(out_path, fmt("cannot run `", out_path, "`: ", os_error(11)))
             return 1
@@ -2181,6 +2207,13 @@ priv fn real_main() -> i64 {
         return code
     }
     return 0
+}
+
+// Explicit flags override inherited settings, including when running under Wine or Node.
+priv fn env_keys(entries: []str) -> []str {
+    keys := vec[str]()
+    for entry in entries { keys.push(entry[..find(entry, "=")]) }
+    return keys.items()
 }
 
 // `marvin run` / `marvin test` of a Windows executable on Linux: under Wine if MARVIN_WINE=1 (with
@@ -2215,10 +2248,11 @@ priv fn run_windows(exe: str, argv: []str, extra_env: []str) -> i64 {
     }
     wargs := vec_one(exe)
     wargs.extend(argv)
-    drop := []str{"DISPLAY", "WAYLAND_DISPLAY", "WINEDEBUG", "WINEDLLOVERRIDES"}
+    drop := vec_of([]str{"DISPLAY", "WAYLAND_DISPLAY", "WINEDEBUG", "WINEDLLOVERRIDES"})
+    drop.extend(env_keys(extra_env))
     add := vec_of([]str{"WINEDEBUG=-all", "WINEDLLOVERRIDES=mscoree=;mshtml="})
     add.extend(extra_env)
-    code := run_program_env(wine, wargs.items(), drop, add.items())
+    code := run_program_env(wine, wargs.items(), drop.items(), add.items())
     if code < 0 {
         driver_error(exe, fmt("cannot run `", wine, "`: ", os_error(11)))
         return 1
@@ -2251,7 +2285,7 @@ priv fn run_wasm(loader: str, argv: []str, extra_env: []str) -> i64 {
     }
     nargs := vec_one(loader)
     nargs.extend(argv)
-    code := if len(extra_env) == 0 { run_program(node, nargs.items()) } else { run_program_env(node, nargs.items(), nil, extra_env) }
+    code := if len(extra_env) == 0 { run_program(node, nargs.items()) } else { run_program_env(node, nargs.items(), env_keys(extra_env), extra_env) }
     if code < 0 {
         driver_error(loader, fmt("cannot run `", node, "`: ", os_error(11)))
         return 1

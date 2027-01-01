@@ -23,6 +23,7 @@ Prefer `marvin`'s machine-readable CLI commands and built-in LSP/semantic querie
 | What a diagnostic `code` means | `marvin explain E0401` (all codes: `docs/DIAGNOSTICS.md`; each diagnostic also has `end_line`, `end_col` and, where the message gives advice, `fix`) |
 | The whole language surface (JSON) | `marvin capabilities` (keywords, builtin types, modules, limits, defined behaviour, diagnostic codes); the language on one screen: `docs/AGENT_CARD.md` |
 | Run unit tests (JSON) | `marvin test --json <file.marv>` (add `--filter <pat>` to run a subset, `--only <file.marv>` for the tests of one file, not those of the files it includes) |
+| [Property tests](docs/std/property.md) | `marvin test --seed 42 --cases 500 --shrinks 512 <file.marv>`. Return false from the predicate to shrink. Replay using the reported seed with `--cases 1`. |
 | Build / run | `marvin build <file.marv> -o <out>` / `marvin run <file.marv> -- [args]` |
 | Format code | `marvin fmt <file.marv | dir/>` (`--check` to verify without modifying; `// marvin fmt: off` .. `// marvin fmt: on` for opt-out ranges) |
 | One-shot semantic queries (JSON) | `marvin query hover <file:line:col>`, `marvin query def <file:line:col>`, `marvin query refs <file:line:col>`, `marvin query complete <file:line:col>`, `marvin query symbols <file.marv>` |

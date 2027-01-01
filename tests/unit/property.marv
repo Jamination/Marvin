@@ -1,0 +1,75 @@
+use std.property
+
+test "sorting preserves count and order" {
+    property("sort", fn(c: *PropertyCase) -> bool {
+        xs := c.integers(128, -500, 500)
+        sum := 0
+        for x in xs { sum += x }
+        sort(xs)
+        for i in 0..len(xs) {
+            if i > 0 && xs[i - 1] > xs[i] { return false }
+            sum -= xs[i]
+        }
+        return sum == 0
+    })
+}
+
+test "frame budget only counts the latest frames" {
+    property("rolling deadlines", fn(c: *PropertyCase) -> bool {
+        limit := c.integer(1, 50)
+        window := c.integer(1, 64)
+        durations := c.integers(128, 0, 80)
+        frames := frame_budget(limit, window)
+        for ns in durations { frames.record_ns(ns) }
+        start := max(0, len(durations) - window)
+        missed := 0
+        for ns in durations[start..] {
+            if ns > limit { missed += 1 }
+        }
+        stats := frames.frame_stats()
+        return stats.count == len(durations) - start && stats.missed == missed
+    })
+}
+
+// Keep the oracle scalar so it cannot be vectorised with the update under test.
+noinline fn bounce_one(p: f32, v: f32) -> (f32, f32) {
+    speed := v - 0.1635
+    pos := p + speed * 0.016666667
+    if pos < 0.0 { return (-pos, -speed * 0.91) }
+    return (pos, speed)
+}
+
+noinline fn bounce_batch(y: []f32, v: []f32, n: i64) {
+    for i in 0..n {
+        speed := v[i] - 0.1635
+        pos := y[i] + speed * 0.016666667
+        if pos < 0.0 {
+            y[i] = -pos
+            v[i] = -speed * 0.91
+        } else {
+            y[i] = pos
+            v[i] = speed
+        }
+    }
+}
+
+test "vector particle updates agree with the scalar loop" {
+    property("particle slice overlap", fn(c: *PropertyCase) -> bool {
+        a := c.integers(96, -100, 100)
+        offset := c.integer(0, len(a))
+        n := len(a) - offset
+        y := alloc[f32](len(a))
+        for i in 0..len(a) { y[i] = f32(a[i]) * 0.1 }
+        expected := clone(y)
+        for i in 0..n {
+            p, v := bounce_one(expected[i], expected[i + offset])
+            expected[i] = p
+            expected[i + offset] = v
+        }
+        bounce_batch(y, y[offset..], n)
+        for i in 0..len(a) {
+            if cast[u32](y[i]) != cast[u32](expected[i]) { return false }
+        }
+        return true
+    })
+}

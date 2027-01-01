@@ -879,6 +879,7 @@ marvin profile file.marv [--filter name] [-- args...]   run with per-function ti
 marvin shader file.marv (--vertex name | --fragment name | --compute name) -o file.spv [-g] [--reflect] [--binding-base N] [--workgroup X,Y,Z] [--watch variable]
 marvin shader file.marv --vertex name --fragment name [-o prefix] [--binding-base N] [-g] [--watch variable] [--reflect]
 marvin test file.marv               run each `test` block in its own process (`main` need not exist): its output, `ok   name` / `FAIL name`; status 1 if any failed (`--filter <pat>`, `--json`); the tests of every included file run too: `--only file.marv` runs those of that file alone; `-o build/t` keeps the test program, which runs again by itself (`MARVIN_TEST_FILTER=<pat> build/t`) without compiling
+marvin test file.marv --seed 42 --cases 500 --shrinks 256   configure std.property checks (defaults 0, 100, 512)
 marvin check file.marv              type-check only; `main` need not exist (check one file of a program alone); `--all-targets`: once per target; `-W` / `--deny-warnings`; `--only src/world.marv`: the warnings of that file only (check the program's entry file, name the file you work on)
 marvin sigs file.marv [--std]       one line per declaration: `file:line: signature  // first line of its comment`; `--std` (or `-- std`) adds the library's; `--pub`, `--filter <pat>`, `--json`
 marvin fmt [--check] file.marv dir/ rewrite in the one canonical layout (white space only; `// marvin fmt: off` .. `// marvin fmt: on`); `--check`: list files that would change

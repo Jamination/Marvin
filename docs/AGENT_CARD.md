@@ -73,6 +73,7 @@ test "area" { assert area(Empty) == 0.0 }
 | Check, as JSON with codes and fixes | `marvin check --json -W file.marv` |
 | What a code means | `marvin explain E0401` |
 | Build / run / test | `marvin build file.marv -o out`, `marvin run file.marv -- args`, `marvin test --json file.marv` |
+| [Property tests](std/property.md) | `use std.property`, return false to shrink, replay with `marvin test file.marv --seed N --cases 1` |
 | Look up a library function | `marvin sigs --std --json --pub --filter <name> file.marv` |
 | Format | `marvin fmt file.marv` |
 | Everything the compiler accepts, as JSON | `marvin capabilities` |

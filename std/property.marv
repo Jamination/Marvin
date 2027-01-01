@@ -1,0 +1,276 @@
+// Seeded, replayable property checks. A predicate returns false to request shrinking.
+// Draws describe values before the predicate can mutate them.
+struct PropertyConfig { seed: u64, cases: i64, shrinks: i64 }
+struct PropertyResult {
+    ok: bool
+    cases: i64
+    seed: u64
+    attempts: i64
+    reductions: i64
+    original: str
+    smallest: str
+}
+
+priv enum DrawKind { Number, Flag, Real, Numbers, Bytes, Text }
+priv struct Draw { kind: DrawKind, value: i64, lo: i64, hi: i64 }
+
+struct PropertyCase {
+    random: Rng
+    draws: []Draw
+    source: []Draw
+    count: i64
+    replay: bool
+}
+
+priv fn nearest(lo: i64, hi: i64) -> i64 {
+    return max(lo, min(hi, 0))
+}
+
+// Choices are inclusive. Unsigned arithmetic handles even the entire i64 domain.
+priv fn draw(c: *PropertyCase, kind: DrawKind, lo: i64, hi: i64) -> i64 {
+    assert lo <= hi, "empty property range"
+    i := c.count
+    assert i < len(c.draws), "property exceeds 4096 draws"
+    x := nearest(lo, hi)
+    if c.replay {
+        // A changed earlier choice may change later bounds or the path taken.
+        if i < len(c.source) && c.source[i].kind == kind {
+            x = min(hi, max(lo, c.source[i].value))
+        }
+    } else {
+        match c.random.below(16) {
+            0 => x = lo
+            1 => x = hi
+            2 => {}
+            _ => {
+                span := u64(hi) - u64(lo) + 1
+                x = lo + i64(if span == 0 { c.random.next_u64() } else { c.random.below(span) })
+            }
+        }
+    }
+    c.draws[i] = Draw{kind: kind, value: x, lo: lo, hi: hi}
+    c.count += 1
+    return x
+}
+
+// Both endpoints are possible, with extra weight on boundaries and zero.
+fn integer(c: *PropertyCase, lo: i64, hi: i64) -> i64 {
+    return c.draw(Number, lo, hi)
+}
+
+// Choose a member, shrinking towards the first option. The trace shows its index.
+fn choose[T](c: *PropertyCase, options: []T) -> T {
+    assert len(options) > 0, "empty property choices"
+    return options[c.integer(0, len(options) - 1)]
+}
+
+fn boolean(c: *PropertyCase) -> bool {
+    return c.draw(Flag, 0, 1) != 0
+}
+
+// Finite floats use signed bit magnitude as their shrink coordinate.
+priv fn real_key(x: f32) -> i64 {
+    bits := cast[u32](x) & 0x7fffffff
+    assert bits < 0x7f800000, "property requires finite endpoints"
+    return if x < 0.0 { -i64(bits) } else { i64(bits) }
+}
+
+priv fn from_key(x: i64) -> f32 {
+    return cast[f32](if x < 0 { u32(-x) | 0x80000000 } else { u32(x) })
+}
+
+fn real(c: *PropertyCase, lo: f32, hi: f32) -> f32 {
+    key := c.draw(Real, real_key(lo), real_key(hi))
+    if !c.replay && c.random.below(4) != 0 {
+        // Generate ordinary magnitudes as well as tiny floats and exact endpoints.
+        t := c.random.next_f64()
+        key = real_key(f32(f64(lo) * (1.0 - t) + f64(hi) * t))
+        c.draws[c.count - 1].value = key
+    }
+    return from_key(key)
+}
+
+priv fn list_len(c: *PropertyCase, kind: DrawKind, limit: i64) -> i64 {
+    assert limit >= 0 && limit < len(c.draws), "invalid property length limit"
+    return c.draw(kind, 0, limit)
+}
+
+// Fresh mutable slice on every evaluation, including shrink attempts.
+fn integers(c: *PropertyCase, limit: i64, lo: i64, hi: i64) -> []i64 {
+    assert lo <= hi, "empty property range"
+    out := alloc[i64](c.list_len(Numbers, limit))
+    for i in 0..len(out) { out[i] = c.integer(lo, hi) }
+    return out
+}
+
+fn bytes(c: *PropertyCase, limit: i64) -> []u8 {
+    out := alloc[u8](c.list_len(Bytes, limit))
+    for i in 0..len(out) { out[i] = u8(c.integer(0, 255)) }
+    return out
+}
+
+fn ascii(c: *PropertyCase, limit: i64) -> str {
+    out := alloc[u8](c.list_len(Text, limit))
+    for i in 0..len(out) { out[i] = u8(c.integer(32, 126)) }
+    return out
+}
+
+priv fn display(draws: []Draw) -> str {
+    fields := vec[str]()
+    i := 0
+    while i < len(draws) {
+        d := draws[i]
+        i += 1
+        match d.kind {
+            Number => fields.push(fmt(d.value))
+            Flag => fields.push(fmt(d.value != 0))
+            Real => fields.push(fmt(from_key(d.value)))
+            Text => {
+                text := alloc[u8](d.value)
+                for j in 0..d.value { text[j] = u8(draws[i + j].value) }
+                fields.push(__test_json_str(text))
+                i += d.value
+            }
+            Numbers, Bytes => {
+                parts := vec[str]()
+                for j in 0..d.value { parts.push(fmt(draws[i + j].value)) }
+                fields.push(fmt("[", join(parts.items(), ", "), "]"))
+                i += d.value
+            }
+        }
+    }
+    return fmt("(", join(fields.items(), ", "), ")")
+}
+
+// Each evaluation gets new scratch storage. Only the recorded choices survive.
+priv fn evaluate(c: *PropertyCase, predicate: fn(*PropertyCase) -> bool) -> bool {
+    m := mark()
+    ok := predicate(c)
+    release(m)
+    return ok
+}
+
+priv struct Shrinker {
+    best: []Draw
+    candidate: []Draw
+    output: []Draw
+    predicate: fn(*PropertyCase) -> bool
+    remaining: i64
+    reductions: i64
+}
+
+// A proposal always simplifies the first changed choice. Never grow the trace.
+// Re-record the actual path so a later attempt respects dependent generators.
+priv fn try_change(s: *Shrinker, i: i64, value: i64, offset: i64, remove: i64) -> bool {
+    if s.remaining == 0 { return false }
+    s.remaining -= 1
+    split_at := i + 1 + offset
+    copy(s.candidate, s.best[..split_at])
+    copy(s.candidate[split_at..], s.best[split_at + remove..])
+    s.candidate[i].value = value
+    n := len(s.best) - remove
+    c := PropertyCase{draws: s.output, source: s.candidate[..n], replay: true}
+    if evaluate(&c, s.predicate) || c.count > n { return false }
+    s.best = s.best[..c.count]
+    copy(s.best, s.output[..c.count])
+    s.reductions += 1
+    return true
+}
+
+// Delete contiguous chunks, preserving the surviving elements and later arguments.
+priv fn shorten(s: *Shrinker, i: i64) {
+    size := s.best[i].value
+    while size > 0 && s.remaining > 0 {
+        at := 0
+        while at + size <= s.best[i].value && s.remaining > 0 {
+            if !s.try_change(i, s.best[i].value - size, at, size) { at += size }
+        }
+        size = if size == 1 { 0 } else { (size + 1) / 2 }
+    }
+}
+
+priv fn simplify_number(s: *Shrinker, i: i64) {
+    d := s.best[i]
+    target := nearest(d.lo, d.hi)
+    if target == d.value || s.try_change(i, target, 0, 0) { return }
+    // Bracket the failure between a passing target and a failing value.
+    good := target
+    bad := d.value
+    while s.remaining > 0 {
+        mid := good + (bad - good) / 2
+        if mid == good { break }
+        if s.try_change(i, mid, 0, 0) { bad = mid } else { good = mid }
+    }
+}
+
+priv fn reduce_case(s: *Shrinker) {
+    while s.remaining > 0 {
+        old := s.reductions
+        i := 0
+        while i < len(s.best) && s.remaining > 0 {
+            match s.best[i].kind {
+                Numbers, Bytes, Text => s.shorten(i)
+                _ => s.simplify_number(i)
+            }
+            i += 1
+        }
+        if old == s.reductions { break }
+    }
+}
+
+priv fn run_cases(cfg: PropertyConfig, predicate: fn(*PropertyCase) -> bool) -> PropertyResult {
+    draws := alloc[Draw](4096)
+    for i in 0..cfg.cases {
+        seed := cfg.seed + u64(i)
+        c := PropertyCase{random: rng(seed), draws: draws}
+        if evaluate(&c, predicate) { continue }
+        s := Shrinker{best: draws[..c.count], candidate: alloc[Draw](4096), output: alloc[Draw](4096), predicate: predicate, remaining: cfg.shrinks}
+        original := display(s.best)
+        reduce_case(&s)
+        return PropertyResult{cases: i + 1, seed: seed, original: original, smallest: display(s.best), attempts: cfg.shrinks - s.remaining, reductions: s.reductions}
+    }
+    return PropertyResult{ok: true, cases: cfg.cases}
+}
+
+// Inspect failures without terminating the test process.
+fn check_property(cfg: PropertyConfig, predicate: fn(*PropertyCase) -> bool) -> PropertyResult {
+    assert cfg.cases > 0 && cfg.shrinks >= 0, "invalid property limits"
+    scratch := region()
+    enter(&scratch)
+    result := run_cases(cfg, predicate)
+    leave()
+    if !result.ok {
+        result.original = clone(result.original)
+        result.smallest = clone(result.smallest)
+    }
+    region_free(&scratch)
+    return result
+}
+
+priv fn setting(key: str, fallback: u64) -> u64 {
+    text, set := env_get(key)
+    if !set { return fallback }
+    value, ok := parse_u64(text)
+    assert ok, fmt("invalid ", key)
+    return value
+}
+
+// Defaults and overrides supplied by marvin test or the saved test's environment.
+fn property_config() -> PropertyConfig {
+    return PropertyConfig{seed: setting("MARVIN_TEST_SEED", 0), cases: i64(setting("MARVIN_TEST_CASES", 100)), shrinks: i64(setting("MARVIN_TEST_SHRINKS", 512))}
+}
+
+// Use in a test block. A false result fails the test after shrinking.
+fn property(name: str, predicate: fn(*PropertyCase) -> bool) {
+    cfg := property_config()
+    result := check_property(cfg, predicate)
+    if result.ok { return }
+    replay := fmt("--seed ", result.seed, " --cases 1 --shrinks ", cfg.shrinks)
+    json, set := env_get("MARVIN_TEST_JSON")
+    if set && json != "" && json != "0" {
+        eput(fmt("{\"property\":", __test_json_str(name), ",\"seed\":", result.seed, ",\"replay\":", __test_json_str(replay), ",\"case\":", result.cases, ",\"attempts\":", result.attempts, ",\"reductions\":", result.reductions, ",\"original\":", __test_json_str(result.original), ",\"smallest\":", __test_json_str(result.smallest), "}\n"))
+    } else {
+        eput(fmt("Property ", name, " failed at case ", result.cases, "\n  original ", result.original, "\n  smallest ", result.smallest, "\n  ", result.reductions, " reductions in ", result.attempts, " attempts\n  replay with ", replay, "\n"))
+    }
+    exit(1)
+}

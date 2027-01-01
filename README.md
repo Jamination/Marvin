@@ -121,6 +121,7 @@ verify.bat                          :: Windows: build.bat, the tests, VERIFY: PA
 | `marvin shader file.marv` | compile [native shaders](docs/SHADERS.md) to SPIR-V, inspect reflection or generate Marvin bindings with `--bindings NAME` |
 | `marvin run file.marv` | build and run |
 | `marvin test file.marv` | run the file's `test` blocks (`--filter <pat>`, `--json`) |
+| `marvin test file.marv --cases 1000 --seed 42` | run [property checks](docs/std/property.md) with reproducible inputs and automatic shrinking |
 | `marvin check file.marv` | type-check only (`--json` for machine-readable diagnostics; `-W` / `--deny-warnings` for lints) |
 | `marvin sigs file.marv` | list declarations with the first line of their comments (`--std`, `--pub`, `--filter <pat>`, `--json`) |
 | `marvin fmt file.marv dir/` | rewrite in the canonical layout (`--check`: list files that would change; `--stdout`, `-`, `--json`; `// marvin fmt: off` .. `on`) |

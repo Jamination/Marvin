@@ -1,0 +1,3 @@
+ok   sorting preserves count and order
+ok   frame budget only counts the latest frames
+ok   vector particle updates agree with the scalar loop

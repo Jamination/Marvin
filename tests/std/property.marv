@@ -1,0 +1,62 @@
+use std.property
+
+fn fails_above(c: *PropertyCase) -> bool {
+    return c.integer(-1000, 1000) < 42
+}
+
+fn main() {
+    cfg := PropertyConfig{seed: 42, cases: 100, shrinks: 512}
+    a := check_property(cfg, fails_above)
+    assert !a.ok && a.smallest == "(42)" && a.reductions > 0
+    assert a.attempts <= cfg.shrinks
+    one := PropertyConfig{seed: a.seed, cases: 1, shrinks: cfg.shrinks}
+    replay := check_property(one, fails_above)
+    assert replay.original == a.original && replay.smallest == a.smallest
+    one.shrinks = 0
+    raw := check_property(one, fails_above)
+    assert raw.smallest == a.original && raw.attempts == 0
+    one.shrinks = 1
+    assert check_property(one, fails_above).attempts == 1
+
+    list := check_property(cfg, fn(c: *PropertyCase) -> bool {
+        values := c.integers(30, -25, 25)
+        sort(values)
+        return len(values) < 2 || values[0] >= -3 || values[len(values) - 1] < 7
+    })
+    assert list.smallest == "([-4, 7])" && list.original != list.smallest
+
+    seq := check_property(cfg, fn(c: *PropertyCase) -> bool {
+        s := c.ascii(12)
+        data := c.bytes(10)
+        return len(s) < 2 || len(data) < 1 || data[0] < 77
+    })
+    assert seq.smallest == "(\"  \", [77])"
+
+    real_limit := check_property(cfg, fn(c: *PropertyCase) -> bool {
+        return c.real(-5.0, 5.0) < 1.5
+    })
+    assert real_limit.smallest == "(1.5)"
+    negative := check_property(cfg, fn(c: *PropertyCase) -> bool {
+        return c.integer(-9223372036854775808, 9223372036854775807) > -12
+    })
+    assert negative.smallest == "(-12)"
+    dependent := check_property(cfg, fn(c: *PropertyCase) -> bool {
+        x := c.integer(5, 100)
+        y := c.integer(x, x + 100)
+        assert x <= y && y <= x + 100
+        return y < 12
+    })
+    assert dependent.smallest == "(5, 12)"
+    empty := check_property(cfg, fn(_c: *PropertyCase) -> bool { return false })
+    assert !empty.ok && empty.smallest == "()" && empty.attempts == 0
+    ok := check_property(cfg, fn(c: *PropertyCase) -> bool {
+        b := c.boolean()
+        n := c.choose([]i64{1, 3, 5})
+        if b { assert c.integer(n, n) == n }
+        assert c.real(-2.0, -2.0) == -2.0
+        assert len(c.integers(0, 1, 2)) == 0
+        return n % 2 == 1
+    })
+    assert ok.ok && ok.cases == 100 && ok.attempts == 0
+    print("property checks passed")
+}
