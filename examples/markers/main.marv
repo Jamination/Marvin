@@ -1,0 +1,74 @@
+// marvin run examples/markers/main.marv -- examples/markers/mine.level
+use std.text
+
+struct Marker { kind: str, name: str, position: vec3 }
+
+// The file stays alive as long as its markers. Only escaped names need a copy.
+fn parse_markers(path: str, source: str) -> ([]Marker, str) {
+    c := text_cursor(source)
+    markers := vec[Marker]()
+    loop {
+        c.skip_layout("#")
+        if c.at_end() { return (markers.items(), "") }
+        start := c
+        kind, ok := c.read_identifier()
+        if !ok || (kind != "spawn" && kind != "sound" && kind != "light") {
+            return (nil, start.text_error(path, "expected spawn, sound or light"))
+        }
+        c.skip_horizontal()
+        name, named := c.read_quoted()
+        if !named { return (nil, c.text_error(path, "expected a quoted marker name")) }
+        c.skip_horizontal()
+        if !c.consume('(') { return (nil, c.text_error(path, "expected '('")) }
+        xyz: [3]f32
+        for i in 0..3 {
+            c.skip_horizontal()
+            n, valid := c.read_f32()
+            if !valid { return (nil, c.text_error(path, "expected a coordinate")) }
+            xyz[i] = n
+            c.skip_horizontal()
+            if i < 2 && !c.consume(',') { return (nil, c.text_error(path, "expected ','")) }
+        }
+        if !c.consume(')') { return (nil, c.text_error(path, "expected ')'")) }
+        c.skip_horizontal()
+        if !c.at_end() && c.peek_byte() != '#' && c.peek_byte() != '\n' && c.peek_byte() != '\r' {
+            return (nil, c.text_error(path, "unexpected text after position"))
+        }
+        markers.push(Marker{kind: kind, name: name, position: vec3(xyz[0], xyz[1], xyz[2])})
+    }
+}
+
+fn main() -> i64 {
+    argv := args()
+    if len(argv) != 2 {
+        eprint("usage: markers <level file>")
+        return 2
+    }
+    path := argv[1]
+    source, ok := read_file(path)
+    if !ok {
+        eprint(fmt("cannot read ", path))
+        return 1
+    }
+    markers, err := parse_markers(path, source)
+    if err != "" {
+        eprint(err)
+        return 1
+    }
+    for m in markers {
+        print(m.kind, quote_text(m.name), m.position)
+    }
+    return 0
+}
+
+test "markers handle comments and escaped names" {
+    markers, err := parse_markers("level", "# test\r\nspawn \"a#b\" (1,2,-3.5) # comment\nlight \"x\\\"y\" (0,0,0)")
+    assert err == "" && len(markers) == 2
+    assert markers[0].position.z == -3.5 && markers[0].name == "a#b"
+    assert markers[1].name == "x\"y"
+}
+
+test "bad coordinate reports the original source location" {
+    markers, err := parse_markers("mine", "# room\nspawn \"a\" (0, bad, 2)")
+    assert len(markers) == 0 && starts_with(err, "mine:2:15: expected a coordinate")
+}

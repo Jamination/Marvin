@@ -192,6 +192,7 @@ between the two versions, then rebuild and run the project's tests with the new 
 
 ## Examples
 
+- [Cave markers](examples/markers/main.marv) reads a [custom level file](examples/markers/mine.level) using [`std.text`](docs/std/text.md), with line and column diagnostics.
 - [Afterglow](examples/afterglow/main.marv) renders a mountain lake during an eclipse. [Run it live](docs/std/material.md) to edit the shaders and see GPU timings.
 - `examples/hello.marv`, `wordfreq.marv`, `math_demo.marv`, `image_demo.marv`: small programs
 - [SDL3 renderer](examples/sdl3.marv) and [SDL_GPU buffer round trip](examples/sdl3_gpu.marv) use the native SDL3 bindings.

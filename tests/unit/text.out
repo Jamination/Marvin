@@ -1,0 +1,5 @@
+ok   markers handle comments and escaped names
+ok   bad coordinate reports the original source location
+ok   quoted byte strings round trip
+ok   arbitrary text cannot stall the cursor
+ok   marker names survive arbitrary printable text

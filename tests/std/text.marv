@@ -1,0 +1,119 @@
+use std.text
+
+fn main() {
+    c := text_cursor("  \t// note\r\n_spawn2 -> 0x1e,-2.5e+1; // EOF")
+    c.skip_horizontal()
+    assert c.peek_byte() == '/'
+    c.skip_layout("//")
+    assert !c.keyword("_spawn") && !c.consume("")
+    saved := c
+    assert c.keyword("_spawn2")
+    assert saved.remaining() == "_spawn2 -> 0x1e,-2.5e+1; // EOF"
+    c.skip_space()
+    assert c.consume("->")
+    c.skip_space()
+    id, parsed := c.read_u64()
+    assert parsed && id == 30 && c.consume(',')
+    distance, valid := c.read_f32()
+    assert valid && distance == -25.0 && c.consume(';')
+    c.skip_layout("//")
+    assert c.at_end() && c.peek_byte() == -1
+    assert !c.consume(0)
+    empty, end := c.read_line()
+    assert !end && empty == ""
+    z := text_cursor("\0abc//def")
+    assert z.peek_byte() == 0 && z.consume(0)
+    assert z.take_until("//") == "abc" && z.consume("//")
+    assert z.take_until("!") == "def" && z.at_end()
+    z = text_cursor("2abc")
+    _, bad_id := z.read_identifier()
+    assert !bad_id && z.offset == 0
+    assert z.take_while(is_digit) == "2"
+    _, too_long := z.take_bytes(9223372036854775807)
+    _, negative := z.take_bytes(-1)
+    assert !too_long && !negative && z.offset == 1
+    abc, found := z.take_bytes(3)
+    assert found && abc == "abc" && z.at_end()
+
+    lines_in := text_cursor("a\r\n\nb\rc\n")
+    for line in []str{"a", "", "b", "c"} {
+        text, ok := lines_in.read_line()
+        assert ok && text == line
+    }
+    assert lines_in.at_end() && lines_in.location().line == 5
+    last := text_cursor("last")
+    part, present := last.read_line()
+    assert present && part == "last" && last.at_end()
+
+    nums := text_cursor("-9223372036854775808,18446744073709551615,+0b101,-0o10,.5e-2!")
+    lo, ok1 := nums.read_i64()
+    assert ok1 && lo == -9223372036854775808 && nums.consume(',')
+    hi, ok2 := nums.read_u64()
+    assert ok2 && hi == 18446744073709551615 && nums.consume(',')
+    binary, ok3 := nums.read_i64()
+    assert ok3 && binary == 5 && nums.consume(',')
+    octal, ok4 := nums.read_i64()
+    assert ok4 && octal == -8 && nums.consume(',')
+    amount, ok5 := nums.read_f64()
+    assert ok5 && amount == 0.005 && nums.consume('!')
+
+    for word in []str{"", ".", "+", " -2", "0x", "123x", "3..2", "2e-", "1_2", "1e9999"} {
+        trial := text_cursor(word)
+        _, a := trial.read_i64()
+        _, b := trial.read_u64()
+        _, d := trial.read_f64()
+        _, e := trial.read_f32()
+        assert !a && !b && !d && !e && trial.offset == 0, word
+    }
+    large := text_cursor("1e50")
+    _, fits := large.read_f32()
+    assert !fits && large.offset == 0
+    overflow := text_cursor("9223372036854775808")
+    _, signed := overflow.read_i64()
+    assert !signed && overflow.offset == 0
+    neg := text_cursor("-1")
+    _, unsigned := neg.read_u64()
+    assert !unsigned && neg.offset == 0
+
+    all := alloc[u8](256)
+    for i in 0..256 { all[i] = u8(i) }
+    bytes_in := text_cursor(quote_text(all))
+    data, decoded := bytes_in.read_quoted()
+    assert decoded && data == all && bytes_in.at_end()
+    strings := text_cursor("\"\" \"x\\x41\\0\"")
+    s, yes := strings.read_quoted()
+    assert yes && s == ""
+    strings.skip_space()
+    x, yes2 := strings.read_quoted()
+    assert yes2 && x == "xA\0"
+    for word in []str{"no", "\"", "\"missing", "\"\\", "\"\\z\"", "\"\\x+1\"", "\"\\x1\"", "\"a\nb\""} {
+        trial := text_cursor(word)
+        _, ok := trial.read_quoted()
+        assert !ok && trial.offset == 0
+    }
+
+    err := text_cursor("start\r\n\troom bad\n")
+    err.skip_layout("")
+    assert err.keyword("start")
+    err.skip_space()
+    assert err.keyword("room")
+    err.skip_horizontal()
+    loc := err.location()
+    assert loc.line == 2 && loc.column == 7 && loc.excerpt == "\troom bad"
+    assert err.text_error("mine", "expected number") == "mine:2:7: expected number\n\troom bad\n\t     ^"
+    // Scanning paths, plain strings and values borrows storage from the input.
+    path := text_cursor("rock/a.png \"mine\" 42")
+    before := mark()
+    file, has_file := path.read_word()
+    assert has_file && file == "rock/a.png"
+    _, has_space := path.read_word()
+    assert !has_space
+    path.skip_space()
+    plain, has_name := path.read_quoted()
+    assert has_name && plain == "mine"
+    path.skip_space()
+    value, has_value := path.read_i64()
+    assert has_value && value == 42
+    assert mark() == before
+    print("text checks passed")
+}

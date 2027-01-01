@@ -1,0 +1,261 @@
+// A byte cursor over borrowed text. Copy it to save a position or try a grammar.
+// No implicit whitespace rules. A failed read leaves the cursor untouched.
+struct TextCursor { source: str, offset: i64 }
+struct TextLocation { offset: i64, line: i64, column: i64, excerpt: str }
+
+fn text_cursor(source: str) -> TextCursor {
+    return TextCursor{source: source}
+}
+
+fn at_end(c: *TextCursor) -> bool { c.offset == len(c.source) }
+fn remaining(c: *TextCursor) -> str { c.source[c.offset..] }
+
+// The next byte, or -1 at end (an embedded NUL is a normal byte).
+fn peek_byte(c: *TextCursor) -> i64 {
+    return if c.at_end() { -1 } else { i64(c.source[c.offset]) }
+}
+
+fn consume(c: *TextCursor, literal: str) -> bool {
+    if len(literal) == 0 || !starts_with(c.remaining(), literal) { return false }
+    c.offset += len(literal)
+    return true
+}
+
+fn consume(c: *TextCursor, b: u8) -> bool {
+    if c.peek_byte() != i64(b) { return false }
+    c.offset += 1
+    return true
+}
+
+// Read exactly n bytes, or fail without advancing.
+fn take_bytes(c: *TextCursor, n: i64) -> (str, bool) {
+    if n < 0 || n > len(c.source) - c.offset { return ("", false) }
+    start := c.offset
+    c.offset += n
+    return (c.source[start..c.offset], true)
+}
+
+fn take_while(c: *TextCursor, accept: fn(u8) -> bool) -> str {
+    start := c.offset
+    while !c.at_end() && accept(c.source[c.offset]) { c.offset += 1 }
+    return c.source[start..c.offset]
+}
+
+// Leave the delimiter for consume. If absent, take the rest of the input.
+fn take_until(c: *TextCursor, delimiter: str) -> str {
+    start := c.offset
+    end := find(c.source, delimiter, start)
+    c.offset = if end < 0 { len(c.source) } else { end }
+    return c.source[start..c.offset]
+}
+
+// Accept LF, CRLF and bare CR. A final terminator adds no extra line.
+fn read_line(c: *TextCursor) -> (str, bool) {
+    if c.at_end() { return ("", false) }
+    start := c.offset
+    end := find_any(c.source, "\r\n", start)
+    if end < 0 {
+        c.offset = len(c.source)
+        return (c.source[start..], true)
+    }
+    c.offset = end + 1
+    if c.source[end] == '\r' { c.consume('\n') }
+    return (c.source[start..end], true)
+}
+
+fn skip_space(c: *TextCursor) {
+    while !c.at_end() && is_space(c.source[c.offset]) { c.offset += 1 }
+}
+
+fn skip_horizontal(c: *TextCursor) {
+    while !c.at_end() && (c.source[c.offset] == ' ' || c.source[c.offset] == '\t') { c.offset += 1 }
+}
+
+// Skip whitespace and line comments only at the current parsing boundary.
+fn skip_layout(c: *TextCursor, comment: str) {
+    loop {
+        c.skip_space()
+        if !c.consume(comment) { return }
+        c.read_line()
+    }
+}
+
+// A whitespace-delimited word, including any punctuation.
+fn read_word(c: *TextCursor) -> (str, bool) {
+    start := c.offset
+    while !c.at_end() && !is_space(c.source[c.offset]) { c.offset += 1 }
+    return (c.source[start..c.offset], c.offset != start)
+}
+
+priv fn ident_byte(b: u8) -> bool { is_alnum(b) || b == '_' }
+
+fn read_identifier(c: *TextCursor) -> (str, bool) {
+    if c.at_end() { return ("", false) }
+    b := c.source[c.offset]
+    if !is_alpha(b) && b != '_' { return ("", false) }
+    return (c.take_while(ident_byte), true)
+}
+
+// Match a whole identifier, so "spawn" never consumes the start of "spawnpoint".
+fn keyword(c: *TextCursor, name: str) -> bool {
+    trial := *c
+    word, ok := trial.read_identifier()
+    if !ok || word != name { return false }
+    c.offset = trial.offset
+    return true
+}
+
+// Keep malformed numbers together so "12oops", "1.2.3" and "3e+" fail as units.
+// Signs are part of a decimal exponent only for floating point readers.
+priv fn numeric_token(c: *TextCursor, floating: bool) -> str {
+    s := c.source
+    i := c.offset
+    if i < len(s) && (s[i] == '+' || s[i] == '-') { i += 1 }
+    while i < len(s) {
+        b := s[i]
+        if !ident_byte(b) && b != '.' { break }
+        i += 1
+        if floating && (b == 'e' || b == 'E') && i < len(s) && (s[i] == '-' || s[i] == '+') { i += 1 }
+    }
+    return s[c.offset..i]
+}
+
+fn read_i64(c: *TextCursor) -> (i64, bool) {
+    token := numeric_token(c, false)
+    n, ok := parse_i64(token, 0)
+    if ok { c.offset += len(token) }
+    return (n, ok)
+}
+
+fn read_u64(c: *TextCursor) -> (u64, bool) {
+    token := numeric_token(c, false)
+    n, ok := parse_u64(token, 0)
+    if ok { c.offset += len(token) }
+    return (n, ok)
+}
+
+// Reject overflow to infinity. The core parsers round directly to each precision.
+fn read_f32(c: *TextCursor) -> (f32, bool) {
+    token := numeric_token(c, true)
+    n, ok := parse_f32(token)
+    if !ok || n - n != 0.0 { return (0.0, false) }
+    c.offset += len(token)
+    return (n, true)
+}
+
+fn read_f64(c: *TextCursor) -> (f64, bool) {
+    token := numeric_token(c, true)
+    n, ok := parse_f64(token)
+    if !ok || n - n != 0.0 { return (0.0, false) }
+    c.offset += len(token)
+    return (n, true)
+}
+
+priv fn escape_byte(s: str, i: *i64) -> i64 {
+    if *i == len(s) { return -1 }
+    code := s[*i]
+    *i += 1
+    match code {
+        '"', '\\' => return i64(code)
+        'n' => return '\n'
+        'r' => return '\r'
+        't' => return '\t'
+        '0' => return 0
+        'x' => {
+            if len(s) - *i < 2 { return -1 }
+            digits := s[*i..*i + 2]
+            if digits[0] == '+' { return -1 }
+            n, ok := parse_u64(digits, 16)
+            if !ok { return -1 }
+            *i += 2
+            return i64(n)
+        }
+        _ => return -1
+    }
+}
+
+// Validate before allocating. Unescaped strings borrow the original bytes.
+fn read_quoted(c: *TextCursor) -> (str, bool) {
+    if c.peek_byte() != '"' { return ("", false) }
+    s := c.source
+    start := c.offset + 1
+    i := start
+    decoded := 0
+    while i < len(s) && s[i] != '"' {
+        b := s[i]
+        if b == '\r' || b == '\n' { return ("", false) }
+        i += 1
+        if b == '\\' && escape_byte(s, &i) < 0 { return ("", false) }
+        decoded += 1
+    }
+    if i == len(s) { return ("", false) }
+    c.offset = i + 1
+    if decoded == i - start { return (s[start..i], true) }
+    out := alloc[u8](decoded)
+    i = start
+    for k in 0..decoded {
+        b := s[i]
+        i += 1
+        out[k] = if b == '\\' { u8(escape_byte(s, &i)) } else { b }
+    }
+    return (out, true)
+}
+
+// Encode an arbitrary byte string, including quotes and embedded control bytes.
+fn quote_text(value: str) -> str {
+    out := vec[u8]()
+    out.reserve(len(value) + 2)
+    out.push('"')
+    digits := "0123456789abcdef"
+    for b in value {
+        match b {
+            '"' => out.extend("\\\"")
+            '\\' => out.extend("\\\\")
+            '\n' => out.extend("\\n")
+            '\r' => out.extend("\\r")
+            '\t' => out.extend("\\t")
+            _ if b < 32 || b == 127 => {
+                out.extend("\\x")
+                out.push(digits[b >> 4])
+                out.push(digits[b & 15])
+            }
+            _ => out.push(b)
+        }
+    }
+    out.push('"')
+    return out.items()
+}
+
+// Resolve positions lazily. Lines and byte columns start at one.
+fn location(c: *TextCursor) -> TextLocation {
+    s := c.source
+    line := 1
+    start := 0
+    i := 0
+    while i < c.offset {
+        b := s[i]
+        i += 1
+        if b == '\r' || b == '\n' {
+            if b == '\r' && i < len(s) && s[i] == '\n' {
+                if i == c.offset { break }
+                i += 1
+            }
+            line += 1
+            start = i
+        }
+    }
+    end := find_any(s, "\r\n", start)
+    if end < 0 { end = len(s) }
+    return TextLocation{offset: c.offset, line: line, column: min(c.offset, end) - start + 1, excerpt: s[start..end]}
+}
+
+// Format an error at the current position without printing or exiting.
+fn text_error(c: *TextCursor, path: str, message: str) -> str {
+    loc := c.location()
+    pad := vec[u8]()
+    for b in loc.excerpt[..loc.column - 1] {
+        if b == '\t' { pad.push(b) }
+        else if b & 0xc0 != 0x80 { pad.push(' ') }
+    }
+    return fmt(path, ":", loc.line, ":", loc.column, ": ", message, "\n", loc.excerpt, "\n", pad.items(), "^")
+}

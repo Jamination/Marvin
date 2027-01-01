@@ -1,0 +1,4 @@
+# Marker type, name and position in metres.
+spawn "Cave mouth" (0, 1.7, -4)
+sound "Chain #3"   (12.5, -2, 30)  # The hash inside the name is literal.
+light "Shaft \"B\"" (-8.25, 3, 42)

@@ -1,0 +1,42 @@
+use "../../examples/markers/main.marv"
+use std.property
+
+test "quoted byte strings round trip" {
+    property("byte strings", fn(c: *PropertyCase) -> bool {
+        bytes := c.bytes(256)
+        reader := text_cursor(concat(quote_text(bytes), "!"))
+        value, ok := reader.read_quoted()
+        return ok && value == bytes && reader.remaining() == "!"
+    })
+}
+
+test "arbitrary text cannot stall the cursor" {
+    property("scan", fn(c: *PropertyCase) -> bool {
+        reader := text_cursor(c.bytes(96))
+        while !reader.at_end() {
+            before := reader.offset
+            _, quoted := reader.read_quoted()
+            if !quoted {
+                if reader.offset != before { return false }
+                _, number := reader.read_f64()
+                if !number {
+                    if reader.offset != before { return false }
+                    reader.take_bytes(1)
+                }
+            }
+            if reader.offset <= before || reader.offset > len(reader.source) { return false }
+            loc := reader.location()
+            if loc.column < 1 || loc.column > len(loc.excerpt) + 1 { return false }
+        }
+        return true
+    })
+}
+
+test "marker names survive arbitrary printable text" {
+    property("names", fn(c: *PropertyCase) -> bool {
+        name := c.ascii(80)
+        input := fmt("spawn ", quote_text(name), " (0,1,2) # test")
+        markers, err := parse_markers("level", input)
+        return err == "" && len(markers) == 1 && markers[0].name == name
+    })
+}
