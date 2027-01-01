@@ -372,7 +372,7 @@ fn step_balls(s: *BallSolver, bodies: []BallBody, walls: []Aabb, dt: f32) {
     s.last_dt = dt
 }
 
-// Discrete solid cuboids. Static scenery can also be supplied as zero-mass boxes.
+// Solid cuboids. Static scenery can also be supplied as zero-mass boxes.
 struct BoxBody {
     shape: Obb
     inverse_mass: f32
@@ -396,56 +396,64 @@ fn apply_impulse(b: *BoxBody, impulse: vec3, point: vec3) {
     b.spin += box_inertia(b, cross(point - b.shape.center, impulse))
 }
 
-priv fn box_speed(b: *BoxBody, r: vec3) -> vec3 {
-    if b.inverse_mass == 0.0 { return vec3(0) }
-    return b.velocity + cross(b.spin, r)
-}
-
 priv fn effective_mass(b: *BoxBody, r: vec3, n: vec3) -> f32 {
     axis := cross(r, n)
     return b.inverse_mass + dot(axis, box_inertia(b, axis))
 }
 
-// Choose the support feature nearest the other box's centre. Free
-// coordinates on a face are clamped rather than always choosing a vertex.
-priv fn support_point(b: Obb, n: vec3, target: vec3) -> vec3 {
-    q := normalize(b.rotation)
-    local := conjugate(q) * n
-    v := clamp(conjugate(q) * (target - b.center), -b.half, b.half)
-    for i in 0..3 {
-        if abs(local[i]) > 0.00001 { v[i] = if local[i] > 0.0 { b.half[i] } else { -b.half[i] } }
-    }
-    return b.center + q * v
+// Shared view into caller-owned sphere and cuboid slices. IDs put balls first.
+priv struct RigidPart {
+    ball: *BallBody
+    box: *BoxBody
+    center: *vec3
+    mass_inv: f32
+    velocity: *vec3
+    spin: *vec3
 }
 
-priv fn resolve_boxes(a: *BoxBody, b: *BoxBody, c: Contact, friction: f32, restitution: f32) {
-    if !c.hit { return }
-    n := c.normal
-    correction := n * (c.depth / (a.inverse_mass + b.inverse_mass))
-    a.shape.center += correction * a.inverse_mass
-    b.shape.center -= correction * b.inverse_mass
-    pa := support_point(a.shape, -n, b.shape.center)
-    pb := support_point(b.shape, n, pa)
-    pa = support_point(a.shape, -n, pb)
-    point := (pa + pb) * 0.5
-    ra := point - a.shape.center
-    rb := point - b.shape.center
-    rel := box_speed(a, ra) - box_speed(b, rb)
-    vn := dot(rel, n)
-    if vn >= 0.0 { return }
-    e := if vn < -0.5 { restitution } else { 0.0 }
-    j := -(1.0 + e) * vn / (effective_mass(a, ra, n) + effective_mass(b, rb, n))
-    a.apply_impulse(n * j, point)
-    b.apply_impulse(-n * j, point)
-    if friction == 0.0 { return }
-    rel = box_speed(a, ra) - box_speed(b, rb)
-    tangent := rel - n * dot(rel, n)
-    speed := length(tangent)
-    if speed <= 1e-7 { return }
-    t := tangent / speed
-    jt := fmin(friction * j, speed / (effective_mass(a, ra, t) + effective_mass(b, rb, t)))
-    a.apply_impulse(-t * jt, point)
-    b.apply_impulse(t * jt, point)
+priv fn part(balls: []BallBody, boxes: []BoxBody, id: i64) -> RigidPart {
+    if id < len(balls) {
+        a := &balls[id]
+        return RigidPart{a, nil, &a.shape.center, a.inverse_mass, &a.velocity, &a.spin}
+    }
+    b := &boxes[id - len(balls)]
+    return RigidPart{nil, b, &b.shape.center, b.inverse_mass, &b.velocity, &b.spin}
+}
+
+priv fn linear(p: RigidPart) -> vec3 {
+    return if p.mass_inv > 0.0 { *p.velocity } else { vec3(0) }
+}
+
+priv fn angular(p: RigidPart) -> vec3 {
+    return if p.mass_inv > 0.0 { *p.spin } else { vec3(0) }
+}
+
+priv fn velocity_at(p: RigidPart, point: vec3) -> vec3 {
+    return linear(p) + cross(angular(p), point - *p.center)
+}
+
+priv fn impulse_mass(p: RigidPart, point: vec3, axis: vec3) -> f32 {
+    if p.mass_inv == 0.0 { return 0.0 }
+    arm := point - *p.center
+    if p.box != nil { return effective_mass(p.box, arm, axis) }
+    return p.mass_inv + length_sq(cross(arm, axis)) * inverse_inertia(p.ball)
+}
+
+priv fn rigid_push(p: RigidPart, impulse: vec3, point: vec3) {
+    if p.mass_inv == 0.0 { return }
+    if p.box != nil { p.box.apply_impulse(impulse, point) }
+    else { p.ball.apply_impulse(impulse, point) }
+}
+
+priv fn patch(a: RigidPart, b: RigidPart, margin: f32) -> BoxManifold {
+    if a.box != nil { return box_manifold(a.box.shape, b.box.shape, margin) }
+    sphere := a.ball.shape
+    sphere.radius += margin
+    c := if b.box != nil { contact(sphere, b.box.shape) } else { contact(sphere, b.ball.shape) }
+    if !c.hit { return BoxManifold{} }
+    m := BoxManifold{count: 1, normal: c.normal, depth: fmax(0.0, c.depth - margin)}
+    m.points[0] = sphere.center - c.normal * (a.ball.shape.radius - m.depth * 0.5)
+    return m
 }
 
 struct BoxSolver {
@@ -454,37 +462,222 @@ struct BoxSolver {
     restitution: f32
     iterations: i64
     index: BoxIndex
+    impacts: i64
+    unspent_time: f32
 }
 
 fn box_solver(capacity: i64) -> BoxSolver {
     return BoxSolver{iterations: 6, index: box_index(capacity)}
 }
 
-fn step_boxes(s: *BoxSolver, boxes: []BoxBody, dt: f32) {
-    assert dt > 0.0 && dt - dt == 0.0 && s.iterations > 0 && len(boxes) <= len(s.index.boxes), "invalid box step or capacity"
-    assert s.friction >= 0.0 && s.restitution >= 0.0 && s.restitution <= 1.0, "invalid material"
+priv struct PatchImpulse { target: f32, normal: f32, tangent: vec3, k: f32 }
+
+// Sample all restitution targets before applying any impulse. Project the
+// accumulated normal and friction impulses during the local patch solve.
+priv fn solve_patch(s: *BoxSolver, a: RigidPart, b: RigidPart, m: BoxManifold) {
+    if m.count == 0 { return }
+    n := m.normal
+    correction := n * (m.depth / (a.mass_inv + b.mass_inv))
+    if a.mass_inv > 0.0 { *a.center += correction * a.mass_inv }
+    if b.mass_inv > 0.0 { *b.center -= correction * b.mass_inv }
+    impulses: [8]PatchImpulse
+    approaching := false
+    for i in 0..m.count {
+        x := m.points[i]
+        speed := dot(velocity_at(a, x) - velocity_at(b, x), n)
+        if speed < 0.0 { approaching = true }
+        if speed < -0.5 { impulses[i].target = -speed * s.restitution }
+    }
+    if !approaching { return }
+    for i in 0..m.count {
+        x := m.points[i]
+        impulses[i].k = impulse_mass(a, x, n) + impulse_mass(b, x, n)
+    }
+    passes := if m.count == 1 { 1 } else { 12 }
+    for _pass in 0..passes {
+        changed := false
+        for i in 0..m.count {
+            x := m.points[i]
+            j := &impulses[i]
+            vn := dot(velocity_at(a, x) - velocity_at(b, x), n)
+            next := fmax(0.0, j.normal + (j.target - vn) / j.k)
+            delta := next - j.normal
+            j.normal = next
+            if delta != 0.0 {
+                rigid_push(a, n * delta, x)
+                rigid_push(b, -n * delta, x)
+                changed = true
+            }
+            if s.friction == 0.0 { continue }
+            rel := velocity_at(a, x) - velocity_at(b, x)
+            tangent := rel - n * dot(rel, n)
+            speed := length(tangent)
+            want := j.tangent
+            if speed > 1e-7 {
+                t := tangent / speed
+                want -= tangent / (impulse_mass(a, x, t) + impulse_mass(b, x, t))
+            }
+            limit := s.friction * next
+            if length_sq(want) > limit * limit { want = normalize(want) * limit }
+            diff := want - j.tangent
+            if length_sq(diff) > 0.0 {
+                rigid_push(a, diff, x)
+                rigid_push(b, -diff, x)
+                j.tangent = want
+                changed = true
+            }
+        }
+        if !changed { break }
+    }
+}
+
+priv fn path_bounds(p: RigidPart, dt: f32) -> Aabb {
+    b := if p.ball != nil { sphere_bounds(p.ball.shape) } else { obb_bounds(p.box.shape) }
+    if dt == 0.0 || p.mass_inv == 0.0 { return b }
+    d := linear(p) * dt
+    if p.box != nil {
+        r := length(p.box.shape.half)
+        pad := vec3(fmin(2.0, length(angular(p)) * dt) * r)
+        b = Aabb{b.min - pad, b.max + pad}
+    }
+    return aabb_union(b, Aabb{b.min + d, b.max + d})
+}
+
+priv fn needs_cast(p: RigidPart, dt: f32) -> bool {
+    if p.mass_inv == 0.0 { return false }
+    if p.ball != nil { return fast(p.ball, linear(p) * dt) }
+    half := p.box.shape.half
+    return (length(linear(p)) + length(angular(p)) * length(half)) * dt >= 0.5 * min_component(half)
+}
+
+priv fn cast_parts(a: RigidPart, b: RigidPart, dt: f32) -> RotationCast {
+    da := linear(a) * dt
+    db := linear(b) * dt
+    if a.box != nil { return sweep_rotating(a.box.shape, da, angular(a) * dt, b.box.shape, db, angular(b) * dt) }
+    if b.box != nil { return sweep_rotating(a.ball.shape, da, b.box.shape, db, angular(b) * dt) }
+    h := sweep(a.ball.shape, da - db, b.ball.shape)
+    return RotationCast{hit: h.hit, fraction: h.fraction, normal: h.normal}
+}
+
+priv fn advance_parts(balls: []BallBody, boxes: []BoxBody, dt: f32) {
+    for i in 0..len(balls) {
+        b := &balls[i]
+        if b.inverse_mass == 0.0 { continue }
+        b.shape.center += b.velocity * dt
+        w := length(b.spin)
+        if w > 0.0 { b.rotation = normalize(quat_axis_angle(b.spin, w * dt) * b.rotation) }
+    }
     for i in 0..len(boxes) {
         b := &boxes[i]
-        assert min_component(b.shape.half) > 0.0 && b.inverse_mass >= 0.0, "box needs positive half extents and nonnegative inverse mass"
-        if b.inverse_mass == 0.0 { continue }
-        b.velocity += s.gravity * dt
-        b.shape.center += b.velocity * dt
-        speed := length(b.spin)
-        b.shape.rotation = normalize(b.shape.rotation)
-        if speed > 0.0 { b.shape.rotation = normalize(quat_axis_angle(b.spin, speed * dt) * b.shape.rotation) }
+        if b.inverse_mass > 0.0 { b.shape = moved_box(b.shape, b.velocity * dt, b.spin * dt, 1.0) }
     }
+}
+
+priv fn closing(a: RigidPart, b: RigidPart, m: BoxManifold) -> bool {
+    for x in m.points[..m.count] {
+        if dot(velocity_at(a, x) - velocity_at(b, x), m.normal) < -0.00001 { return true }
+    }
+    return false
+}
+
+priv fn advance_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f32) {
+    n := len(balls) + len(boxes)
+    left := dt
+    s.impacts = 0
+    s.unspent_time = 0.0
+    for _event in 0..64 + 4 * n {
+        if left <= 0.0 { return }
+        any_fast := false
+        for i in 0..n {
+            p := part(balls, boxes, i)
+            if needs_cast(p, left) { any_fast = true }
+            s.index.boxes[i] = path_bounds(p, left)
+        }
+        if !any_fast { advance_parts(balls, boxes, left); return }
+        s.index.rebuild(s.index.boxes[..n])
+        pairs := s.index.box_pairs()
+        earliest := RotationCast{fraction: 1.0}
+        recheck: f32 = 1.0
+        first := -1
+        second := -1
+        loop {
+            i, j, ok := pairs.next_pair()
+            if !ok { break }
+            a := part(balls, boxes, i)
+            b := part(balls, boxes, j)
+            if !needs_cast(a, left) && !needs_cast(b, left) { continue }
+            h := cast_parts(a, b, left)
+            if (!h.hit && !h.limited) || h.fraction > earliest.fraction { continue }
+            if h.hit && h.fraction == 0.0 && !closing(a, b, patch(a, b, 0.00002)) {
+                // A separating face can turn back into the same obstacle.
+                turn: f32
+                if a.box != nil { turn += length(angular(a)) * left }
+                if b.box != nil { turn += length(angular(b)) * left }
+                if turn > 0.1 { recheck = fmin(recheck, 0.1 / turn) }
+                continue
+            }
+            earliest = h
+            first = i
+            second = j
+        }
+        if recheck < earliest.fraction {
+            advance_parts(balls, boxes, left * recheck)
+            left *= 1.0 - recheck
+            continue
+        }
+        advance_parts(balls, boxes, left * earliest.fraction)
+        left *= 1.0 - earliest.fraction
+        if first < 0 { return }
+        if earliest.limited {
+            if earliest.fraction == 0.0 { break }
+            continue
+        }
+        a := part(balls, boxes, first)
+        b := part(balls, boxes, second)
+        m := patch(a, b, 0.00002)
+        if m.count == 0 { break }
+        solve_patch(s, a, b, m)
+        s.impacts += 1
+    }
+    s.unspent_time = left
+}
+
+// Both slices share one broad phase, time of impact and impulse solver.
+fn step_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f32) {
+    n := len(balls) + len(boxes)
+    assert dt > 0.0 && dt - dt == 0.0 && s.iterations > 0 && n <= len(s.index.boxes), "invalid mixed step or capacity"
+    assert s.friction >= 0.0 && s.restitution >= 0.0 && s.restitution <= 1.0, "invalid material"
+    for i in 0..len(balls) {
+        b := &balls[i]
+        assert b.shape.radius > 0.0 && b.inverse_mass >= 0.0, "invalid sphere"
+        if b.inverse_mass > 0.0 {
+            b.wake()
+            b.rotation = normalize(b.rotation)
+            b.velocity += s.gravity * dt
+        }
+    }
+    for i in 0..len(boxes) {
+        b := &boxes[i]
+        assert min_component(b.shape.half) > 0.0 && b.inverse_mass >= 0.0, "invalid cuboid"
+        if b.inverse_mass > 0.0 { b.velocity += s.gravity * dt }
+    }
+    advance_mixed(s, balls, boxes, dt)
     for _pass in 0..s.iterations {
-        for i, b in boxes { s.index.boxes[i] = obb_bounds(b.shape) }
-        s.index.rebuild(s.index.boxes[..len(boxes)])
+        for i in 0..n { s.index.boxes[i] = path_bounds(part(balls, boxes, i), 0.0) }
+        s.index.rebuild(s.index.boxes[..n])
         pairs := s.index.box_pairs()
         loop {
             i, j, ok := pairs.next_pair()
             if !ok { break }
-            a := &boxes[i]
-            b := &boxes[j]
-            if a.inverse_mass + b.inverse_mass > 0.0 { resolve_boxes(a, b, contact(a.shape, b.shape), s.friction, s.restitution) }
+            a := part(balls, boxes, i)
+            b := part(balls, boxes, j)
+            if a.mass_inv + b.mass_inv > 0.0 { solve_patch(s, a, b, patch(a, b, 0.0)) }
         }
     }
+}
+
+fn step_boxes(s: *BoxSolver, boxes: []BoxBody, dt: f32) {
+    s.step_mixed([]BallBody{}, boxes, dt)
 }
 
 struct SlideResult { moved: vec3, grounded: bool, blocked: bool, normal: vec3, contacts: i64 }

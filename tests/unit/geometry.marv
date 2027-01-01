@@ -82,3 +82,29 @@ test "capsule triangle sweeps catch sampled intersections" {
         return true
     })
 }
+
+test "rotating box casts cover sampled overlap and produce contact patches" {
+    property("rotating sweep", fn(c: *PropertyCase) -> bool {
+        a := Obb{point(c) * 0.5, vec3(0.2, 0.5, 1.5), quat_axis_angle(point(c), 0.7)}
+        b := Obb{point(c) * 0.5, vec3(1.25, 0.3, 0.6), quat_axis_angle(point(c), 1.2)}
+        da := point(c)
+        db := point(c) * 0.25
+        wa := point(c) * 0.5
+        wb := point(c) * 0.25
+        casted := sweep_rotating(a, da, wa, b, db, wb)
+        if casted.hit || casted.limited {
+            t := casted.fraction
+            if !(t >= 0.0 && t <= 1.0) { return false }
+            if casted.hit {
+                m := box_manifold(moved_box(a, da, wa, t), moved_box(b, db, wb, t), 0.00002)
+                if m.count == 0 || m.count > 8 || !approx_eq(length(m.normal), 1.0, 0.0001) { return false }
+            }
+        }
+        for i in 0..=16 {
+            t := f32(i) / 16.0
+            if (casted.hit || casted.limited) && t >= casted.fraction - 0.00001 { break }
+            if contact(moved_box(a, da, wa, t), moved_box(b, db, wb, t)).hit { return false }
+        }
+        return true
+    })
+}

@@ -8,8 +8,8 @@ to the documentation or a runnable example.
 
 ## Physics
 
-- [ ] Evaluate mixed sphere and cuboid simulation, multi-point box contacts
-  and fast box collision handling before expanding the rigid body solver.
+- [ ] Evaluate warm starts and group sleeping for mixed stacks using the
+  [mixed workload](examples/physics_mixed.marv).
 
 ## Follow up alongside game projects
 
@@ -26,6 +26,8 @@ to the documentation or a runnable example.
 
 ## Completed milestones
 
+- [x] [Mixed sphere and cuboid simulation](docs/std/physics.md#mixed-shapes),
+  [multi-point contacts and rotational sweeps](docs/std/geometry.md#oriented-boxes).
 - [x] [Continuous sphere impacts, warm starts and group sleeping](docs/std/physics.md#continuous-sphere-impacts).
 - [x] [Oriented boxes, capsules and mesh queries](docs/std/geometry.md#oriented-boxes),
   [dynamic cuboids](docs/std/physics.md#dynamic-cuboids) and [character sliding](docs/std/physics.md#character-movement).

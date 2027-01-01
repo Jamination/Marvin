@@ -38,3 +38,23 @@ test "fast ball pairs agree with analytic impact positions" {
         return s.impacts == 1 && abs(balls[0].shape.center.x - (gap - b * dt)) < 0.0001 && abs(balls[1].shape.center.x - (1.0 + a * dt)) < 0.0001
     })
 }
+
+test "mixed impacts conserve linear momentum without adding kinetic energy" {
+    property("mixed impact", fn(c: *PropertyCase) -> bool {
+        solver := box_solver(2)
+        solver.restitution = f32(c.integer(0, 10)) * 0.1
+        solver.friction = f32(c.integer(0, 10)) * 0.05
+        ma := f32(c.integer(1, 8))
+        mb := f32(c.integer(1, 8))
+        speed := f32(c.integer(1, 40))
+        y := f32(c.integer(-9, 9)) * 0.1
+        balls := []BallBody{BallBody{shape: Sphere{vec3(-2, y, 0), 0.5}, inverse_mass: 1.0 / ma, velocity: vec3(speed, 0, 0)}}
+        boxes := []BoxBody{BoxBody{shape: Obb{half: vec3(0.5)}, inverse_mass: 1.0 / mb}}
+        solver.step_mixed(balls, boxes, 2.0 / speed)
+        a := balls[0]
+        b := boxes[0]
+        momentum := a.velocity * ma + b.velocity * mb
+        energy := ma * (length_sq(a.velocity) + 0.1 * length_sq(a.spin)) + mb * (length_sq(b.velocity) + length_sq(b.spin) / 6.0)
+        return solver.unspent_time == 0.0 && solver.impacts >= 1 && length(momentum - vec3(ma * speed, 0, 0)) < 0.001 && energy <= ma * speed * speed * 1.0001
+    })
+}

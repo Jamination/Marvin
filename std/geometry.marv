@@ -356,24 +356,129 @@ priv fn projected_radius(axes: [3]vec3, half: vec3, n: vec3) -> f32 {
     return abs(dot(axes[0], n)) * half.x + abs(dot(axes[1], n)) * half.y + abs(dot(axes[2], n)) * half.z
 }
 
-// Separating axis test: six face normals and nine pairs of edge directions.
-fn contact(a: Obb, b: Obb) -> Contact {
-    if min_component(a.half) < 0.0 || min_component(b.half) < 0.0 { return Contact{} }
+// Signed SAT depth. A negative result is a separating gap along a fixed
+// world axis, a lower bound on distance for conservative advancement.
+priv struct BoxFeature { normal: vec3, depth: f32, axis: i64 }
+priv fn box_feature(a: Obb, b: Obb, early_out: bool) -> BoxFeature {
     x := box_axes(a)
     y := box_axes(b)
-    best := Contact{true, vec3(0), INF}
+    best := BoxFeature{vec3(0), INF, 0}
     for i in 0..15 {
         axis := if i < 3 { x[i] } else if i < 6 { y[i - 3] } else { cross(x[(i - 6) / 3], y[(i - 6) % 3]) }
         if length_sq(axis) < 1e-12 { continue }
         n := normalize(axis)
         d := dot(a.center - b.center, n)
         overlap := projected_radius(x, a.half, n) + projected_radius(y, b.half, n) - abs(d)
-        if overlap < 0.0 { return Contact{} }
-        if overlap < best.depth { best = Contact{true, if d < 0.0 { -n } else { n }, overlap} }
+        if overlap < best.depth {
+            best = BoxFeature{if d < 0.0 { -n } else { n }, overlap, i}
+            if early_out && overlap < 0.0 { break }
+        }
     }
     return best
 }
 
+fn contact(a: Obb, b: Obb) -> Contact {
+    if min_component(a.half) < 0.0 || min_component(b.half) < 0.0 { return Contact{} }
+    f := box_feature(a, b, true)
+    if f.depth < 0.0 { return Contact{} }
+    return Contact{true, f.normal, f.depth}
+}
+
+struct BoxManifold { normal: vec3, depth: f32, count: i64, points: [8]vec3 }
+
+priv fn supporting_edge(b: Obb, along: i64, n: vec3) -> (vec3, vec3) {
+    x := box_axes(b)
+    center := b.center
+    for i in 0..3 {
+        if i == along { continue }
+        center += x[i] * (if dot(n, x[i]) < 0.0 { -b.half[i] } else { b.half[i] })
+    }
+    r := x[along] * b.half[along]
+    return (center - r, center + r)
+}
+
+// Clip an incident rectangle in reference-face coordinates. Each half
+// plane adds at most one vertex, so four clips need at most eight slots.
+priv fn clip_face(src: []vec3, dst: []vec3, axis: vec3, extent: f32) -> i64 {
+    if len(src) == 0 { return 0 }
+    p := src[len(src) - 1]
+    d := dot(p, axis) - extent
+    count := 0
+    for v in src {
+        e := dot(v, axis) - extent
+        if (d < 0.0 && e > 0.0) || (d > 0.0 && e < 0.0) {
+            dst[count] = p + (v - p) * (d / (d - e))
+            count += 1
+        }
+        if e <= 0.0 {
+            dst[count] = v
+            count += 1
+        }
+        p = v
+        d = e
+    }
+    return count
+}
+
+priv fn face_points(m: *BoxManifold, ref: Obb, inc: Obb, face: i64, outward: vec3, margin: f32) {
+    basis := box_axes(ref)
+    origin := ref.center + outward * ref.half[face]
+    axes := box_axes(inc)
+    k := 0
+    for i in 1..3 {
+        if abs(dot(axes[i], outward)) > abs(dot(axes[k], outward)) { k = i }
+    }
+    center := inc.center - origin + axes[k] * (if dot(axes[k], outward) > 0.0 { -inc.half[k] } else { inc.half[k] })
+    u := axes[(k + 1) % 3] * inc.half[(k + 1) % 3]
+    v := axes[(k + 2) % 3] * inc.half[(k + 2) % 3]
+    poly: [8]vec3
+    tmp: [8]vec3
+    poly[0] = center - u - v
+    poly[1] = center + u - v
+    poly[2] = center + u + v
+    poly[3] = center - u + v
+    count := 4
+    for i in 0..3 {
+        if i == face { continue }
+        count = clip_face(poly[..count], tmp[..], basis[i], ref.half[i])
+        count = clip_face(tmp[..count], poly[..], -basis[i], ref.half[i])
+    }
+    for p in poly[..count] {
+        d := dot(p, outward)
+        if d > margin + 0.000001 { continue }
+        point := origin + p - outward * (d * 0.5)
+        duplicate := false
+        for prev in m.points[..m.count] {
+            if length_sq(prev - point) < 1e-14 { duplicate = true }
+        }
+        if !duplicate {
+            m.points[m.count] = point
+            m.count += 1
+        }
+    }
+}
+
+// Positive margin also admits near contacts for the impact solver.
+fn box_manifold(a: Obb, b: Obb, margin: f32) -> BoxManifold {
+    if margin < 0.0 || min_component(a.half) < 0.0 || min_component(b.half) < 0.0 { return BoxManifold{} }
+    f := box_feature(a, b, false)
+    if f.depth < -margin { return BoxManifold{} }
+    m := BoxManifold{normal: f.normal, depth: fmax(0.0, f.depth)}
+    if f.axis < 3 {
+        face_points(&m, a, b, f.axis, -f.normal, margin)
+    } else if f.axis < 6 {
+        face_points(&m, b, a, f.axis - 3, f.normal, margin)
+    } else {
+        p, q := supporting_edge(a, (f.axis - 6) / 3, -f.normal)
+        x, y := supporting_edge(b, (f.axis - 6) % 3, f.normal)
+        first, second := segment_points(p, q, x, y)
+        m.points[0] = (first + second) * 0.5
+        m.count = 1
+    }
+    return m
+}
+
+fn box_manifold(a: Obb, b: Obb) -> BoxManifold { return box_manifold(a, b, 0.0) }
 fn contact(a: Obb, b: Aabb) -> Contact { return contact(a, oriented_box(b)) }
 fn contact(a: Aabb, b: Obb) -> Contact { return contact(oriented_box(a), b) }
 
@@ -403,13 +508,18 @@ priv fn nearest_segment(a: vec3, b: vec3, p: vec3) -> vec3 {
 
 // The shortest vector from the second line segment to the first.
 priv fn segment_delta(p: vec3, q: vec3, a: vec3, b: vec3) -> vec3 {
+    x, y := segment_points(p, q, a, b)
+    return x - y
+}
+
+priv fn segment_points(p: vec3, q: vec3, a: vec3, b: vec3) -> (vec3, vec3) {
     u := q - p
     v := b - a
     w := p - a
     uu := dot(u, u)
     vv := dot(v, v)
-    if uu == 0.0 { return p - nearest_segment(a, b, p) }
-    if vv == 0.0 { return nearest_segment(p, q, a) - a }
+    if uu == 0.0 { return (p, nearest_segment(a, b, p)) }
+    if vv == 0.0 { return (nearest_segment(p, q, a), a) }
     uv := dot(u, v)
     uw := dot(u, w)
     vw := dot(v, w)
@@ -418,7 +528,7 @@ priv fn segment_delta(p: vec3, q: vec3, a: vec3, b: vec3) -> vec3 {
     if det > 0.0 { s = clamp((uv * vw - vv * uw) / det, 0.0, 1.0) }
     t := clamp((uv * s + vw) / vv, 0.0, 1.0)
     s = clamp((uv * t - uw) / uu, 0.0, 1.0)
-    return (p + u * s) - (a + v * t)
+    return (p + u * s, a + v * t)
 }
 
 fn contact(a: Capsule, b: Capsule) -> Contact {
@@ -580,4 +690,57 @@ fn cast_segment(mesh: *TriangleMesh, origin: vec3, motion: vec3) -> (i64, SweepH
         id = i
     }
     return (id, best)
+}
+
+// Motion and turn are total displacement and world-axis radians over [0,1].
+// On exhaustion, fraction is the last safe time, not a confirmed impact.
+struct RotationCast { hit: bool, fraction: f32, normal: vec3, limited: bool }
+
+fn moved_box(b: Obb, motion: vec3, turn: vec3, t: f32) -> Obb {
+    q := normalize(b.rotation)
+    angle := length(turn)
+    if angle > 0.0 { q = normalize(quat_axis_angle(turn, angle * t) * q) }
+    return Obb{b.center + motion * t, b.half, q}
+}
+
+// At every iteration freeze the separating plane in world space. The
+// projected speed of every point is bounded by the relative translation
+// and |axis x angular velocity| times the box's circumscribed radius.
+priv fn rotating_cast(a: Obb, da: vec3, turn_a: vec3, radius: f32, b: Obb, db: vec3, turn_b: vec3) -> RotationCast {
+    if min_component(a.half) < 0.0 || min_component(b.half) < 0.0 { return RotationCast{} }
+    time: f32
+    ra := length(a.half)
+    rb := length(b.half)
+    for _iteration in 0..64 {
+        y := moved_box(b, db, turn_b, time)
+        n: vec3
+        gap: f32
+        if radius >= 0.0 {
+            center := a.center + da * time
+            delta := center - closest_point(y, center)
+            gap = length(delta) - radius
+            n = if length_sq(delta) > 0.0 { normalize(delta) } else { contact(Sphere{center, radius}, y).normal }
+        } else {
+            x := moved_box(a, da, turn_a, time)
+            f := box_feature(x, y, false)
+            n = f.normal
+            gap = -f.depth
+        }
+        if gap <= 0.00001 { return RotationCast{hit: true, fraction: time, normal: n} }
+        bound := dot(db - da, n) + length(cross(n, turn_a)) * ra + length(cross(n, turn_b)) * rb
+        if bound <= 0.0 || gap > bound * (1.0 - time) + 0.00001 { return RotationCast{} }
+        next := fmin(1.0, time + gap / bound)
+        if next <= time { break }
+        time = next
+    }
+    return RotationCast{fraction: time, limited: true}
+}
+
+fn sweep_rotating(a: Obb, da: vec3, turn_a: vec3, b: Obb, db: vec3, turn_b: vec3) -> RotationCast {
+    return rotating_cast(a, da, turn_a, -1.0, b, db, turn_b)
+}
+
+fn sweep_rotating(s: Sphere, motion: vec3, b: Obb, box_motion: vec3, turn: vec3) -> RotationCast {
+    if s.radius < 0.0 { return RotationCast{} }
+    return rotating_cast(Obb{center: s.center}, motion, vec3(0), s.radius, b, box_motion, turn)
 }

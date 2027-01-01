@@ -106,11 +106,50 @@ fn main() {
 
 Box half extents must be positive. Static and dynamic boxes share one array.
 A zero inverse mass fixes a box. The solver uses world-space angular velocity,
-the inverse inertia tensor of a uniform cuboid and one approximate contact
-point per pair. Gravity, friction and restitution start at zero. The default
-is six passes. This solver uses discrete contacts and has no contact cache
-or sleep. Thin geometry, fast motion and tall stacks require care. Sphere
-and cuboid simulations are separate. They do not exchange impulses.
+the inverse inertia tensor of a uniform cuboid and up to eight points per
+[contact manifold](geometry.md#oriented-boxes). Gravity, friction and
+restitution start at zero. The default is six passes.
+
+## Mixed shapes
+
+Reserve one slot per sphere and cuboid, including static bodies. Reuse
+the solver and both slices across ticks.
+
+```marvin
+use std.physics
+
+fn main() {
+    balls := []BallBody{BallBody{shape: Sphere{vec3(-2,0,0),0.5},
+        inverse_mass: 1, velocity: vec3(240,0,0)}}
+    boxes := []BoxBody{BoxBody{shape: Obb{half: vec3(0.5)}, inverse_mass: 1}}
+    solver := box_solver(len(balls) + len(boxes))
+    solver.restitution = 1
+    solver.step_mixed(balls, boxes, 1.0 / 120.0)
+    assert solver.impacts == 1 && solver.unspent_time == 0
+    assert boxes[0].velocity.x > 239
+}
+```
+
+Both `step_boxes` and `step_mixed` advance all bodies to the earliest
+detected fast impact, exchange impulses and sweep again for the rest of
+the tick. A sphere qualifies when it travels half its radius. A box uses
+translation plus the maximum corner travel from rotation, with a threshold
+of half its smallest half extent. Slow contacts use discrete passes.
+`impacts` counts swept events in the last step.
+
+Use small fixed ticks. Separating contacts with rotating boxes are
+rechecked in increments of up to 0.1 radians, so very brief recontacts can
+still be missed. The solver bounds work to 64 plus four iterations per
+body across the step. On exhaustion or stalled progress, `unspent_time`
+reports seconds of motion left. Gravity has already been applied for the
+whole tick. Reduce the fixed step if this occurs regularly.
+
+Mixed steps wake dynamic balls and rebuild contacts each tick. For
+sphere-only simulations with fixed AABBs, `step_balls` also supports
+warm starts and group sleeping. The [mixed example](../../examples/physics_mixed.marv)
+measures 32 ball and cube stacks at 120 Hz and checks final heights.
+Run `marvin run examples/physics_mixed.marv --cpu native --count-memory`
+to check allocations and slice copies during the simulation.
 
 ## Character movement
 

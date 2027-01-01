@@ -81,6 +81,26 @@ and nine edge cross products. Nearly parallel edges with squared cross
 length below 1e-12 are skipped. `sweep(sphere, motion, box)` casts in the
 fixed box's local frame. Extents must be nonnegative.
 
+`box_manifold(a, b)` returns a `BoxManifold` with the separation normal
+for the first box, penetration depth and world-space `points[..count]`.
+Zero points means no contact. Clipping the incident face against the
+reference face gives up to eight points. An edge pair gives one midpoint
+between the closest points on the two edges. An optional third argument
+admits small positive gaps with zero penetration depth.
+
+Use `sweep_rotating(a, da, turn_a, b, db, turn_b)` for two oriented boxes
+or `sweep_rotating(sphere, motion, box, box_motion, turn)` for a sphere and
+a box. Supply total displacements over the interval. Each turn vector
+gives a world-space axis with magnitude in radians. For example,
+`vec3(0, PI, 0)` turns halfway around Y. Use
+`moved_box(box, motion, turn, fraction)` to evaluate a pose.
+
+A `RotationCast` reports `hit`, `fraction` in [0, 1] and the normal for the
+first shape at impact. Gaps up to 0.00001 count as hits. Check `limited`
+before treating a miss as clear. If progress stalls or 64 iterations run
+out, the fraction gives the conservative advance reached so far. Recast
+the remaining motion from that pose.
+
 ## Capsules and triangle meshes
 
 `Capsule{a, b, radius}` uses the centres of the two hemispheres. Equal

@@ -1,0 +1,40 @@
+// Drop 32 ball and cube stacks onto a shared floor.
+use std.physics
+
+fn main() {
+    count := 32
+    balls := alloc[BallBody](count)
+    boxes := alloc[BoxBody](count + 1)
+    boxes[count] = BoxBody{shape: Obb{center: vec3(0, -1, 0), half: vec3(20, 1, 20)}}
+    for i in 0..count {
+        p := vec3(f32(i % 8) * 2, 3, f32(i / 8) * 2)
+        boxes[i] = BoxBody{shape: Obb{center: p, half: vec3(0.5)}, inverse_mass: 1}
+        balls[i] = BallBody{shape: Sphere{p + vec3(0, 2, 0), 0.5}, inverse_mass: 1}
+    }
+    solver := box_solver(len(balls) + len(boxes))
+    solver.gravity = vec3(0, -9.81, 0)
+    solver.friction = 0.5
+    solver.iterations = 8
+    budget := frame_budget(8333333, 120)
+    when MEMORY_COUNTING { start := memory_stats() }
+    for _tick in 0..240 {
+        before := time_ns()
+        solver.step_mixed(balls, boxes, 1.0 / 120.0)
+        budget.record_ns(time_ns() - before)
+        assert solver.unspent_time == 0
+    }
+    when MEMORY_COUNTING { work := memory_since(start) }
+    stats := budget.frame_stats()
+    error: f32
+    for i in 0..count {
+        error = fmax(error, abs(boxes[i].shape.center.y - 0.5))
+        error = fmax(error, abs(balls[i].shape.center.y - 1.5))
+    }
+    assert error < 0.01
+    print("32 mixed stacks, final 120 ticks, ns p50 p95 p99 worst", stats.p50_ns, stats.p95_ns, stats.p99_ns, stats.worst_ns)
+    print("missed", stats.missed, "max height error", error)
+    when MEMORY_COUNTING {
+        assert work.allocations == 0 && work.copies == 0
+        print("tick allocations", work.allocations, "slice copies", work.copies)
+    }
+}
