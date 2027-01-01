@@ -1,0 +1,8 @@
+struct Item { id: u32 }
+fn main() {
+    i := 0
+    print(field_count[i64]())
+    print(field_type[Item](i))
+    print(field_offset[Item](-1))
+    print(field_name[Item](1))
+}

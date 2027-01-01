@@ -17,6 +17,7 @@
 build/
 tmp/
 bench/bin/
+.marvin-bench/
 __pycache__/
 *.o
 *.exe

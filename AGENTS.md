@@ -28,6 +28,10 @@ For stable addresses across growth or packed field arrays, see
 [std.storage](docs/std/storage.md). The existing core `Pool[T]` remains useful
 for fixed-size collections.
 
+For typed columns use `soa[Record](capacity)`. Measure repeatable workloads with
+`marvin bench` and enable `--count-memory` for allocation budgets. For bounded
+binary formats use [std.binary](docs/std/binary.md).
+
 For custom game data formats, see [std.text](docs/std/text.md) and the [marker loader](examples/markers/main.marv).
 
 ## Fast Agent Workflow

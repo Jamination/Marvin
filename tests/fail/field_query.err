@@ -1,0 +1,4 @@
+field_query.marv:4:27: error: field_count[i64]: expected a struct
+field_query.marv:5:27: error: field_type[Item]: expected one constant integer field index
+field_query.marv:6:29: error: field_offset[Item]: field index -1 out of range (field count 1)
+field_query.marv:7:27: error: field_name[Item]: field index 1 out of range (field count 1)

@@ -240,7 +240,7 @@ A value or declaration cannot cross the boundary to C: a type C has no equivalen
 
 ### E0902 layout-mismatch
 
-A compile-time layout check failed: `offsetof`, `variant_count`, `std140_size`, `std430_size` or `hlsl_cbuffer_size` was given a type or field whose layout in Marvin differs from the one asked for.
+A compile-time field or layout query, generated column descriptor or GPU layout check requires a compatible type, field and layout.
 
 ### E0903 shader-subset
 

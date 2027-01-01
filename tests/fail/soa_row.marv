@@ -1,0 +1,6 @@
+use std.storage
+
+fn main() {
+    t := soa[i32](1)
+    print(t.rows.count())
+}

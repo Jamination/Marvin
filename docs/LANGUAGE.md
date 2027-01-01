@@ -743,6 +743,31 @@ values; other slices and arrays as `[a, b]`; structs as `Name{field: value}`; tu
 enums as `Variant(fields)`; a `Map` as `{key: value, key: value}` in insertion order; pointers as
 hexadecimal addresses. Print a `Vec` as `v[..]` (`print(v)` shows the struct with its whole buffer).
 
+### Struct field queries
+
+`field_count[T]()` gives the number of named fields in declaration order.
+For a zero-based constant integer index `i`, `field_name[T](i)` and
+`field_type[T](i)` return strings. The type string uses the compiler's
+canonical spelling, including substituted generic arguments. It is intended
+for display. It does not introduce a type name into scope.
+
+`field_offset[T](i)` and `field_size[T](i)` give byte offsets and sizes as
+`i64` for addressable fields. Anonymous padding is skipped. Named bit-fields
+have a name and type but no independent byte layout. Ordinary type visibility
+applies. The compiler resolves these queries without a runtime field table.
+
+```marvin
+struct Vertex { position: vec3, colour: u32 }
+const N = field_count[Vertex]()
+const LAST = field_name[Vertex](N - 1)
+
+fn main() {
+    assert LAST == "colour" && field_type[Vertex](1) == "u32"
+    assert field_offset[Vertex](1) == offsetof[Vertex](colour)
+    assert field_size[Vertex](1) == 4
+}
+```
+
 ## Standard library
 
 Always available, no `use`. Every function below can also be called as a method on its first

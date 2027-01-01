@@ -414,3 +414,38 @@ level 1 tiles 4096 bullet at vec2(3.0, 1.5) level bytes 8208 frame leak 0
 level 2 tiles 8192 bullet at vec2(3.0, 1.5) level bytes 16400 frame leak 0
 level done 1 4096 16384 left over 0
 ```
+
+## Allocation and copy counters
+
+Build or run with `--count-memory` to enable thread-local counters.
+`MEMORY_COUNTING` is a compile-time boolean. Without the option counter
+updates are omitted and snapshots return zero. Assert the flag in a budget
+test to catch a missing option.
+
+```marvin
+fn main() {
+    assert MEMORY_COUNTING
+    start := memory_stats()
+    m := mark()
+    values := alloc[u32](10)
+    copy(values[2..], values[..5])
+    release(m)
+    work := memory_since(start)
+    assert work.allocations == 1 && work.allocated_bytes == 40
+    assert work.copies == 1 && work.copied_bytes == 20
+}
+```
+
+`memory_stats()` returns cumulative `MemoryStats` for the calling thread.
+`memory_since(start)` subtracts a snapshot on that thread. Take snapshots
+outside setup and before printing. Nested measurements are independent.
+
+- Count positive-sized requests to the main or region arena and to explicit
+  sub-arenas, including library requests. Count requested bytes before rounding.
+  Reserving a backing block and allocating within it are separate requests.
+  Releasing storage never subtracts traffic. Use `mem_used()` for retained space.
+- Count nonempty `copy(dst, src)` calls, including overlaps, using the smaller
+  slice length times element size. Raw `memcopy`, assignments, implicit compiler
+  copies, external allocators and GPU transfers are outside these counters.
+- Collect worker snapshots on each worker. The parent's counters exclude worker
+  activity. Instrumentation affects timing, so measure speed separately.

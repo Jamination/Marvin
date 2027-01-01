@@ -66,6 +66,7 @@ fn is_valid[T](p: *StablePool[T], h: Handle) -> bool { p.index.slots.is_valid(h)
 fn reserve[T](p: *StablePool[T], n: i64) {
     assert n >= 0 && n <= 0x100000000, "invalid stable pool capacity"
     if n <= p.capacity() { return }
+    if p.page_size <= 0 { panic("invalid page size: initialise with stable_pool[T](page_size)") }
     page_count := (n + p.page_size - 1) / p.page_size
     reserve_rows(&p.index, min(0x100000000, page_count * p.page_size))
     p.pages.reserve(page_count)
@@ -189,3 +190,13 @@ fn remove(s: *SoA, h: Handle) -> bool {
 }
 
 fn clear(s: *SoA) { clear_rows(&s.index) }
+
+// The compiler fills this descriptor with one Column[FieldType] per field of T.
+struct SoaColumns[T] {}
+struct SoaTable[T] { rows: *SoA, cols: SoaColumns[T] }
+
+fn soa[T](capacity: i64) -> SoaTable[T] {
+    table := SoaTable[T]{rows: soa_new(capacity)}
+    __init_columns(&table.cols, table.rows)
+    return table
+}

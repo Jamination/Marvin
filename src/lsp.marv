@@ -1440,7 +1440,7 @@ priv fn lsp_handle_completion(srv: *LspServer, id_json: str, path: str, line0: i
         }
     }
     // Builtins & keywords
-    builtins := []str{"print", "put", "fmt", "len", "sizeof", "offsetof", "cast", "ptr", "mkslice", "memcopy", "memfill", "hash", "clone", "panic", "embed", "sqrt", "fabs", "fmin", "fmax", "popcnt", "ctz", "clz", "bswap", "rotl", "rotr", "mulhi"}
+    builtins := []str{"print", "put", "fmt", "len", "sizeof", "field_count", "field_name", "field_type", "field_offset", "field_size", "offsetof", "cast", "ptr", "mkslice", "memcopy", "memfill", "hash", "clone", "panic", "embed", "sqrt", "fabs", "fmin", "fmax", "popcnt", "ctz", "clz", "bswap", "rotl", "rotr", "mulhi"}
     for b in builtins {
         if (len(prefix) == 0 || starts_with(to_lower(b), pref_low)) && !seen.has(b) {
             seen.set(b, true)

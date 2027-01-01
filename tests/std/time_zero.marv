@@ -1,0 +1,4 @@
+fn main() {
+    f: FixedStep
+    print(f.alpha())
+}

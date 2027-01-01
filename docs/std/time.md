@@ -109,7 +109,7 @@ unclamped frame time exponentially (each frame counts 10%), which is steady enou
 ## FixedStep
 
 Use `fixed_step(hz)` with a positive rate before calling `advance` or `alpha`.
-A zero step makes the interpolation fraction undefined (`0 / 0` on a fresh value).
+Both calls panic on a zero, negative or NaN step before dividing.
 
 The fixed-timestep accumulator ("fix your timestep"): rendering runs as fast as it likes, the
 simulation advances in steps of constant length. Physics then behaves the same at 30 and at

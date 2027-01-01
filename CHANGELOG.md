@@ -23,6 +23,10 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   See the [migration examples](docs/std/sdl3.md#migrating-from-080).
 
 ### Added
+- Compile-time struct field queries and [generated typed columns](docs/std/storage.md#generate-columns-from-a-struct).
+- [Project benchmarks](docs/PROFILING.md#whole-program-benchmarks) and opt-in [memory counters](docs/std/mem.md#allocation-and-copy-counters).
+- [Bounded binary readers and writers](docs/std/binary.md) with explicit byte order.
+- Guard invalid zero states during random rejection sampling, fixed-step simulation and stable pool growth.
 - [`std.storage`](docs/std/storage.md) adds growable pools with stable addresses and typed structure-of-arrays columns. Core pools now support `reserve` and allocation-free `try_insert` and retire slots before generation wraparound.
 - [`std.text`](docs/std/text.md) adds a borrowing text cursor, numeric and quoted reads, escaping and source locations for game-defined formats. See the [marker loader](examples/markers/main.marv).
 - [Property testing](docs/std/property.md) with `std.property` generates inputs, shrinks failing cases and reports replay flags. Use `marvin test --seed N --cases N --shrinks N` to control each run.

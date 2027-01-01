@@ -203,6 +203,7 @@ fn fixed_step(hz: f32) -> FixedStep {
 // adds the frame time `dt` (ignored if negative) and returns how many fixed updates to run
 // now (0..max_steps)
 fn advance(f: *FixedStep, dt: f64) -> i64 {
+    if !(f.step > 0.0) { panic("invalid simulation step: initialise with fixed_step(hz)") }
     if dt > 0.0 {
         f.acc += dt
     }
@@ -227,6 +228,7 @@ fn advance(f: *FixedStep, dt: f32) -> i64 {
 // how far the frame is between the last two simulation states, in [0, 1): draw
 // lerp(previous, current, alpha)
 fn alpha(f: *FixedStep) -> f32 {
+    if !(f.step > 0.0) { panic("invalid simulation step: initialise with fixed_step(hz)") }
     return f32(f.acc / f.step)
 }
 

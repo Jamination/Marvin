@@ -1,0 +1,4 @@
+fn main() {
+    r: Rng
+    print(r.in_sphere())
+}

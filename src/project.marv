@@ -6,7 +6,7 @@ priv fn project_error(reason: str) -> never {
     exit(1)
 }
 
-priv fn project_name(s: str) -> bool {
+fn project_name(s: str) -> bool {
     if s == "" || len(s) > 100 || starts_with(s, "-") { return false }
     for c in s {
         if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') { return false }

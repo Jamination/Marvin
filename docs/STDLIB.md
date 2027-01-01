@@ -26,6 +26,7 @@ See [Zero Is Initialised](ZERO_STATE.md) for types you can use immediately and t
 | `std.gltf` | GLB 2.0 triangles, materials, embedded images and transform tracks | nothing | [std/gltf.md](std/gltf.md) |
 | `std.display` | windowed GPU rendering, uploads, resolution changes and presentation | window dependencies and Vulkan 1.3 | [std/display.md](std/display.md) |
 | `std.storage` | growable pools with stable addresses and typed structure-of-arrays columns sharing generational handles | nothing | [std/storage.md](std/storage.md) |
+| `std.binary` | bounded byte readers and writers with explicit endianness | nothing | [std/binary.md](std/binary.md) |
 | `std.text` | byte cursors for custom formats, numbers, quoted strings and source locations | nothing | [std/text.md](std/text.md) |
 | `std.asset` | files (also opened piece by piece, created exclusively, locked), directories, per-user data and config directories, paths, cached asset loading, hot-reload polling, config reader, JSON reader and serializer (`json_stringify` / `json_stringify_pretty`) | nothing | [std/asset.md](std/asset.md) |
 | `std.jobs` | Persistent worker pools, synchronous ranges and per-lane jobs | std.os | [std/jobs.md](std/jobs.md) |

@@ -1,0 +1,131 @@
+// Borrow caller storage. A failed operation leaves position and output bytes unchanged.
+enum ByteOrder { LittleEndian, BigEndian }
+struct BinaryReader { data: []u8, offset: i64, order: ByteOrder }
+struct BinaryWriter { data: []u8, offset: i64, order: ByteOrder }
+
+fn binary_reader(data: []u8, order: ByteOrder) -> BinaryReader {
+    return BinaryReader{data: data, order: order}
+}
+fn binary_writer(data: []u8, order: ByteOrder) -> BinaryWriter {
+    return BinaryWriter{data: data, order: order}
+}
+
+priv fn fits_bytes(size: i64, at: i64, n: i64) -> bool {
+    return at >= 0 && at <= size && n >= 0 && n <= size - at
+}
+
+fn read_bytes(r: *BinaryReader, n: i64) -> ([]u8, bool) {
+    if !fits_bytes(len(r.data), r.offset, n) { return ([]u8{}, false) }
+    start := r.offset
+    r.offset += n
+    return (r.data[start..r.offset], true)
+}
+
+fn write_bytes(w: *BinaryWriter, bytes: []u8) -> bool {
+    if !fits_bytes(len(w.data), w.offset, len(bytes)) { return false }
+    copy(w.data[w.offset..], bytes)
+    w.offset += len(bytes)
+    return true
+}
+
+fn written(w: *BinaryWriter) -> []u8 { return w.data[..w.offset] }
+
+fn read_u8(r: *BinaryReader) -> (u8, bool) {
+    b, ok := r.read_bytes(1)
+    if !ok { return (0, false) }
+    value := b[0]
+    return (value, true)
+}
+fn write_u8(w: *BinaryWriter, value: u8) -> bool {
+    if !fits_bytes(len(w.data), w.offset, 1) { return false }
+    w.data[w.offset] = value
+    w.offset += 1
+    return true
+}
+
+fn read_i8(r: *BinaryReader) -> (i8, bool) {
+    value, ok := r.read_u8()
+    return (i8(value), ok)
+}
+fn write_i8(w: *BinaryWriter, value: i8) -> bool {
+    return w.write_u8(u8(value))
+}
+
+fn read_u16(r: *BinaryReader) -> (u16, bool) {
+    b, ok := r.read_bytes(2)
+    if !ok { return (0, false) }
+    value := if r.order == BigEndian { load_be16(b, 0) } else { load_le16(b, 0) }
+    return (value, true)
+}
+fn write_u16(w: *BinaryWriter, value: u16) -> bool {
+    if !fits_bytes(len(w.data), w.offset, 2) { return false }
+    if w.order == BigEndian { store_be16(w.data, w.offset, value) } else { store_le16(w.data, w.offset, value) }
+    w.offset += 2
+    return true
+}
+
+fn read_i16(r: *BinaryReader) -> (i16, bool) {
+    value, ok := r.read_u16()
+    return (i16(value), ok)
+}
+fn write_i16(w: *BinaryWriter, value: i16) -> bool {
+    return w.write_u16(u16(value))
+}
+
+fn read_u32(r: *BinaryReader) -> (u32, bool) {
+    b, ok := r.read_bytes(4)
+    if !ok { return (0, false) }
+    value := if r.order == BigEndian { load_be32(b, 0) } else { load_le32(b, 0) }
+    return (value, true)
+}
+fn write_u32(w: *BinaryWriter, value: u32) -> bool {
+    if !fits_bytes(len(w.data), w.offset, 4) { return false }
+    if w.order == BigEndian { store_be32(w.data, w.offset, value) } else { store_le32(w.data, w.offset, value) }
+    w.offset += 4
+    return true
+}
+
+fn read_i32(r: *BinaryReader) -> (i32, bool) {
+    value, ok := r.read_u32()
+    return (i32(value), ok)
+}
+fn write_i32(w: *BinaryWriter, value: i32) -> bool {
+    return w.write_u32(u32(value))
+}
+
+fn read_f32(r: *BinaryReader) -> (f32, bool) {
+    value, ok := r.read_u32()
+    return (cast[f32](value), ok)
+}
+fn write_f32(w: *BinaryWriter, value: f32) -> bool {
+    return w.write_u32(cast[u32](value))
+}
+
+fn read_u64(r: *BinaryReader) -> (u64, bool) {
+    b, ok := r.read_bytes(8)
+    if !ok { return (0, false) }
+    value := if r.order == BigEndian { load_be64(b, 0) } else { load_le64(b, 0) }
+    return (value, true)
+}
+fn write_u64(w: *BinaryWriter, value: u64) -> bool {
+    if !fits_bytes(len(w.data), w.offset, 8) { return false }
+    if w.order == BigEndian { store_be64(w.data, w.offset, value) } else { store_le64(w.data, w.offset, value) }
+    w.offset += 8
+    return true
+}
+
+fn read_i64(r: *BinaryReader) -> (i64, bool) {
+    value, ok := r.read_u64()
+    return (i64(value), ok)
+}
+fn write_i64(w: *BinaryWriter, value: i64) -> bool {
+    return w.write_u64(u64(value))
+}
+
+fn read_f64(r: *BinaryReader) -> (f64, bool) {
+    value, ok := r.read_u64()
+    return (cast[f64](value), ok)
+}
+fn write_f64(w: *BinaryWriter, value: f64) -> bool {
+    return w.write_u64(cast[u64](value))
+}

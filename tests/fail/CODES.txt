@@ -115,6 +115,11 @@ extern_var.marv 2:1 E0901
 extern_var.marv 3:1 E0901
 extern_var.marv 4:1 E0205
 extern_var.marv 6:5 E0204
+field_query.marv 3:5 W0001
+field_query.marv 4:27 E0902
+field_query.marv 5:27 E0902
+field_query.marv 6:29 E0902
+field_query.marv 7:27 E0902
 for_condition.marv 4:5 E0208
 for_condition.marv 8:5 E0208
 for_condition.marv 11:5 E0208
@@ -464,6 +469,7 @@ sdl3_handles.marv 14:68 E0503
 sdl3_handles.marv 15:35 E0503
 sdl3_handles.marv 16:43 E0503
 sdl3_handles.marv 17:28 E0503
+soa_row.marv 4:18 E0902
 statements_one_line.marv 4:40 E0203
 statements_one_line.marv 7:25 E0203
 statements_one_line.marv 10:24 E0203

@@ -123,3 +123,33 @@ elements of fixed slices with [std.jobs](jobs.md).
 
 The [spark example](../../examples/storage.marv) combines stable emitters, a
 fixed budget for particles, a vectorisable physics loop and removal by handle.
+
+## Generate columns from a struct
+
+```marvin
+use std.storage
+
+struct Spark { height: f32, speed: f32, owner: Handle }
+
+fn main() {
+    sparks := soa[Spark](1024)
+    h := sparks.rows.insert()
+    *sparks.cols.speed.get(h) = 3.0
+    y := sparks.cols.height.items()
+    v := sparks.cols.speed.items()
+    for i in 0..len(y) { y[i] += v[i] * 0.016 }
+    assert sparks.rows.remove(h)
+}
+```
+
+`soa[T](capacity)` returns a `SoaTable[T]`. Its `rows` pointer owns the same
+table as `soa_new`. The compiler gives `cols` one `Column[FieldType]` for
+each named field of the concrete struct, in declaration order. Each column
+is registered once at construction. Access uses ordinary typed fields with
+no name lookup. A field named `rows` is available as `table.cols.rows`.
+
+Use a nonempty struct with nonzero-sized fields. Nested records stay whole.
+Bit-fields use their declared integer or boolean type in a column. This is a
+storage layout choice for new rows. It does not transpose an existing array.
+Copies of the descriptor share the same table. Use the manual API above to
+select only some fields or add columns dynamically.

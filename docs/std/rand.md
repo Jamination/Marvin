@@ -3,7 +3,7 @@
 Always available (no `use`). Source: `std/rand.marv`.
 
 **Use `rng(seed)` even when the seed is zero.** A bare `Rng{}` stays at
-zero forever. Rejection sampling such as `below(3)` can then loop forever.
+zero forever. Rejection loops such as `below(3)` panic on a rejected draw from this state.
 
 - `Rng`: a small, fast, seedable generator (xoshiro256**). The same seed gives the same
   sequence on every run, machine and build mode, which is what replays, tests and procedural

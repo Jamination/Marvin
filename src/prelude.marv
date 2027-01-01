@@ -52,6 +52,30 @@ __heap_base: i64
 __heap_hwm: i64
 __tests_failed: i64
 
+struct MemoryStats { allocations: i64, allocated_bytes: i64, copies: i64, copied_bytes: i64 }
+when MEMORY_COUNTING {
+    __tls_memory_stats: MemoryStats
+}
+
+fn memory_stats() -> MemoryStats {
+    when MEMORY_COUNTING { return __tls_memory_stats } else { return MemoryStats{} }
+}
+
+fn memory_since(start: MemoryStats) -> MemoryStats {
+    now := memory_stats()
+    return MemoryStats{now.allocations - start.allocations, now.allocated_bytes - start.allocated_bytes,
+        now.copies - start.copies, now.copied_bytes - start.copied_bytes}
+}
+
+inline fn __count_alloc(bytes: i64) {
+    when MEMORY_COUNTING {
+        if bytes > 0 {
+            __tls_memory_stats.allocations += 1
+            __tls_memory_stats.allocated_bytes += bytes
+        }
+    }
+}
+
 // this thread's id + 1 (0: not known yet, a thread a C library created; see __thread_key)
 __tls_id: i64
 // the next id + 1 to hand out (the main thread has id 0)
@@ -756,6 +780,7 @@ inline fn __alloc_raw(n: i64) -> i64 {
     if n < 0 {
         __size_fail(n)
     }
+    when MEMORY_COUNTING { __count_alloc(n) }
     n = (n + 15) & ~15
     p := __heap_cur
     if u64(n) > u64(__heap_end - p) {
@@ -2248,6 +2273,12 @@ inline fn swap[T](a: *T, b: *T) {
 // returns that number
 inline fn copy[T](dst: []T, src: []T) -> i64 {
     n := min(len(dst), len(src))
+    when MEMORY_COUNTING {
+        if n > 0 {
+            __tls_memory_stats.copies += 1
+            __tls_memory_stats.copied_bytes += n * sizeof[T]()
+        }
+    }
     d := cast[i64](ptr(dst))
     s := cast[i64](ptr(src))
     if d > s && d < s + n * sizeof[T]() {

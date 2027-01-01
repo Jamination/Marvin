@@ -1,0 +1,33 @@
+use std.storage
+struct Record[T] { count: u8, rows: T, name: str, pos: vec3 }
+const FIELDS = field_count[Record[f32]]()
+const LABEL = field_name[Record[f32]](FIELDS - 2)
+const OFFSET = field_offset[Record[f32]](2)
+
+fn check_record[T](t: *SoaTable[T]) {
+    assert field_count[T]() == FIELDS
+    assert field_size[T](1) == sizeof[f32]()
+    assert field_type[T](1) == "f32"
+    assert t.rows.count() == 0
+}
+
+fn main() {
+    assert FIELDS == 4 && LABEL == "name"
+    assert OFFSET == offsetof[Record[f32]](name)
+    t := soa[Record[f32]](0)
+    check_record(&t)
+    a := t.rows.insert()
+    b := t.rows.insert()
+    *t.cols.count.get(b) = 9
+    *t.cols.rows.get(b) = 1.5
+    *t.cols.name.get(b) = "second"
+    *t.cols.pos.get(b) = vec3(1.0)
+    t.rows.reserve(100)
+    assert t.rows.remove(a)
+    assert t.cols.count.items()[0] == 9 && t.cols.rows.items()[0] == 1.5
+    assert *t.cols.name.get(b) == "second" && t.cols.pos.items()[0].y == 1.0
+    assert t.cols.rows.get(a) == nil
+    reuse := t.rows.try_insert()
+    assert *t.cols.count.get(reuse) == 0 && *t.cols.name.get(reuse) == ""
+    print("columns ok")
+}

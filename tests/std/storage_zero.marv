@@ -1,0 +1,5 @@
+use std.storage
+fn main() {
+    p: StablePool[i64]
+    print(p.insert(1).gen)
+}

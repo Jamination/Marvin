@@ -135,6 +135,7 @@ fn __arena_take(a: *Arena, bytes: i64) -> i64 {
     if bytes < 0 || bytes > a.end - p || (bytes + 15) & ~15 > a.end - p {
         panic("arena exhausted")
     }
+    when MEMORY_COUNTING { __count_alloc(bytes) }
     n := (bytes + 15) & ~15
     a.cur = p + n
     // only memory that was handed out before can hold old data

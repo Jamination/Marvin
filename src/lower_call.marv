@@ -1465,6 +1465,29 @@ fn call_fn(self: *Fx, d: *FnDecl, di: i64, nest: i64, explicit: Opt[Vec[i64]], r
             }
         }
     }
+    // Report an invalid generated row at the call, before resolving the
+    // return type inside the library.
+    if d.name == "soa" && self.cx.lib_file(d.pos.file) && self.cx.file_names[d.pos.file] == "<std/storage.marv>" && targs.len == 1 {
+        match self.cx.types.k(targs[0]) {
+            Struct(sid) => {
+                info := self.cx.types.structs[sid]
+                if info.fields.len == 0 {
+                    self.err(pos, fmt("SoaColumns[", info.name, "]: expected a nonempty row struct"))
+                    return val_err()
+                }
+                for f in info.fields {
+                    if self.cx.types.size_of(f.1) == 0 {
+                        self.err(pos, fmt("SoaColumns[", info.name, "]: field `", f.0, "` has zero size"))
+                        return val_err()
+                    }
+                }
+            }
+            _ => {
+                self.err(pos, fmt("SoaColumns[", self.tyname(targs[0]), "]: expected a row struct"))
+                return val_err()
+            }
+        }
+    }
     fid, ptys, rty := if nest >= 0 {
         (self.cx.nested[nest].fid, clone(self.cx.nested[nest].ptys), self.cx.nested[nest].rty)
     } else {
@@ -1734,6 +1757,37 @@ priv fn one_targ(self: *Fx, name: str, targs: Opt[[]i64], pos: Pos) -> i64 {
 // ---------- builtins ----------
 fn builtin(self: *Fx, name: str, targs: Opt[[]i64], args: []Expr, expect: Opt[i64], pos: Pos) -> Opt[Val] {
     match name {
+        "field_count", "field_name", "field_type", "field_offset", "field_size" => {
+            t := self.one_targ(name, targs, pos)
+            if t < 0 || t == T_ERR { return Some(val_err()) }
+            match self.cx.reflect_field(name, t, args, pos) {
+                Some(cv) => return Some(self.const_val(None, cv, false, expect, pos))
+                None => return Some(val_err())
+            }
+        }
+        "__init_columns" if self.cx.lib_file(pos.file) && self.cx.file_names[pos.file] == "<std/storage.marv>" && len(args) == 2 => {
+            dst := self.auto_deref(self.expr(&args[0], None))
+            rows := self.expr(&args[1], None)
+            match self.cx.types.k(dst.ty) {
+                Struct(sid) => {
+                    self.cx.types.layout_struct(sid)
+                    info := self.cx.types.structs[sid]
+                    for i, f in info.fields {
+                        match self.cx.types.k(f.1) {
+                            Struct(col) => {
+                                vs := vec[Val]()
+                                vs.push(rows)
+                                v := self.call_rt("column", self.cx.types.structs[col].targs, vs, pos)
+                                self.store(self.mval(f.1, self.add_off(dst.v, info.offsets[i])), v)
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+            return Some(val_unit())
+        }
         "len", "sizeof", "variant_count", "offsetof", "std140_size", "std430_size", "hlsl_cbuffer_size" => {
             return Some(self.builtin_layout(name, targs, args, pos))
         }

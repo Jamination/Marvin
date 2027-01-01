@@ -61,6 +61,7 @@ fn below(r: *Rng, n: u64) -> u64 {
         if (m & 0xFFFFFFFF) < n {
             t := (0x100000000 - n) % n
             while (m & 0xFFFFFFFF) < t {
+                require_seed(r)
                 m = (next_u64(r) >> 32) * n
             }
         }
@@ -122,6 +123,7 @@ fn in_circle(r: *Rng) -> vec2 {
         if x * x + y * y < 1.0 {
             return vec2(x, y)
         }
+        require_seed(r)
     }
 }
 
@@ -134,6 +136,7 @@ fn in_sphere(r: *Rng) -> vec3 {
         if x * x + y * y + z * z < 1.0 {
             return vec3(x, y, z)
         }
+        require_seed(r)
     }
 }
 
@@ -165,7 +168,13 @@ fn normal(r: *Rng, mean: f32, stddev: f32) -> f32 {
         if s < 1.0 && s > 0.0 {
             return mean + stddev * f32(u * sqrt(-2.0 * log(s) / s))
         }
+        require_seed(r)
     }
+}
+
+// Only check rejected samples. Valid draws and the raw generator stay unchanged.
+priv fn require_seed(r: *Rng) {
+    if (r.s0 | r.s1 | r.s2 | r.s3) == 0 { panic("invalid random state: initialise with rng(seed)") }
 }
 
 // ---------- default generator ----------
