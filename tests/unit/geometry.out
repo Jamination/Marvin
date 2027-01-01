@@ -1,2 +1,4 @@
 ok   box index agrees with all pairs
 ok   sphere casts agree with sampled overlaps
+ok   oriented boxes separate along their contact normal
+ok   capsule triangle sweeps catch sampled intersections

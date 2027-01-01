@@ -21,3 +21,20 @@ test "isolated ball impacts conserve momentum and obey restitution" {
         return momentum_error < 0.001 && speed_error < 0.0001
     })
 }
+
+test "fast ball pairs agree with analytic impact positions" {
+    property("relative sweep", fn(c: *PropertyCase) -> bool {
+        gap := f32(c.integer(1, 40))
+        a := f32(c.integer(1, 50))
+        b := f32(c.integer(1, 50))
+        dt := (gap + 5.0) / (a + b)
+        s := ball_solver(2)
+        s.restitution = 1
+        balls := []BallBody{
+            BallBody{shape: Sphere{vec3(0), 0.5}, inverse_mass: 1, velocity: vec3(a, 0, 0)},
+            BallBody{shape: Sphere{vec3(gap + 1.0, 0, 0), 0.5}, inverse_mass: 1, velocity: vec3(-b, 0, 0)},
+        }
+        s.step_balls(balls, []Aabb{}, dt)
+        return s.impacts == 1 && abs(balls[0].shape.center.x - (gap - b * dt)) < 0.0001 && abs(balls[1].shape.center.x - (1.0 + a * dt)) < 0.0001
+    })
+}

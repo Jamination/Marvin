@@ -1,0 +1,38 @@
+use std.physics
+fn main() {
+    a := vec3(-10, 0, -10)
+    b := vec3(-10, 0, 10)
+    c := vec3(10, 0, 10)
+    d := vec3(10, 0, -10)
+    floor_face := Triangle{a, b, c}
+    wall := Triangle{vec3(2, 0, -10), vec3(2, 10, 0), vec3(2, 0, 10)}
+    faces := []Triangle{floor_face, Triangle{a, c, d}, wall}
+    mesh := triangle_mesh(faces)
+    faces[2] = Triangle{}
+    actor := Capsule{vec3(0, 3, 0), vec3(0, 4, 0), 0.5}
+    hit := sweep(actor, vec3(0, -8, 0), floor_face)
+    assert hit.hit && abs(hit.fraction - 0.3125) < 0.0001 && hit.normal.y > 0.999
+    assert !sweep(actor, vec3(0, 4, 0), floor_face).hit
+    assert contact(Sphere{vec3(0, 0.5, 0), 0.5}, floor_face).hit
+    assert contact(actor, Capsule{vec3(0, 3, 0), vec3(0, 4, 0), 0.5}).depth == 1.0
+    assert !contact(actor, Sphere{vec3(5, 3, 0), 1.0}).hit
+    assert contact(actor, Triangle{actor.a, actor.b, actor.b}).hit
+    assert closest_point(Triangle{}, vec3(1, 2, 3)) == vec3(0)
+    start := memory_stats()
+    id, ray := mesh.cast_segment(vec3(0, 2, 0), vec3(0, -4, 0))
+    assert id == 0 && ray.hit && ray.fraction == 0.5 && ray.normal.y > 0.99
+    wid, wall_hit := mesh.cast_sphere(Sphere{vec3(0, 2, 0), 0.25}, vec3(10, 0, 0))
+    assert wid == 2 && abs(wall_hit.fraction - 0.175) < 0.0001
+    fall := mesh.move_capsule(&actor, vec3(0, -20, 0), 0.7)
+    assert fall.grounded && fall.blocked && abs(actor.a.y - 0.5) < 0.0001
+    slide := mesh.move_capsule(&actor, vec3(10, 0, 2), 0.7)
+    assert slide.blocked && slide.grounded && abs(actor.a.x - 1.5) < 0.0001 && abs(actor.a.z - 2.0) < 0.0001
+    jump := mesh.move_capsule(&actor, vec3(-2, 2, 0), 0.7)
+    assert !jump.grounded && !jump.blocked && jump.moved.y == 2.0
+    assert memory_since(start).allocations == 0
+    slope := triangle_mesh([]Triangle{Triangle{vec3(-10, -10, -10), vec3(0, 0, 10), vec3(10, 10, -10)}})
+    actor = Capsule{vec3(0, 0.7071068, 0), vec3(0, 1.7071068, 0), 0.5}
+    assert slope.move_capsule(&actor, vec3(0), 0.6).grounded
+    assert !slope.move_capsule(&actor, vec3(0), 0.9).grounded
+    print("mesh ok")
+}

@@ -1,0 +1,70 @@
+use std.physics
+
+fn moving(x: f32, vx: f32) -> BallBody {
+    return BallBody{shape: Sphere{vec3(x, 0, 0), 0.5}, velocity: vec3(vx, 0, 0), inverse_mass: 1.0}
+}
+fn main() {
+    s := ball_solver(6)
+    s.restitution = 1.0
+    balls := []BallBody{moving(-5, 1000), moving(5, -1000), moving(3, 0)}
+    empty := []Aabb{}
+    s.step_balls(balls[..2], empty, 0.01)
+    assert s.impacts == 1 && balls[0].velocity.x == -1000.0 && abs(balls[0].shape.center.x + 6.0) < 0.0001
+    balls[0] = moving(-5, 1000)
+    balls[1] = moving(0, 0)
+    s.step_balls(balls, empty, 0.01)
+    assert s.impacts == 2 && balls[2].velocity.x == 1000.0 && abs(balls[2].shape.center.x - 7.0) < 0.0001
+    balls[0] = moving(-5, 1000)
+    balls[1] = moving(0, 0)
+    balls[1].inverse_mass = 0
+    s.step_balls(balls[..2], empty, 0.01)
+    assert balls[0].velocity.x == -1000.0 && balls[1].velocity.x == 0.0
+    balls[0] = moving(-5, 1000)
+    balls[0].shape.center.y = 1.01
+    s.step_balls(balls[..2], empty, 0.01)
+    assert s.impacts == 0 && balls[0].velocity.x == 1000.0
+
+    s.restitution = 0
+    s.gravity = vec3(0, -10, 0)
+    floor_boxes := []Aabb{Aabb{vec3(-10, -1, -10), vec3(10, 0, 10)}}
+    for i in 0..3 {
+        balls[i] = moving(0, 0)
+        balls[i].shape.center.y = f32(i) + 0.5
+    }
+    warm := 0
+    for _tick in 0..240 {
+        s.step_balls(balls, floor_boxes, 1.0 / 120.0)
+        warm += s.warm_contacts
+    }
+    assert warm > 0 && s.sleeping_count == 3
+    balls[2].apply_impulse(vec3(2, 0, 0), balls[2].shape.center)
+    s.step_balls(balls, floor_boxes, 1.0 / 120.0)
+    assert !balls[2].sleeping && s.warm_contacts == 0
+    for _tick in 0..200 { s.step_balls(balls[..1], floor_boxes, 1.0 / 120.0) }
+    assert balls[0].sleeping
+    s.step_balls(balls[..1], empty, 1.0 / 120.0)
+    assert !balls[0].sleeping && balls[0].velocity.y < 0
+    // More than eight candidates per slot. The last pair must still resolve.
+    dense := alloc[BallBody](40)
+    for i in 0..len(dense) {
+        dense[i] = moving(0, 0)
+        dense[i].inverse_mass = 0
+    }
+    dense[38] = moving(10, 1)
+    dense[39] = moving(11, -1)
+    many := ball_solver(len(dense))
+    many.restitution = 1.0
+    start := memory_stats()
+    many.step_balls(dense, empty, 0.01)
+    assert dense[38].velocity.x == -1 && dense[39].velocity.x == 1
+    assert memory_since(start).allocations == 0
+    // A confined projectile may exhaust the event budget. Discard time
+    // explicitly rather than advancing through unchecked walls.
+    sides := []Aabb{Aabb{vec3(-2, -1, -1), vec3(-1, 1, 1)}, Aabb{vec3(1, -1, -1), vec3(2, 1, 1)}}
+    balls[0] = moving(0, 10000)
+    s.restitution = 1.0
+    s.gravity = vec3(0)
+    s.step_balls(balls[..1], sides, 0.1)
+    assert s.unspent_time > 0.0 && abs(balls[0].shape.center.x) <= 0.5001
+    print("continuous ok")
+}

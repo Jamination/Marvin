@@ -8,9 +8,8 @@ to the documentation or a runnable example.
 
 ## Physics
 
-- [ ] Evaluate continuous ball-to-ball collisions and persistent contacts for
-  resting stacks against the [sphere workload](examples/physics.marv) before
-  adding further shapes.
+- [ ] Evaluate mixed sphere and cuboid simulation, multi-point box contacts
+  and fast box collision handling before expanding the rigid body solver.
 
 ## Follow up alongside game projects
 
@@ -27,6 +26,9 @@ to the documentation or a runnable example.
 
 ## Completed milestones
 
+- [x] [Continuous sphere impacts, warm starts and group sleeping](docs/std/physics.md#continuous-sphere-impacts).
+- [x] [Oriented boxes, capsules and mesh queries](docs/std/geometry.md#oriented-boxes),
+  [dynamic cuboids](docs/std/physics.md#dynamic-cuboids) and [character sliding](docs/std/physics.md#character-movement).
 - [x] [Sphere and box contacts, sweeps and spatial queries](docs/std/geometry.md#contacts-and-sweeps).
 - [x] [Fixed-step solid sphere prototype](docs/std/physics.md) and a repeatable 512-body workload.
 - [x] [Zero-state guards](docs/ZERO_STATE.md) for rejected random samples, invalid fixed steps and stable pool growth.

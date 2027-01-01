@@ -315,3 +315,269 @@ fn next_pair(it: *BoxPairs) -> (i64, i64, bool) {
     }
     return (0, 0, false)
 }
+
+// Oriented boxes. Half extents are local and a zero rotation means identity.
+struct Obb { center: vec3, half: vec3, rotation: quat }
+
+fn oriented_box(b: Aabb) -> Obb {
+    return Obb{(b.min + b.max) * 0.5, (b.max - b.min) * 0.5, quat_identity()}
+}
+
+priv fn box_axes(b: Obb) -> [3]vec3 {
+    q := normalize(b.rotation)
+    return [3]vec3{q * vec3(1, 0, 0), q * vec3(0, 1, 0), q * vec3(0, 0, 1)}
+}
+
+fn obb_bounds(b: Obb) -> Aabb {
+    axes := box_axes(b)
+    e := abs(axes[0]) * b.half.x + abs(axes[1]) * b.half.y + abs(axes[2]) * b.half.z
+    return Aabb{b.center - e, b.center + e}
+}
+
+fn closest_point(b: Obb, p: vec3) -> vec3 {
+    q := normalize(b.rotation)
+    return b.center + q * clamp(conjugate(q) * (p - b.center), -b.half, b.half)
+}
+
+fn contact(s: Sphere, b: Obb) -> Contact {
+    q := normalize(b.rotation)
+    c := contact(Sphere{conjugate(q) * (s.center - b.center), s.radius}, Aabb{-b.half, b.half})
+    c.normal = q * c.normal
+    return c
+}
+
+fn contact(b: Obb, s: Sphere) -> Contact {
+    c := contact(s, b)
+    c.normal = -c.normal
+    return c
+}
+
+priv fn projected_radius(axes: [3]vec3, half: vec3, n: vec3) -> f32 {
+    return abs(dot(axes[0], n)) * half.x + abs(dot(axes[1], n)) * half.y + abs(dot(axes[2], n)) * half.z
+}
+
+// Separating axis test: six face normals and nine pairs of edge directions.
+fn contact(a: Obb, b: Obb) -> Contact {
+    if min_component(a.half) < 0.0 || min_component(b.half) < 0.0 { return Contact{} }
+    x := box_axes(a)
+    y := box_axes(b)
+    best := Contact{true, vec3(0), INF}
+    for i in 0..15 {
+        axis := if i < 3 { x[i] } else if i < 6 { y[i - 3] } else { cross(x[(i - 6) / 3], y[(i - 6) % 3]) }
+        if length_sq(axis) < 1e-12 { continue }
+        n := normalize(axis)
+        d := dot(a.center - b.center, n)
+        overlap := projected_radius(x, a.half, n) + projected_radius(y, b.half, n) - abs(d)
+        if overlap < 0.0 { return Contact{} }
+        if overlap < best.depth { best = Contact{true, if d < 0.0 { -n } else { n }, overlap} }
+    }
+    return best
+}
+
+fn contact(a: Obb, b: Aabb) -> Contact { return contact(a, oriented_box(b)) }
+fn contact(a: Aabb, b: Obb) -> Contact { return contact(oriented_box(a), b) }
+
+fn sweep(s: Sphere, motion: vec3, b: Obb) -> SweepHit {
+    q := normalize(b.rotation)
+    inv := conjugate(q)
+    h := sweep(Sphere{inv * (s.center - b.center), s.radius}, inv * motion, Aabb{-b.half, b.half})
+    h.normal = q * h.normal
+    return h
+}
+
+// Capsule endpoints are the centres of the hemispheres.
+struct Capsule { a: vec3, b: vec3, radius: f32 }
+struct Triangle { a: vec3, b: vec3, c: vec3 }
+struct TriangleMesh { faces: []Triangle, index: BoxIndex }
+
+fn capsule_bounds(c: Capsule) -> Aabb {
+    return Aabb{fmin(c.a, c.b) - vec3(c.radius), fmax(c.a, c.b) + vec3(c.radius)}
+}
+
+priv fn nearest_segment(a: vec3, b: vec3, p: vec3) -> vec3 {
+    v := b - a
+    d := length_sq(v)
+    if d == 0.0 { return a }
+    return a + v * clamp(dot(p - a, v) / d, 0.0, 1.0)
+}
+
+// The shortest vector from the second line segment to the first.
+priv fn segment_delta(p: vec3, q: vec3, a: vec3, b: vec3) -> vec3 {
+    u := q - p
+    v := b - a
+    w := p - a
+    uu := dot(u, u)
+    vv := dot(v, v)
+    if uu == 0.0 { return p - nearest_segment(a, b, p) }
+    if vv == 0.0 { return nearest_segment(p, q, a) - a }
+    uv := dot(u, v)
+    uw := dot(u, w)
+    vw := dot(v, w)
+    det := uu * vv - uv * uv
+    s: f32
+    if det > 0.0 { s = clamp((uv * vw - vv * uw) / det, 0.0, 1.0) }
+    t := clamp((uv * s + vw) / vv, 0.0, 1.0)
+    s = clamp((uv * t - uw) / uu, 0.0, 1.0)
+    return (p + u * s) - (a + v * t)
+}
+
+fn contact(a: Capsule, b: Capsule) -> Contact {
+    if a.radius < 0.0 || b.radius < 0.0 { return Contact{} }
+    d := segment_delta(a.a, a.b, b.a, b.b)
+    c := radial_contact(d, a.radius + b.radius)
+    if length_sq(d) == 0.0 {
+        u := a.b - a.a
+        v := b.b - b.a
+        n := cross(u, v)
+        if length_sq(n) == 0.0 {
+            if length_sq(u) == 0.0 { u = v }
+            n = cross(u, vec3(1, 0, 0))
+            if length_sq(n) == 0.0 { n = cross(u, vec3(0, 1, 0)) }
+        }
+        if length_sq(n) > 0.0 { c.normal = normalize(n) }
+    }
+    return c
+}
+
+fn contact(c: Capsule, s: Sphere) -> Contact {
+    return contact(c, Capsule{s.center, s.center, s.radius})
+}
+
+fn closest_point(t: Triangle, p: vec3) -> vec3 {
+    ab := t.b - t.a
+    bc := t.c - t.b
+    ca := t.a - t.c
+    n := cross(ab, t.c - t.a)
+    if length_sq(n) > 0.0 && dot(cross(ab, p - t.a), n) >= 0.0 && dot(cross(bc, p - t.b), n) >= 0.0 && dot(cross(ca, p - t.c), n) >= 0.0 {
+        return p - n * (dot(n, p - t.a) / length_sq(n))
+    }
+    best := nearest_segment(t.a, t.b, p)
+    y := nearest_segment(t.b, t.c, p)
+    z := nearest_segment(t.c, t.a, p)
+    if length_sq(y - p) < length_sq(best - p) { best = y }
+    if length_sq(z - p) < length_sq(best - p) { best = z }
+    return best
+}
+
+priv fn triangle_delta(c: Capsule, t: Triangle) -> vec3 {
+    fraction, _, ok := ray_triangle(Ray{c.a, c.b - c.a}, t.a, t.b, t.c)
+    if ok && fraction <= 1.0 { return vec3(0) }
+    best := c.a - closest_point(t, c.a)
+    end := c.b - closest_point(t, c.b)
+    if length_sq(end) < length_sq(best) { best = end }
+    corners := [3]vec3{t.a, t.b, t.c}
+    for i in 0..3 {
+        d := segment_delta(c.a, c.b, corners[i], corners[(i + 1) % 3])
+        if length_sq(d) < length_sq(best) { best = d }
+    }
+    return best
+}
+
+fn contact(c: Capsule, t: Triangle) -> Contact {
+    if c.radius < 0.0 { return Contact{} }
+    d := triangle_delta(c, t)
+    if length_sq(d) > 0.0 { return radial_contact(d, c.radius) }
+    n := normalize(cross(t.b - t.a, t.c - t.a))
+    if length_sq(n) == 0.0 {
+        // A collapsed triangle is its longest edge.
+        u := t.a
+        v := t.b
+        if length_sq(t.c - t.a) > length_sq(v - u) { v = t.c }
+        if length_sq(t.c - t.b) > length_sq(v - u) { u = t.b; v = t.c }
+        return contact(c, Capsule{u, v, 0.0})
+    }
+    x := dot(n, c.a - t.a)
+    y := dot(n, c.b - t.a)
+    if x + y < 0.0 { return Contact{true, -n, c.radius + fmax(x, y)} }
+    return Contact{true, n, c.radius - fmin(x, y)}
+}
+
+fn contact(s: Sphere, t: Triangle) -> Contact {
+    return contact(Capsule{s.center, s.center, s.radius}, t)
+}
+
+// Conservative advancement along successive separating normals. A near
+// miss within the skin is intentionally blocking for character motion.
+fn sweep(c: Capsule, motion: vec3, t: Triangle) -> SweepHit {
+    if c.radius < 0.0 { return SweepHit{} }
+    initial := contact(c, t)
+    if initial.hit { return initial_hit(initial) }
+    at: f32
+    normal: vec3
+    for _i in 0..32 {
+        step := motion * at
+        d := triangle_delta(Capsule{c.a + step, c.b + step, c.radius}, t)
+        gap := length(d) - c.radius
+        if gap <= 0.00001 {
+            if length_sq(d) > 0.0 { normal = normalize(d) }
+            return SweepHit{true, at, normal, 0.0}
+        }
+        normal = normalize(d)
+        approach := -dot(normal, motion)
+        if approach <= 0.0 { return SweepHit{} }
+        at += gap / approach
+        if at > 1.0 { return SweepHit{} }
+    }
+    return SweepHit{true, at, normal, 0.0}
+}
+
+fn sweep(s: Sphere, motion: vec3, t: Triangle) -> SweepHit {
+    return sweep(Capsule{s.center, s.center, s.radius}, motion, t)
+}
+
+// Snapshot the triangles and bounds. Rebuild after editing the input mesh.
+fn triangle_mesh(faces: []Triangle) -> TriangleMesh {
+    index := box_index(len(faces))
+    for i, t in faces {
+        index.boxes[i] = Aabb{fmin(t.a, fmin(t.b, t.c)), fmax(t.a, fmax(t.b, t.c))}
+    }
+    index.rebuild(index.boxes)
+    return TriangleMesh{clone(faces), index}
+}
+
+// Return the earliest blocking face. Ignore separating or sliding touches.
+fn cast_capsule(mesh: *TriangleMesh, c: Capsule, motion: vec3) -> (i64, SweepHit) {
+    best: SweepHit
+    id := -1
+    bounds := capsule_bounds(c)
+    path := aabb_union(bounds, Aabb{bounds.min + motion, bounds.max + motion})
+    for key in mesh.index.keys[..mesh.index.count] {
+        i := i64(u32(key))
+        b := mesh.index.boxes[i]
+        if b.min.x > path.max.x { break }
+        if !intersects(path, b) { continue }
+        h := sweep(c, motion, mesh.faces[i])
+        if !h.hit || (h.depth <= 0.0 && dot(motion, h.normal) >= -0.000001) { continue }
+        if !best.hit || h.fraction < best.fraction || (h.fraction == best.fraction && i < id) {
+            id = i
+            best = h
+        }
+    }
+    return (id, best)
+}
+
+// A zero-length capsule gives a swept sphere without a second mesh path.
+fn cast_sphere(mesh: *TriangleMesh, s: Sphere, motion: vec3) -> (i64, SweepHit) {
+    return mesh.cast_capsule(Capsule{s.center, s.center, s.radius}, motion)
+}
+
+// Exact double-sided segment test. The normal faces the incoming segment.
+fn cast_segment(mesh: *TriangleMesh, origin: vec3, motion: vec3) -> (i64, SweepHit) {
+    id := -1
+    best: SweepHit
+    path := Aabb{fmin(origin, origin + motion), fmax(origin, origin + motion)}
+    for key in mesh.index.keys[..mesh.index.count] {
+        i := i64(u32(key))
+        b := mesh.index.boxes[i]
+        if b.min.x > path.max.x { break }
+        if !intersects(path, b) { continue }
+        t := mesh.faces[i]
+        f, _, hit := ray_triangle(Ray{origin, motion}, t.a, t.b, t.c)
+        if !hit || f > 1.0 || (best.hit && (best.fraction < f || (f == best.fraction && id < i))) { continue }
+        n := normalize(cross(t.b - t.a, t.c - t.a))
+        if dot(n, motion) > 0.0 { n = -n }
+        best = SweepHit{true, f, n, 0.0}
+        id = i
+    }
+    return (id, best)
+}

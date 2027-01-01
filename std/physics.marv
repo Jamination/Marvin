@@ -1,4 +1,4 @@
-// Fixed-step prototype for solid spheres and fixed axis-aligned scenery.
+// Fixed-step sphere and cuboid solvers and kinematic capsule movement.
 // The caller owns the bodies, scheduling and storage order.
 use std.geometry
 
@@ -8,6 +8,18 @@ struct BallBody {
     velocity: vec3
     spin: vec3
     rotation: quat
+    sleeping: bool
+    quiet_time: f32
+}
+
+// A sphere pair has a single contact point. Keep the accumulated impulse
+// in world space, indexed by the two input slots for consecutive ticks.
+priv struct BallContact {
+    tick: i64
+    other: i64
+    normal: vec3
+    impulse: vec3
+    target: f32
 }
 
 struct BallSolver {
@@ -17,11 +29,32 @@ struct BallSolver {
     bounce_threshold: f32
     iterations: i64
     index: BoxIndex
+    sleep_speed: f32
+    sleep_delay: f32
+    sleeping_count: i64
+    warm_contacts: i64
+    impacts: i64
+    unspent_time: f32
+    tick: i64
+    candidates: []u64
+    cache: []BallContact
+    previous: []BallBody
+    previous_walls: []Aabb
+    previous_count: i64
+    wall_count: i64
+    last_gravity: vec3
+    last_dt: f32
+    supported: []bool
+    parent: []i64
+    quiet: []f32
 }
 
 // Capacity includes static boxes. No allocation during a step.
 fn ball_solver(capacity: i64) -> BallSolver {
-    return BallSolver{index: box_index(capacity), iterations: 6, bounce_threshold: 0.5}
+    index := box_index(capacity)
+    return BallSolver{index: index, iterations: 6, bounce_threshold: 0.5, sleep_speed: 0.05, sleep_delay: 0.5,
+        candidates: alloc[u64](capacity * 8), cache: alloc[BallContact](capacity * 8), previous: alloc[BallBody](capacity), previous_walls: alloc[Aabb](capacity),
+        supported: alloc[bool](capacity), parent: alloc[i64](capacity), quiet: alloc[f32](capacity)}
 }
 
 // Inverse inertia of a uniform solid ball about any diameter.
@@ -34,6 +67,7 @@ priv fn inverse_inertia(body: *BallBody) -> f32 {
 // Apply a world-space impulse at a world-space point.
 fn apply_impulse(body: *BallBody, impulse: vec3, point: vec3) {
     if body.inverse_mass == 0.0 { return }
+    body.wake()
     body.velocity += impulse * body.inverse_mass
     body.spin += cross(point - body.shape.center, impulse) * inverse_inertia(body)
 }
@@ -43,32 +77,12 @@ priv fn surface_speed(body: *BallBody, arm: vec3) -> vec3 {
     return body.velocity + cross(body.spin, arm)
 }
 
-priv fn resolve_pair(s: *BallSolver, a: *BallBody, b: *BallBody, c: Contact) {
-    mass := a.inverse_mass + b.inverse_mass
-    if !c.hit || mass == 0.0 { return }
-    n := c.normal
-    // Correct positions independently so penetration cannot add kinetic energy.
-    if c.depth > 0.0 {
-        shift := n * (c.depth / mass)
-        if a.inverse_mass > 0.0 { a.shape.center += shift * a.inverse_mass }
-        if b.inverse_mass > 0.0 { b.shape.center -= shift * b.inverse_mass }
-    }
-    ra := -n * a.shape.radius
-    rb := n * b.shape.radius
-    rel := surface_speed(a, ra) - surface_speed(b, rb)
-    vn := dot(rel, n)
-    if vn >= 0.0 { return }
-    e := if -vn > s.bounce_threshold { s.restitution } else { 0.0 }
-    normal_impulse := -(1.0 + e) * vn / mass
-    impulse := n * normal_impulse
-    tangent := rel - n * vn
-    speed := length(tangent)
-    if s.friction > 0.0 && speed > 0.0 {
-        // Rotation contributes r^2/I to the effective inverse mass at the surface.
-        k := mass + length_sq(ra) * inverse_inertia(a) + length_sq(rb) * inverse_inertia(b)
-        friction := fmin(speed / k, s.friction * normal_impulse)
-        impulse -= tangent * (friction / speed)
-    }
+fn wake(body: *BallBody) {
+    body.sleeping = false
+    body.quiet_time = 0.0
+}
+
+priv fn push_pair(a: *BallBody, b: *BallBody, ra: vec3, rb: vec3, impulse: vec3) {
     if a.inverse_mass > 0.0 {
         a.velocity += impulse * a.inverse_mass
         a.spin += cross(ra, impulse) * inverse_inertia(a)
@@ -79,67 +93,427 @@ priv fn resolve_pair(s: *BallSolver, a: *BallBody, b: *BallBody, c: Contact) {
     }
 }
 
-// Recast after impact so a fast ball retains tangential movement along
-// the floor. Stop after four impacts rather than crossing unchecked geometry.
-priv fn advance_ball(s: *BallSolver, body: *BallBody, walls: []Aabb, dt: f32) {
-    body.velocity += s.gravity * dt
-    remaining := dt
-    for _impact in 0..4 {
-        move := body.velocity * remaining
-        if length_sq(move) < body.shape.radius * body.shape.radius * 0.25 || len(walls) == 0 {
-            body.shape.center += move
-            break
-        }
-        first: SweepHit
-        bounds := sphere_bounds(body.shape)
-        path := aabb_union(bounds, Aabb{bounds.min + move, bounds.max + move})
-        for wall in walls {
-            if !intersects(path, wall) { continue }
-            h := sweep(body.shape, move, wall)
-            if h.hit && dot(move, h.normal) < 0.0 && (!first.hit || h.fraction < first.fraction) { first = h }
-        }
-        if !first.hit {
-            body.shape.center += move
-            break
-        }
-        body.shape.center += move * first.fraction
-        fixed: BallBody
-        resolve_pair(s, body, &fixed, Contact{true, first.normal, first.depth})
-        remaining *= 1.0 - first.fraction
+// A full bucket only loses warm starts. It never drops a collision.
+priv fn contact_slot(s: *BallSolver, i: i64, j: i64) -> *BallContact {
+    free: *BallContact
+    for k in i * 8..i * 8 + 8 {
+        entry := &s.cache[k]
+        if entry.other == j && entry.tick > 0 && entry.tick >= s.tick - 1 { return entry }
+        if entry.tick != s.tick && (free == nil || entry.tick < free.tick) { free = entry }
     }
-    speed := length(body.spin)
-    body.rotation = normalize(body.rotation)
-    if speed > 0.0 { body.rotation = normalize(quat_axis_angle(body.spin, speed * dt) * body.rotation) }
+    if free != nil { *free = BallContact{other: j} }
+    return free
 }
 
-// Exactly one fixed interval in seconds. Zero inverse mass is static.
-fn step_balls(s: *BallSolver, bodies: []BallBody, walls: []Aabb, dt: f32) {
-    assert dt > 0.0 && dt - dt == 0.0, "expected a positive finite physics step"
-    assert s.iterations > 0 && len(bodies) + len(walls) <= len(s.index.boxes), "check ball_solver capacity and iterations"
-    assert s.friction >= 0.0 && s.restitution >= 0.0 && s.restitution <= 1.0 && s.bounce_threshold >= 0.0, "invalid contact material"
-    for i in 0..len(bodies) {
-        b := &bodies[i]
-        assert b.inverse_mass >= 0.0 && b.shape.radius > 0.0, "expected positive radius and nonnegative inverse mass"
-        if b.inverse_mass > 0.0 { advance_ball(s, b, walls, dt) }
+priv fn resolve_pair(s: *BallSolver, a: *BallBody, b: *BallBody, c: Contact, slot: *BallContact, prepare: bool) {
+    mass := a.inverse_mass + b.inverse_mass
+    if !c.hit || mass == 0.0 { return }
+    if a.sleeping && (b.sleeping || b.inverse_mass == 0.0) { return }
+    if b.sleeping && a.inverse_mass == 0.0 { return }
+    if a.sleeping { a.wake() }
+    if b.sleeping { b.wake() }
+    n := c.normal
+    if !prepare && c.depth > 0.0 {
+        shift := n * (c.depth / mass)
+        if a.inverse_mass > 0.0 { a.shape.center += shift * a.inverse_mass }
+        if b.inverse_mass > 0.0 { b.shape.center -= shift * b.inverse_mass }
     }
+    ra := -n * a.shape.radius
+    rb := n * b.shape.radius
+    rel := surface_speed(a, ra) - surface_speed(b, rb)
+    vn := dot(rel, n)
+    temp: BallContact
+    if slot == nil { slot = &temp }
+    if slot.tick != s.tick || dot(slot.normal, n) < 0.99 {
+        warm := slot.tick == s.tick - 1 && slot.tick > 0 && dot(slot.normal, n) >= 0.99 && abs(vn) <= s.bounce_threshold
+        slot.target = if -vn > s.bounce_threshold { -vn * s.restitution } else { 0.0 }
+        if warm {
+            push_pair(a, b, ra, rb, slot.impulse)
+            s.warm_contacts += 1
+            rel = surface_speed(a, ra) - surface_speed(b, rb)
+            vn = dot(rel, n)
+        } else { slot.impulse = vec3(0.0) }
+        slot.tick = s.tick
+        slot.normal = n
+    }
+    if prepare { return }
+    // Project the accumulated impulse. Allow an excessive warm start to
+    // unwind rather than treating every separating contact as finished.
+    old := dot(slot.impulse, n)
+    normal := fmax(0.0, old + (slot.target - vn) / mass)
+    impulse := n * normal
+    if s.friction > 0.0 && normal > 0.0 {
+        k := mass + length_sq(ra) * inverse_inertia(a) + length_sq(rb) * inverse_inertia(b)
+        tangent := slot.impulse - n * old - (rel - n * vn) / k
+        limit := s.friction * normal
+        if length_sq(tangent) > limit * limit { tangent = normalize(tangent) * limit }
+        impulse += tangent
+    }
+    push_pair(a, b, ra, rb, impulse - slot.impulse)
+    slot.impulse = impulse
+}
+
+priv fn travel(body: *BallBody, dt: f32) -> vec3 {
+    if body.inverse_mass == 0.0 || body.sleeping { return vec3(0.0) }
+    return body.velocity * dt
+}
+
+priv fn fast(body: *BallBody, move: vec3) -> bool {
+    return length_sq(move) >= 0.25 * body.shape.radius * body.shape.radius
+}
+
+// Advance every body to the same time of impact. Rebuild swept bounds
+// after impulses so that a struck body can hit another in the same tick.
+priv fn advance_all(s: *BallSolver, bodies: []BallBody, walls: []Aabb, dt: f32) {
+    remaining := dt
     n := len(bodies)
-    for i, wall in walls { s.index.boxes[n + i] = wall }
-    for _pass in 0..s.iterations {
-        for i in 0..n { s.index.boxes[i] = sphere_bounds(bodies[i].shape) }
-        s.index.rebuild(s.index.boxes[..n + len(walls)])
-        it := s.index.box_pairs()
-        loop {
-            i, j, ok := it.next_pair()
-            if !ok { break }
-            if i >= n { continue }
-            a := &bodies[i]
-            if j < n {
-                b := &bodies[j]
-                resolve_pair(s, a, b, contact(a.shape, b.shape))
-            } else if a.inverse_mass > 0.0 {
-                fixed: BallBody
-                resolve_pair(s, a, &fixed, contact(a.shape, walls[j - n]))
+    s.impacts = 0
+    s.unspent_time = 0.0
+    while remaining > 0.0 {
+        first: SweepHit
+        left := -1
+        right := -1
+        any_fast := false
+        for i in 0..n {
+            v := travel(&bodies[i], remaining)
+            if fast(&bodies[i], v) { any_fast = true }
+        }
+        if any_fast {
+            for i in 0..n {
+                v := travel(&bodies[i], remaining)
+                b := sphere_bounds(bodies[i].shape)
+                s.index.boxes[i] = aabb_union(b, Aabb{b.min + v, b.max + v})
+            }
+            s.index.rebuild(s.index.boxes[..n + len(walls)])
+            it := s.index.box_pairs()
+            loop {
+                i, j, ok := it.next_pair()
+                if !ok { break }
+                if i >= n { continue }
+                a := &bodies[i]
+                va := travel(a, remaining)
+                vb := if j < n { travel(&bodies[j], remaining) } else { vec3(0.0) }
+                if !fast(a, va) && (j >= n || !fast(&bodies[j], vb)) { continue }
+                relative := va - vb
+                h := if j < n { sweep(a.shape, relative, bodies[j].shape) } else { sweep(a.shape, relative, walls[j - n]) }
+                if h.hit && dot(relative, h.normal) < -0.0000001 && (!first.hit || h.fraction < first.fraction) {
+                    first = h
+                    left = i
+                    right = j
+                }
             }
         }
+        fraction := if first.hit { first.fraction } else { 1.0 }
+        for i in 0..n { bodies[i].shape.center += travel(&bodies[i], remaining) * fraction }
+        if !first.hit { break }
+        fixed: BallBody
+        other := if right < n { &bodies[right] } else { &fixed }
+        resolve_pair(s, &bodies[left], other, Contact{true, first.normal, first.depth}, nil, false)
+        remaining *= 1.0 - fraction
+        s.impacts += 1
+        if s.impacts >= 8 + 4 * n {
+            s.unspent_time = remaining
+            break
+        }
     }
+}
+
+priv fn same_scene(s: *BallSolver, bodies: []BallBody, walls: []Aabb, dt: f32) -> bool {
+    if s.previous_count != len(bodies) || s.wall_count != len(walls) || s.last_gravity != s.gravity || s.last_dt != dt { return false }
+    for i, wall in walls { if wall != s.previous_walls[i] { return false } }
+    for i, b in bodies { if b != s.previous[i] { return false } }
+    return true
+}
+
+// Union only moving bodies. Two independent stacks sharing a floor
+// should not keep each other awake.
+priv fn root_ball(s: *BallSolver, i: i64) -> i64 {
+    j := i
+    while s.parent[j] != j {
+        s.parent[j] = s.parent[s.parent[j]]
+        j = s.parent[j]
+    }
+    return j
+}
+
+// Reuse the same broad-phase pairs while all corrected shapes remain
+// inside the padded bounds used to generate them.
+priv fn still_inside(s: *BallSolver, bodies: []BallBody) -> bool {
+    for i, b in bodies {
+        bounds := sphere_bounds(b.shape)
+        outer := s.index.boxes[i]
+        if min_component(bounds.min - outer.min) < 0.0 || min_component(outer.max - bounds.max) < 0.0 { return false }
+    }
+    return true
+}
+
+priv fn candidate_pairs(s: *BallSolver, bodies: []BallBody, walls: i64) -> i64 {
+    for i, b in bodies {
+        s.index.boxes[i] = sphere_bounds(Sphere{b.shape.center, b.shape.radius * 1.05})
+    }
+    s.index.rebuild(s.index.boxes[..len(bodies) + walls])
+    it := s.index.box_pairs()
+    count := 0
+    loop {
+        i, j, ok := it.next_pair()
+        if !ok { break }
+        if i >= len(bodies) { continue }
+        if count == len(s.candidates) { return -1 }
+        s.candidates[count] = (u64(i) << 32) | u64(j)
+        count += 1
+    }
+    return count
+}
+
+fn step_balls(s: *BallSolver, bodies: []BallBody, walls: []Aabb, dt: f32) {
+    assert dt > 0.0 && dt - dt == 0.0, "expected a positive finite physics step"
+    n := len(bodies)
+    assert s.iterations > 0 && n + len(walls) <= len(s.index.boxes), "check ball_solver capacity and iterations"
+    assert s.friction >= 0.0 && s.restitution >= 0.0 && s.restitution <= 1.0 && s.bounce_threshold >= 0.0, "invalid contact material"
+    same := same_scene(s, bodies, walls, dt)
+    assert s.sleep_speed >= 0.0 && s.sleep_delay >= 0.0, "invalid sleeping thresholds"
+    s.tick += if same { 1 } else { 2 }
+    s.warm_contacts = 0
+    s.sleeping_count = 0
+    s.impacts = 0
+    s.unspent_time = 0.0
+    active := false
+    for i in 0..n {
+        b := &bodies[i]
+        assert b.inverse_mass >= 0.0 && b.shape.radius > 0.0, "expected positive radius and nonnegative inverse mass"
+        s.parent[i] = i
+        s.quiet[i] = s.sleep_delay
+        s.supported[i] = false
+        if b.inverse_mass == 0.0 { continue }
+        if !same || s.sleep_delay <= 0.0 || (b.quiet_time < s.sleep_delay && b.sleeping) { b.wake() }
+        if b.sleeping { s.sleeping_count += 1; continue }
+        active = true
+        b.velocity += s.gravity * dt
+    }
+    if !active && same { return }
+    for i, wall in walls {
+        s.index.boxes[n + i] = wall
+        s.previous_walls[i] = wall
+    }
+    advance_all(s, bodies, walls, dt)
+    for i in 0..n {
+        b := &bodies[i]
+        if b.inverse_mass == 0.0 || b.sleeping { continue }
+        speed := length(b.spin)
+        b.rotation = normalize(b.rotation)
+        if speed > 0.0 { b.rotation = normalize(quat_axis_angle(b.spin, speed * dt) * b.rotation) }
+    }
+    count := -1
+    for pass in 0..=s.iterations {
+        if count < 0 || !still_inside(s, bodies) {
+            count = candidate_pairs(s, bodies, len(walls))
+        }
+        // A dense scene can exceed the optional pair buffer. Stream the
+        // entire index in that case, without truncating the contact set.
+        it := s.index.box_pairs()
+        k := 0
+        loop {
+            i: i64
+            j: i64
+            if count < 0 {
+                ok: bool
+                i, j, ok = it.next_pair()
+                if !ok { break }
+                if i >= n { continue }
+            } else {
+                if k == count { break }
+                key := s.candidates[k]
+                k += 1
+                i = i64(key >> 32)
+                j = i64(u32(key))
+            }
+            a := &bodies[i]
+            fixed: BallBody
+            b := if j < n { &bodies[j] } else { &fixed }
+            c := if j < n { contact(a.shape, b.shape) } else { contact(a.shape, walls[j - n]) }
+            if !c.hit { continue }
+            if b.inverse_mass == 0.0 { s.supported[i] = true }
+            else if a.inverse_mass == 0.0 { s.supported[j] = true }
+            else {
+                x := root_ball(s, i)
+                y := root_ball(s, j)
+                s.parent[y] = x
+            }
+            resolve_pair(s, a, b, c, contact_slot(s, i, j), pass == 0)
+        }
+    }
+    s.sleeping_count = 0
+    for i in 0..n {
+        b := &bodies[i]
+        if b.inverse_mass == 0.0 { continue }
+        root := root_ball(s, i)
+        if s.supported[i] { s.supported[root] = true }
+        speed := length(b.velocity) + length(b.spin) * b.shape.radius
+        time := if speed <= s.sleep_speed { b.quiet_time + dt } else { 0.0 }
+        s.quiet[root] = fmin(s.quiet[root], time)
+    }
+    for i in 0..n {
+        b := &bodies[i]
+        if b.inverse_mass > 0.0 {
+            root := root_ball(s, i)
+            b.quiet_time = if s.supported[root] || length_sq(s.gravity) == 0.0 { s.quiet[root] } else { 0.0 }
+            b.sleeping = s.sleep_delay > 0.0 && b.quiet_time >= s.sleep_delay
+            if b.sleeping {
+                b.velocity = vec3(0.0)
+                b.spin = vec3(0.0)
+                s.sleeping_count += 1
+            }
+        }
+        s.previous[i] = *b
+    }
+    s.previous_count = n
+    s.wall_count = len(walls)
+    s.last_gravity = s.gravity
+    s.last_dt = dt
+}
+
+// Discrete solid cuboids. Static scenery can also be supplied as zero-mass boxes.
+struct BoxBody {
+    shape: Obb
+    inverse_mass: f32
+    velocity: vec3
+    spin: vec3
+}
+
+// Transform torque into the principal frame, apply the inverse diagonal
+// inertia tensor of a solid cuboid, then transform back.
+priv fn box_inertia(b: *BoxBody, torque: vec3) -> vec3 {
+    if b.inverse_mass == 0.0 { return vec3(0) }
+    q := normalize(b.shape.rotation)
+    h := b.shape.half * b.shape.half
+    diagonal := vec3(h.y + h.z, h.x + h.z, h.x + h.y)
+    return q * ((conjugate(q) * torque) * (3.0 * b.inverse_mass) / diagonal)
+}
+
+fn apply_impulse(b: *BoxBody, impulse: vec3, point: vec3) {
+    if b.inverse_mass == 0.0 { return }
+    b.velocity += impulse * b.inverse_mass
+    b.spin += box_inertia(b, cross(point - b.shape.center, impulse))
+}
+
+priv fn box_speed(b: *BoxBody, r: vec3) -> vec3 {
+    if b.inverse_mass == 0.0 { return vec3(0) }
+    return b.velocity + cross(b.spin, r)
+}
+
+priv fn effective_mass(b: *BoxBody, r: vec3, n: vec3) -> f32 {
+    axis := cross(r, n)
+    return b.inverse_mass + dot(axis, box_inertia(b, axis))
+}
+
+// Choose the support feature nearest the other box's centre. Free
+// coordinates on a face are clamped rather than always choosing a vertex.
+priv fn support_point(b: Obb, n: vec3, target: vec3) -> vec3 {
+    q := normalize(b.rotation)
+    local := conjugate(q) * n
+    v := clamp(conjugate(q) * (target - b.center), -b.half, b.half)
+    for i in 0..3 {
+        if abs(local[i]) > 0.00001 { v[i] = if local[i] > 0.0 { b.half[i] } else { -b.half[i] } }
+    }
+    return b.center + q * v
+}
+
+priv fn resolve_boxes(a: *BoxBody, b: *BoxBody, c: Contact, friction: f32, restitution: f32) {
+    if !c.hit { return }
+    n := c.normal
+    correction := n * (c.depth / (a.inverse_mass + b.inverse_mass))
+    a.shape.center += correction * a.inverse_mass
+    b.shape.center -= correction * b.inverse_mass
+    pa := support_point(a.shape, -n, b.shape.center)
+    pb := support_point(b.shape, n, pa)
+    pa = support_point(a.shape, -n, pb)
+    point := (pa + pb) * 0.5
+    ra := point - a.shape.center
+    rb := point - b.shape.center
+    rel := box_speed(a, ra) - box_speed(b, rb)
+    vn := dot(rel, n)
+    if vn >= 0.0 { return }
+    e := if vn < -0.5 { restitution } else { 0.0 }
+    j := -(1.0 + e) * vn / (effective_mass(a, ra, n) + effective_mass(b, rb, n))
+    a.apply_impulse(n * j, point)
+    b.apply_impulse(-n * j, point)
+    if friction == 0.0 { return }
+    rel = box_speed(a, ra) - box_speed(b, rb)
+    tangent := rel - n * dot(rel, n)
+    speed := length(tangent)
+    if speed <= 1e-7 { return }
+    t := tangent / speed
+    jt := fmin(friction * j, speed / (effective_mass(a, ra, t) + effective_mass(b, rb, t)))
+    a.apply_impulse(-t * jt, point)
+    b.apply_impulse(t * jt, point)
+}
+
+struct BoxSolver {
+    gravity: vec3
+    friction: f32
+    restitution: f32
+    iterations: i64
+    index: BoxIndex
+}
+
+fn box_solver(capacity: i64) -> BoxSolver {
+    return BoxSolver{iterations: 6, index: box_index(capacity)}
+}
+
+fn step_boxes(s: *BoxSolver, boxes: []BoxBody, dt: f32) {
+    assert dt > 0.0 && dt - dt == 0.0 && s.iterations > 0 && len(boxes) <= len(s.index.boxes), "invalid box step or capacity"
+    assert s.friction >= 0.0 && s.restitution >= 0.0 && s.restitution <= 1.0, "invalid material"
+    for i in 0..len(boxes) {
+        b := &boxes[i]
+        assert min_component(b.shape.half) > 0.0 && b.inverse_mass >= 0.0, "box needs positive half extents and nonnegative inverse mass"
+        if b.inverse_mass == 0.0 { continue }
+        b.velocity += s.gravity * dt
+        b.shape.center += b.velocity * dt
+        speed := length(b.spin)
+        b.shape.rotation = normalize(b.shape.rotation)
+        if speed > 0.0 { b.shape.rotation = normalize(quat_axis_angle(b.spin, speed * dt) * b.shape.rotation) }
+    }
+    for _pass in 0..s.iterations {
+        for i, b in boxes { s.index.boxes[i] = obb_bounds(b.shape) }
+        s.index.rebuild(s.index.boxes[..len(boxes)])
+        pairs := s.index.box_pairs()
+        loop {
+            i, j, ok := pairs.next_pair()
+            if !ok { break }
+            a := &boxes[i]
+            b := &boxes[j]
+            if a.inverse_mass + b.inverse_mass > 0.0 { resolve_boxes(a, b, contact(a.shape, b.shape), s.friction, s.restitution) }
+        }
+    }
+}
+
+struct SlideResult { moved: vec3, grounded: bool, blocked: bool, normal: vec3, contacts: i64 }
+
+// Kinematic Y-up movement. Project the remaining motion onto each blocking
+// plane. A short downward probe preserves support during horizontal moves.
+fn move_capsule(mesh: *TriangleMesh, c: *Capsule, motion: vec3, min_ground_y: f32) -> SlideResult {
+    assert min_ground_y >= 0.0 && min_ground_y <= 1.0 && c.radius > 0.0, "invalid slope or capsule radius"
+    result: SlideResult
+    left := motion
+    start := c.a
+    for _iteration in 0..6 {
+        _, h := mesh.cast_capsule(*c, left)
+        if !h.hit {
+            c.a += left
+            c.b += left
+            break
+        }
+        move := left * h.fraction + h.normal * (h.depth + 0.00002)
+        c.a += move
+        c.b += move
+        result.blocked = true
+        result.contacts += 1
+        result.normal = h.normal
+        left *= 1.0 - h.fraction
+        left -= h.normal * fmin(0.0, dot(left, h.normal))
+    }
+    _, floor_hit := mesh.cast_capsule(*c, vec3(0, -0.0001, 0))
+    result.grounded = floor_hit.hit && floor_hit.normal.y >= min_ground_y
+    result.moved = c.a - start
+    return result
 }

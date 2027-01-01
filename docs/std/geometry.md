@@ -67,3 +67,44 @@ Rebuild takes O(n log n). Queries scan up to the end of the relevant X range.
 Pair iteration stops each inner scan once boxes cease to overlap along X.
 Many boxes sharing that axis can still take quadratic time. Shape tests
 can discard false positives from enclosing boxes. No query grows the index.
+
+## Oriented boxes
+
+An `Obb` holds a world `center`, local `half` extents and a quaternion
+`rotation`. The zero quaternion is treated as identity. Convert an AABB
+with `oriented_box(box)`. Use `obb_bounds(box)` for an enclosing AABB and
+`closest_point(box, p)` for a point in or on the box.
+
+`contact(a, b)` accepts two oriented boxes or an oriented box paired with
+an AABB or sphere in either order. Box pairs test the six face normals
+and nine edge cross products. Nearly parallel edges with squared cross
+length below 1e-12 are skipped. `sweep(sphere, motion, box)` casts in the
+fixed box's local frame. Extents must be nonnegative.
+
+## Capsules and triangle meshes
+
+`Capsule{a, b, radius}` uses the centres of the two hemispheres. Equal
+endpoints give a sphere. `capsule_bounds(c)` returns its AABB.
+`contact(c, other)` tests another capsule, a sphere or a `Triangle{a,b,c}`.
+Triangle vertices are in world coordinates. The triangle is double-sided.
+`closest_point(triangle, p)` includes edges and vertices. A sphere or
+capsule can also be swept against an individual triangle.
+
+`mesh := triangle_mesh(faces)` copies the triangle slice and builds a box
+index once. Keep it alive in a long-lived arena. Build a new snapshot if
+the geometry changes. Each query returns `(face_index, SweepHit)` with
+index -1 on a miss. Original input order breaks equal-time ties.
+
+| Query | Behaviour |
+| --- | --- |
+| `mesh.cast_segment(origin, motion)` | First face along the finite segment. The normal points against travel. Parallel and degenerate triangles are skipped. |
+| `mesh.cast_sphere(s, motion)` | First blocking face for a moving sphere. |
+| `mesh.cast_capsule(c, motion)` | First blocking face for a translating capsule. Use a positive radius. |
+
+Volume casts advance towards the nearest triangle feature along successive
+separating normals. They ignore separating or parallel touches at the start
+while retaining penetrations. Within the broad-phase candidates a gap of
+0.00001 world units counts as contact. At the 32-iteration limit the cast
+conservatively stops, so grazing motion can stop early. Very deep penetration
+can require several corrections. Use [move_capsule](physics.md#character-movement)
+to slide along blocking faces.

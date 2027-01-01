@@ -23,6 +23,8 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   See the [migration examples](docs/std/sdl3.md#migrating-from-080).
 
 ### Added
+- [Physics](docs/std/physics.md) adds swept ball pairs, warm starts, group sleeping, a separate dynamic cuboid solver and capsule sliding on static triangle meshes.
+- [Geometry](docs/std/geometry.md) adds oriented boxes, capsules and indexed triangle mesh casts.
 - [Sphere and box contacts, sweeps and spatial queries](docs/std/geometry.md), including a fix for rays parallel to box faces.
 - [Experimental fixed-step sphere physics](docs/std/physics.md) with impulses, spin, friction and swept motion against fixed boxes.
 - Compile-time struct field queries and [generated typed columns](docs/std/storage.md#generate-columns-from-a-struct).

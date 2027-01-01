@@ -52,3 +52,33 @@ test "sphere casts agree with sampled overlaps" {
         return true
     })
 }
+
+test "oriented boxes separate along their contact normal" {
+    property("box separation", fn(c: *PropertyCase) -> bool {
+        a := Obb{point(c) * 0.25, vec3(1.0, 1.5, 0.75), quat_axis_angle(point(c), f32(c.integer(1, 50)) * 0.1)}
+        b := Obb{point(c) * 0.25, vec3(0.75, 1.5, 1.0), quat_axis_angle(point(c), f32(c.integer(1, 50)) * 0.1)}
+        h := contact(a, b)
+        if h.hit != contact(b, a).hit { return false }
+        if !h.hit { return true }
+        if !intersects(obb_bounds(a), obb_bounds(b)) || abs(length(h.normal) - 1.0) > 0.0001 { return false }
+        a.center += h.normal * (h.depth + 0.001)
+        return !contact(a, b).hit
+    })
+}
+
+test "capsule triangle sweeps catch sampled intersections" {
+    property("capsule sweep", fn(c: *PropertyCase) -> bool {
+        tri := Triangle{point(c), point(c), point(c)}
+        p := point(c)
+        cap := Capsule{p, p + vec3(0, 1, 0), 0.5}
+        delta := point(c)
+        hit := sweep(cap, delta, tri)
+        if hit.hit && !(hit.fraction >= 0.0 && hit.fraction <= 1.0 && abs(length(hit.normal) - 1.0) < 0.001) { return false }
+        for i in 0..=16 {
+            t := f32(i) / 16.0
+            if hit.hit && t >= hit.fraction - 0.0001 { break }
+            if contact(Capsule{cap.a + delta * t, cap.b + delta * t, cap.radius}, tri).hit { return false }
+        }
+        return true
+    })
+}
