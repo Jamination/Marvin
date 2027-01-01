@@ -207,7 +207,9 @@ between the two versions, then rebuild and run the project's tests with the new 
 
 For CPU-heavy game loops, try `marvin build game.marv --cpu native --report-vectorization`.
 Use the default `generic` target for portable builds. See the [CPU targeting guide](docs/CPU.md)
-and [game benchmarks](bench/game/README.md).
+and [game benchmarks](bench/game/README.md). Run `python3 bench/game/check.py` to
+[check for regressions](bench/game/README.md#regression-checks). Games can track
+[frame budgets and percentiles](docs/std/time.md#frame-budgets) with `std.time`.
 
 The same algorithms and sizes in Marvin, C, C++ and Rust; all must print identical output. Marvin runs
 with bounds and division checks enabled, Rust with its bounds checks. Each column is Marvin's time

@@ -23,6 +23,10 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   See the [migration examples](docs/std/sdl3.md#migrating-from-080).
 
 ### Added
+- Track frame deadlines, missed frames and rolling percentiles with the allocation-free
+  [frame budget](docs/std/time.md#frame-budgets) in `std.time`.
+- Linux CI and local verification check [game performance budgets](bench/game/README.md#regression-checks)
+  against a pinned compiler for generic and native builds.
 - x86-64 builds accept `--cpu generic|native|avx|avx2`. The default remains portable.
   The optimiser can combine matching conditional writes across arrays and emit
   256-bit vector loops. Use `--report-vectorization` to inspect its decisions.

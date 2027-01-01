@@ -1,5 +1,28 @@
 // std.time: clocks, sleeping, FrameClock, FixedStep, Timer
 fn main() {
+    budget := frame_budget(95, 100)
+    assert budget.frame_stats().count == 0
+    assert !budget.record_ns(95)
+    assert budget.record_ns(96)
+    assert budget.frame_stats().missed == 1
+    budget.reset()
+    // Reverse order makes a destructive sort visible when the ring wraps.
+    for i in 0..100 { budget.record_ns(100 - i) }
+    report := budget.frame_stats()
+    assert report.count == 100 && report.missed == 5
+    assert report.p50_ns == 50 && report.p95_ns == 95 && report.p99_ns == 99 && report.worst_ns == 100
+    budget.record_ns(0)
+    assert budget.frame_stats().worst_ns == 99 && budget.frame_stats().missed == 4
+    budget.reset()
+    assert budget.frame_stats().worst_ns == 0
+    single := frame_budget(1, 1)
+    single.record_ns(2)
+    single.record_ns(1)
+    assert single.frame_stats().missed == 0 && single.frame_stats().p99_ns == 1
+    full := frame_budget(1, 256)
+    for i in 0..512 { full.record_ns(i) }
+    assert full.frame_stats().count == 256 && full.frame_stats().worst_ns == 511
+
     // real clocks: only loose facts
     t0 := time_now()
     n0 := time_ns()

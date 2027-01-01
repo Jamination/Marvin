@@ -121,6 +121,62 @@ fn tick(c: *FrameClock) -> f64 {
     return tick_at(c, clock_ns())
 }
 
+// ---------- FrameBudget ----------
+// A fixed ring for frame or subsystem timings. Record unclamped durations.
+// Sampling costs O(1). Only a report sorts, on a private stack copy.
+struct FrameBudget {
+    limit_ns: i64
+    window: i64
+    count: i64
+    next: i64
+    samples: [256]i64
+}
+
+struct FrameStats {
+    count: i64
+    missed: i64
+    p50_ns: i64
+    p95_ns: i64
+    p99_ns: i64
+    worst_ns: i64
+}
+
+// Track the last 1..256 samples. A duration exactly at the limit is on time.
+fn frame_budget(limit_ns: i64, window: i64) -> FrameBudget {
+    assert limit_ns > 0, "frame budget must be positive"
+    assert window >= 1 && window <= 256, "frame budget window must be 1..256"
+    return FrameBudget{limit_ns: limit_ns, window: window}
+}
+
+// Returns true when this sample missed its deadline.
+fn record_ns(b: *FrameBudget, duration_ns: i64) -> bool {
+    assert duration_ns >= 0, "negative duration"
+    assert b.window > 0, "use frame_budget to initialise a FrameBudget"
+    b.samples[b.next] = duration_ns
+    b.next = (b.next + 1) % b.window
+    b.count = min(b.count + 1, b.window)
+    return duration_ns > b.limit_ns
+}
+
+// Nearest-rank percentiles over the current window. Zero fields before the first sample.
+fn frame_stats(b: *FrameBudget) -> FrameStats {
+    n := b.count
+    if n == 0 { return FrameStats{} }
+    times: [256]i64
+    missed := 0
+    for i in 0..n {
+        times[i] = b.samples[i]
+        if times[i] > b.limit_ns { missed += 1 }
+    }
+    sort(times[..n])
+    return FrameStats{count: n, missed: missed, p50_ns: times[(50 * n - 1) / 100], p95_ns: times[(95 * n - 1) / 100], p99_ns: times[(99 * n - 1) / 100], worst_ns: times[n - 1]}
+}
+
+fn reset(b: *FrameBudget) {
+    b.next = 0
+    b.count = 0
+}
+
 // ---------- FixedStep ----------
 // Fixed-timestep accumulator ("fix your timestep"): the simulation always advances in steps of
 // `step` seconds, however long frames take, so it is deterministic and frame-rate independent.

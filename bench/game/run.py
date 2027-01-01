@@ -6,7 +6,8 @@ import statistics
 import subprocess
 import tempfile
 
-here = Path(__file__).resolve().parent
+from measure import CHECKSUMS, HERE as here, measure
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--runs", type=int, default=9)
 parser.add_argument("--marvin", default=here.parents[1] / "build/marvin")
@@ -24,29 +25,20 @@ for cpu in ("x86-64", "native"):
     builds["clang-" + cpu] = ["clang", "-O3", "-march=" + cpu, "-ffp-contract=off", here / "kernels.c"]
 
 names = list(builds)
-kernels = ["particles", "collision", "transform", "skin", "raster"]
+kernels = list(CHECKSUMS)
 samples = {k: {n: [] for n in names} for k in kernels}
-expected = {}
 with tempfile.TemporaryDirectory() as tmp:
     for name, cmd in builds.items():
         subprocess.run([*cmd, "-o", Path(tmp) / name], check=True)
     for r in range(args.runs + 1):
         first = r % len(names)
         for name in names[first:] + names[:first]:
-            output = subprocess.check_output([Path(tmp) / name], text=True)
-            pending = set(kernels)
-            for line in output.splitlines():
-                kernel, ns, checksum = line.split()
-                pending.remove(kernel)
-                if expected.setdefault(kernel, checksum) != checksum:
-                    raise SystemExit(f"{name} {kernel} got {checksum}, expected {expected[kernel]}")
+            for kernel, ns in measure(Path(tmp) / name).items():
                 if r:
-                    samples[kernel][name].append(int(ns) / 1e6)
-            if pending:
-                raise SystemExit(f"{name} missing {pending}")
+                    samples[kernel][name].append(ns / 1e6)
 
 print(f"Median milliseconds over {args.runs} runs after warmup")
 print(f"{'kernel':12}" + "".join(f"{n:>16}" for n in names) + "         checksum")
 for k in kernels:
     print(f"{k:12}" + "".join(f"{statistics.median(samples[k][n]):16.3f}" for n in names)
-          + f" {expected[k]:>16}")
+          + f" {CHECKSUMS[k]:>16}")

@@ -32,6 +32,61 @@ traversal, triangle setup and GPU work. Use a frame profiler to measure a
 particular game's benefit. The particle workload can also be compared with
 the standalone motion example by timing the whole executable separately.
 
+## Regression checks
+
+Run `python3 bench/game/check.py` after building Marvin. The check rebuilds
+the [reference compiler](https://github.com/Jamination/Marvin/commit/743b0dd74f6894837440f3211e8a78e745dcbb63)
+from local Git history in an isolated temporary directory. Both compilers
+build the current workload on this machine. Reference timings never roll
+forward automatically. A new release can update `REFERENCE` in
+[check.py](check.py) after reviewing both sets of measurements.
+
+- `--baseline /path/to/marvin` uses an existing compiler supporting `--cpu`.
+  Use this in shallow clones or for direct comparisons with another branch.
+- `--codegen-only` checks 128-bit generic and 256-bit AVX and AVX2 loop
+  decisions for every kernel. It checks generic and native output against
+  fixed checksums, so it works even on machines without AVX.
+- `--runs 15` increases the number of measured pairs per batch (default 9,
+  minimum 7). Use `taskset -c 4` before the command to select a particular
+  logical CPU. Otherwise the first allowed CPU is used.
+- `--samples PATH` changes the raw TSV destination from
+  `bench/bin/game-samples.tsv`. Each invocation replaces this local report.
+  Values are nanoseconds except for executable size in bytes.
+
+[budgets.tsv](budgets.tsv) sets maximum ratios for each of the generic and
+native builds independently. Pass `--budgets PATH` to test different limits.
+The initial limits allow 15% longer for particles, 20% for each other kernel,
+10% for the geometric mean of all five durations, 25% for compiling the game
+workload and 10% for the linked executable size. These are starting thresholds
+for this suite. Use [frame budgets](../../docs/std/time.md#frame-budgets) for
+actual frame deadlines.
+
+After a discarded warmup, the runner alternates which compiler goes first
+on a single CPU with one compiler worker. Every execution must pass all
+checksums. Compile time includes compiler startup and linking. Each row shows
+the two medians and the median of paired candidate/reference ratios, which
+can differ from dividing the two medians.
+
+A median over budget triggers a fresh batch with reversed starting order.
+A confirmed regression requires at least three quarters of pairs over the
+same limit in both batches for the same CPU mode and metric. One unusually
+slow run cannot fail a timing check.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Passed, including first-batch slowdowns that cleared on retry |
+| 1 | Build, code generation, configuration or correctness failure |
+| 2 | Invalid command line |
+| 3 | Confirmed performance regression |
+| 4 | Inconclusive repeat. Rerun on an idle machine and inspect the samples. |
+
+Linux CI runs the check and posts the comparison in the job summary. Local
+`./verify.sh` runs it too, skipping only the timing comparison when the
+reference commit is unavailable. The normal test suite includes deterministic
+checks of the comparator and generated loop widths. To investigate a slowdown,
+inspect `--report-vectorization`, compare the generated machine code and
+rerun the original Clang comparison above.
+
 ## Reference run
 
 Linux x86-64, Ryzen 5 3600, Clang 23.1.7, 1 January 2027. Median milliseconds

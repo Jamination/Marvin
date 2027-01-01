@@ -146,6 +146,9 @@ for chk in arm64 macho; do
   fi
 done
 
+echo "== game performance budgets =="
+python3 bench/game/check.py --allow-missing-reference || fail=1
+
 echo "== benchmarks =="
 mkdir -p $BIN
 t_min() { # best wall time of $RUNS runs, in seconds

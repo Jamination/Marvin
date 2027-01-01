@@ -11,6 +11,42 @@ Only `time_now`, `time_ns`, `wall_time`, the `sleep_*` functions, `Stopwatch` an
 the numbers they are given. Keep it that way in a game: read the clock once per frame (with
 `FrameClock`), pass `dt` down, and the whole simulation can be tested and replayed.
 
+## Frame budgets
+
+Measure the full duration before the frame clock clamps it. A separate
+budget can measure any subsystem, such as physics or rendering. For a 60 Hz
+target, the nearest whole nanosecond is 16,666,667.
+
+```marv
+fn main() {
+    frames := frame_budget(16_666_667, 120)
+    for i in 0..120 {
+        // In a game use time_ns() - start_ns around the work you want to measure.
+        duration := if i % 20 == 0 { 25_000_000 } else { 12_000_000 }
+        frames.record_ns(duration)
+    }
+    stats := frames.frame_stats()
+    print(stats.missed, stats.p95_ns, stats.p99_ns, stats.worst_ns)
+}
+```
+
+This prints `6 12000000 25000000 25000000`. The p95 still meets the deadline
+even though six frames missed it. Use a higher percentile or the miss count
+to track occasional stalls.
+
+| Operation | Behaviour |
+| --- | --- |
+| `frame_budget(limit_ns, window)` | A positive deadline and a rolling window of 1 to 256 samples. Each budget owns a fixed 2 KiB array plus counters. |
+| `budget.record_ns(duration_ns)` | Records one nonnegative duration in constant time. Returns true only when the duration exceeds the deadline. |
+| `budget.frame_stats()` | Returns a `FrameStats` with `count`, `missed`, `p50_ns`, `p95_ns`, `p99_ns` and `worst_ns`. Empty windows report zeros. |
+| `budget.reset()` | Clears the window while keeping the deadline and capacity. |
+
+All inputs and results except the miss flag are `i64`. The report uses nearest
+rank, rounding the requested rank up. It sorts a stack copy of the active
+samples in O(n log n) time. Request it periodically for an overlay or at
+the end of a test. Recording and reporting use no heap storage. Pass
+`*FrameBudget` to helpers to avoid copying its inline array.
+
 ## Clocks and sleeping
 
 | Declaration | Description |

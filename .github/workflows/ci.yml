@@ -11,12 +11,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Rebuild the pinned performance reference on this runner.
       - name: Install clang for f32 and C-interop tests
         run: sudo apt-get update && sudo apt-get install -y clang
       - name: 3-stage self-hosted build and verification
         run: |
           ./build.sh
           tests/run.sh ./build/marvin
+      - name: Compare generic and native game performance with the pinned compiler
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 bench/game/check.py | tee bench-game.log
+      - name: Report game performance
+        if: always() && hashFiles('bench-game.log') != ''
+        run: |
+          {
+            echo '### Game performance'
+            echo '```'
+            cat bench-game.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Verify MARVIN_JOBS=1 determinism
         run: |
           MARVIN_JOBS=1 ./build/marvin build src/main.marv -o /tmp/marvin_j1

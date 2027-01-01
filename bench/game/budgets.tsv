@@ -1,0 +1,9 @@
+# Maximum candidate/reference ratio. Compare each CPU mode independently.
+particles	1.15
+collision	1.20
+transform	1.20
+skin	1.20
+raster	1.20
+geomean	1.10
+compile	1.25
+bytes	1.10
