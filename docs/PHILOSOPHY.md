@@ -12,6 +12,37 @@ when data gets copied and where the CPU waits for the GPU. Give a programmer
 a way to supply storage and reuse it across frames. Document the lifetime of
 borrowed data. Call out blocking operations and hidden work in convenience APIs.
 
+## Zero Is Initialised (ZII)
+
+Design a type so that filling it with zeroes gives it a useful first state.
+Marvin already zeroes a declaration without an initialiser, omitted struct
+fields and fresh arena allocations. Give those zeroes meaning in the data
+model. Keep non-zero choices visible at the call site.
+
+```marvin
+struct Monster { health: i32 }
+struct Player { target: u32, cooldown: f32 }
+
+fn main() {
+    monsters := alloc[Monster](101)
+    player: Player
+    assert player.target == 0 && player.cooldown == 0.0
+    monsters[1].health = 100
+    player.target = 1
+}
+```
+
+Slot zero is an empty stub. Spawn and update monsters in slots 1 through 100,
+and leave the stub untouched. A new player has no target and can act immediately.
+If slots are recycled, use a generational `Handle` so an old target cannot
+silently refer to a new monster. A live handle can have index zero because
+its generation distinguishes it from `Handle{}`.
+
+Some operations require more than an empty value.
+Use an explicit function when a type needs a seed, an identity rotation or
+an open device. Clearing a value never releases the resources it owns.
+See the [standard library audit](ZERO_STATE.md) for examples and exceptions.
+
 ## Let the game own its data
 
 A few structs and arrays are a good starting point. One game may want a list

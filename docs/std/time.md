@@ -90,6 +90,9 @@ Measures real elapsed time, for profiling and timeouts.
 
 ## FrameClock
 
+Create the clock with `frame_clock()` for a 0.25 second clamp. A bare
+`FrameClock{}` has `max_dt == 0`, so every tick returns zero elapsed game time.
+
 Call `tick` once at the top of every frame.
 
 | Declaration | Description |
@@ -104,6 +107,9 @@ lid): without the clamp one huge step would tunnel objects through walls. `fps` 
 unclamped frame time exponentially (each frame counts 10%), which is steady enough to display.
 
 ## FixedStep
+
+Use `fixed_step(hz)` with a positive rate before calling `advance` or `alpha`.
+A zero step makes the interpolation fraction undefined (`0 / 0` on a fresh value).
 
 The fixed-timestep accumulator ("fix your timestep"): rendering runs as fast as it likes, the
 simulation advances in steps of constant length. Physics then behaves the same at 30 and at

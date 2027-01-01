@@ -1,0 +1,60 @@
+// Zero Is Initialised. Exercise supported zero states without opening any devices.
+use std.input
+use std.audio
+use std.storage
+use std.text
+use std.asset
+use std.net
+
+struct Monster { health: i32 }
+struct Player { target: u32, cooldown: f32 }
+
+fn main() {
+    monsters := alloc[Monster](3)
+    monsters[1].health = 100
+    player: Player
+    assert player.target == 0 && monsters[player.target].health == 0
+    player = Player{target: 1}
+    assert monsters[player.target].health == 100 && player.cooldown == 0.0
+
+    set: SparseSet
+    assert set.insert(0) == 0 && set.has(0)
+    ring: Ring[i64]
+    assert !ring.push(1)
+    fixed: Pool[Monster]
+    assert fixed.insert(monsters[1]).gen == 0
+    pool := stable_pool[Monster](2)
+    h := pool.insert(monsters[1])
+    assert h.idx == 0 && h.gen != 0 && pool.get(Handle{}) == nil
+    rows := soa_new(1)
+    targets := rows.column[Handle]()
+    first := rows.insert()
+    *targets.get(first) = h
+    assert rows.remove(first)
+    next := rows.insert()
+    assert pool.get(*targets.get(next)) == nil
+
+    cursor: TextCursor
+    assert cursor.at_end() && cursor.peek_byte() == -1
+    cfg: Config
+    assert cfg.get_str("missing", "fallback") == "fallback"
+    events: EventQueue
+    _, received := events.next_event()
+    assert !received
+    input: Input
+    actions: ActionMap
+    jump := actions.action("jump")
+    assert jump == 0
+    actions.bind_key(jump, KEY_A)
+    assert !actions.action_down(&input, jump)
+    input.feed(Event{kind: EventKeyDown, key: KEY_A})
+    assert actions.action_down(&input, jump)
+    gain, pan := spatial_mix(AudioListener{}, AudioSource{})
+    assert gain == 0.0 && pan == 0.0
+    timer: Timer
+    assert timer.done() && timer.tick(1.0) == 0
+    file: File
+    assert !file_close(&file) && io_error() == 9
+    assert !close(Socket{}) && io_error() == 9
+    print("zero states ok")
+}

@@ -170,6 +170,7 @@ between the two versions, then rebuild and run the project's tests with the new 
 
 ## Documentation
 
+- [Roadmap](ROADMAP.md) tracks current work, completed milestones and design decisions.
 - [Designing Marvin](docs/PHILOSOPHY.md) explains the game-first design and trade-offs.
 - [Language reference](docs/LANGUAGE.md): everything needed to write programs, about 900 lines
 - [The memory model and its trade-offs](docs/MEMORY.md): what arenas buy and cost, what is checked

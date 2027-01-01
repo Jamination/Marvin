@@ -5,6 +5,8 @@ Everything here ships inside the compiler: there is nothing to install and no se
 line of its comment (internal helpers that are `priv` do not appear: a program may reuse their
 names). Ranges and edge cases are in the pages below.
 
+See [Zero Is Initialised](ZERO_STATE.md) for types you can use immediately and those that require setup.
+
 ## Always available (no `use`)
 
 | Part | What it gives | Reference |

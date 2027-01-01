@@ -14,6 +14,9 @@ loops and update order. No registry or scheduler is required.
 
 ## Stable pools
 
+Create a pool with `stable_pool[T](page_size)` before growing it. A bare
+`StablePool[T]{}` has no page size and cannot grow.
+
 ```marv
 use std.storage
 

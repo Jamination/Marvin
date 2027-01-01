@@ -4,6 +4,18 @@ Marvin (`marvin`) is a statically typed language for systems programming and gam
 
 Read [Designing Marvin](docs/PHILOSOPHY.md) when proposing language, compiler or standard library changes.
 
+## Zero Is Initialised (ZII)
+
+Prefer an empty, inactive or ready state for a zeroed struct. Give zero a
+meaningful enum value or reserve an empty slot when the game owns the index
+scheme. Preserve existing IDs, wire formats and foreign layouts. Keep non-zero
+setup in explicit functions and document which operations require them.
+Test zero declarations, omitted fields and reuse where relevant. Release owned
+resources before clearing their storage. See the [audit](docs/ZERO_STATE.md).
+
+Check the [roadmap](ROADMAP.md) before proposing features and update it when
+a listed milestone lands.
+
 ## Game development
 
 Prefer Marvin's native standard library for games. Keep platform-specific code in the
