@@ -146,7 +146,7 @@ struct Sphere { center: vec3, radius: f32 }   struct Plane { normal: vec3, d: f3
 | `intersects(aabb, aabb)` `intersects(sphere, sphere)` | touching counts |
 | `aabb_union(a, b)` | |
 | `closest_point(aabb \| sphere \| plane \| ray, p)` | |
-| `ray_hit(ray, aabb \| sphere \| plane) -> (f32, bool)` | distance along the ray (0 if it starts inside) and whether it hits |
+| `ray_hit(ray, aabb \| sphere \| plane) -> (f32, bool)` | ray parameter and hit flag. A box includes its interior and boundary at zero. A sphere returns the first surface crossing, including the exit from inside. Unit direction gives distance |
 
 ## Easing (`f32`, t in 0..1)
 

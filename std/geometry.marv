@@ -62,3 +62,256 @@ fn ray_triangle(r: Ray, a: vec3, b: vec3, c: vec3) -> (f32, vec3, bool) {
     t := dot(f, q) / det
     return (t, vec3(1.0 - u - v, u, v), t >= 0.0 && u >= 0.0 && v >= 0.0 && u + v <= 1.0)
 }
+
+// Move the first shape along normal by depth to reach touching contact.
+struct Contact { hit: bool, normal: vec3, depth: f32 }
+struct SweepHit { hit: bool, fraction: f32, normal: vec3, depth: f32 }
+
+fn sphere_bounds(s: Sphere) -> Aabb {
+    return Aabb{s.center - vec3(s.radius), s.center + vec3(s.radius)}
+}
+
+priv fn valid_box(b: Aabb) -> bool {
+    return b.min.x <= b.max.x && b.min.y <= b.max.y && b.min.z <= b.max.z
+}
+
+priv fn radial_contact(d: vec3, r: f32) -> Contact {
+    if length_sq(d) > r * r { return Contact{} }
+    dist := length(d)
+    if dist == 0.0 { return Contact{true, vec3(1, 0, 0), r} }
+    return Contact{true, d / dist, fmax(0.0, r - dist)}
+}
+
+fn contact(a: Sphere, b: Sphere) -> Contact {
+    if a.radius < 0.0 || b.radius < 0.0 { return Contact{} }
+    return radial_contact(a.center - b.center, a.radius + b.radius)
+}
+
+// Compare both escape distances on each axis. Intersection length alone
+// would underestimate the displacement when one shape contains the other.
+priv fn escape_face(negative: vec3, positive: vec3) -> Contact {
+    d := fmin(negative, positive)
+    depth := min_component(d)
+    if depth < 0.0 { return Contact{} }
+    i := if depth == d.x { 0 } else if depth == d.y { 1 } else { 2 }
+    n: vec3
+    n[i] = if negative[i] < positive[i] { -1.0 } else { 1.0 }
+    return Contact{true, n, depth}
+}
+
+fn contact(a: Aabb, b: Aabb) -> Contact {
+    if !valid_box(a) || !valid_box(b) { return Contact{} }
+    return escape_face(a.max - b.min, b.max - a.min)
+}
+
+fn contact(s: Sphere, b: Aabb) -> Contact {
+    if s.radius < 0.0 || !valid_box(b) { return Contact{} }
+    d := s.center - closest_point(b, s.center)
+    if length_sq(d) > 0.0 { return radial_contact(d, s.radius) }
+    c := escape_face(s.center - b.min, b.max - s.center)
+    c.depth += s.radius
+    return c
+}
+
+fn contact(b: Aabb, s: Sphere) -> Contact {
+    c := contact(s, b)
+    c.normal = -c.normal
+    return c
+}
+
+priv fn initial_hit(c: Contact) -> SweepHit {
+    return SweepHit{c.hit, 0.0, c.normal, c.depth}
+}
+
+// Continuous translation over one displacement, including both endpoints.
+fn sweep(a: Aabb, motion: vec3, b: Aabb) -> SweepHit {
+    if !valid_box(a) || !valid_box(b) { return SweepHit{} }
+    c := contact(a, b)
+    if c.hit { return initial_hit(c) }
+    enter_at: f32
+    leave_at: f32 = 1.0
+    normal: vec3
+    for i in 0..3 {
+        lo := b.min[i] - a.max[i]
+        hi := b.max[i] - a.min[i]
+        v := motion[i]
+        if v == 0.0 {
+            if lo > 0.0 || hi < 0.0 { return SweepHit{} }
+            continue
+        }
+        t := if v > 0.0 { lo / v } else { hi / v }
+        if t > enter_at {
+            enter_at = t
+            normal = vec3(0.0)
+            normal[i] = if v > 0.0 { -1.0 } else { 1.0 }
+        }
+        leave_at = fmin(leave_at, if v > 0.0 { hi / v } else { lo / v })
+        if enter_at > leave_at { return SweepHit{} }
+    }
+    return SweepHit{true, enter_at, normal, 0.0}
+}
+
+// First root of |offset + motion*t|^2 = radius^2. Project in f64 to
+// keep small radii visible at the far end of a long cast.
+priv fn radial_sweep(offset: vec3, motion: vec3, radius: f32, lo: f64, hi: f64) -> SweepHit {
+    a: f64
+    b: f64
+    for i in 0..3 {
+        a += f64(motion[i]) * f64(motion[i])
+        b += f64(motion[i]) * f64(offset[i])
+    }
+    if a == 0.0 || b >= 0.0 { return SweepHit{} }
+    mid := -b / a
+    gap := f64(radius) * f64(radius)
+    for i in 0..3 {
+        x := f64(offset[i]) + f64(motion[i]) * mid
+        gap -= x * x
+    }
+    // Projection and the square root can round a tangent just outside a
+    // shared feature boundary. Only tolerate f64 roundoff, well below a
+    // single f32 step for a normalised displacement.
+    if gap < -1e-14 * f64(radius) * f64(radius) { return SweepHit{} }
+    t := mid - sqrt(fmax(gap, 0.0) / a)
+    if t < lo - 1e-14 || t > hi + 1e-14 { return SweepHit{} }
+    t = clamp(t, lo, hi)
+    n: vec3
+    for i in 0..3 { n[i] = f32(f64(offset[i]) + f64(motion[i]) * t) }
+    if length_sq(n) == 0.0 { n = -motion }
+    return SweepHit{true, f32(t), normalize(n), 0.0}
+}
+
+fn sweep(a: Sphere, motion: vec3, b: Sphere) -> SweepHit {
+    if a.radius < 0.0 || b.radius < 0.0 { return SweepHit{} }
+    c := contact(a, b)
+    if c.hit { return initial_hit(c) }
+    return radial_sweep(a.center - b.center, motion, a.radius + b.radius, 0.0, 1.0)
+}
+
+// Split at the six face planes. Within each interval the nearest box
+// feature is fixed, so squared distance is a quadratic on the outside axes.
+fn sweep(s: Sphere, motion: vec3, b: Aabb) -> SweepHit {
+    if s.radius < 0.0 || !valid_box(b) { return SweepHit{} }
+    if s.radius == 0.0 { return sweep(Aabb{s.center, s.center}, motion, b) }
+    c := contact(s, b)
+    if c.hit { return initial_hit(c) }
+    cuts: [8]f64
+    cuts[1] = 1.0
+    count := 2
+    for i in 0..3 {
+        if motion[i] == 0.0 { continue }
+        for side in 0..2 {
+            plane := if side == 0 { b.min[i] } else { b.max[i] }
+            t := (f64(plane) - f64(s.center[i])) / f64(motion[i])
+            if t > 0.0 && t < 1.0 {
+                cuts[count] = t
+                count += 1
+            }
+        }
+    }
+    sort(cuts[..count])
+    for j in 1..count {
+        lo := cuts[j - 1]
+        hi := cuts[j]
+        if lo == hi { continue }
+        offset: vec3
+        velocity: vec3
+        for i in 0..3 {
+            x := f64(s.center[i]) + f64(motion[i]) * ((lo + hi) * 0.5)
+            if x >= f64(b.min[i]) && x <= f64(b.max[i]) { continue }
+            offset[i] = s.center[i] - (if x < f64(b.min[i]) { b.min[i] } else { b.max[i] })
+            velocity[i] = motion[i]
+        }
+        hit := radial_sweep(offset, velocity, s.radius, lo, hi)
+        if hit.hit { return hit }
+    }
+    return SweepHit{}
+}
+
+fn sweep(b: Aabb, motion: vec3, s: Sphere) -> SweepHit {
+    result := sweep(s, -motion, b)
+    result.normal = -result.normal
+    return result
+}
+
+// A snapshot sorted along X. The low 32 bits keep original array indices
+// and break ties deterministically. Numeric sort uses no scratch allocation.
+struct BoxIndex { boxes: []Aabb, keys: []u64, count: i64 }
+struct BoxPairs { index: *BoxIndex, left: i64, right: i64 }
+
+fn box_index(capacity: i64) -> BoxIndex {
+    assert capacity >= 0 && capacity <= 0xffffffff, "invalid box index capacity"
+    return BoxIndex{boxes: alloc[Aabb](capacity), keys: alloc[u64](capacity)}
+}
+
+priv fn box_key(x: f32, id: i64) -> u64 {
+    bits := if x == 0.0 { u32(0) } else { cast[u32](x) }
+    ordered := if x < 0.0 { ~bits } else { bits ^ 0x80000000 }
+    return (u64(ordered) << 32) | u64(id)
+}
+
+fn rebuild(index: *BoxIndex, boxes: []Aabb) {
+    assert len(boxes) <= len(index.keys), "box index capacity exceeded"
+    for i, box in boxes {
+        assert valid_box(box), "invalid box bounds"
+        index.boxes[i] = box
+        index.keys[i] = box_key(box.min.x, i)
+    }
+    index.count = len(boxes)
+    sort(index.keys[..index.count])
+}
+
+// Return the total match count even when only the first len(out) IDs fit.
+fn query(index: *BoxIndex, region: Aabb, out: []i64) -> i64 {
+    if !valid_box(region) { return 0 }
+    n := 0
+    for key in index.keys[..index.count] {
+        i := i64(u32(key))
+        b := index.boxes[i]
+        if b.min.x > region.max.x { break }
+        if !intersects(region, b) { continue }
+        if n < len(out) { out[n] = i }
+        n += 1
+    }
+    return n
+}
+
+// Cast a point over a finite displacement. Resolve equal times by input ID.
+fn cast_segment(index: *BoxIndex, origin: vec3, motion: vec3) -> (i64, SweepHit) {
+    best: SweepHit
+    id := -1
+    end := origin + motion
+    path := Aabb{fmin(origin, end), fmax(origin, end)}
+    for key in index.keys[..index.count] {
+        i := i64(u32(key))
+        b := index.boxes[i]
+        if b.min.x > path.max.x { break }
+        if !intersects(path, b) { continue }
+        h := sweep(Aabb{origin, origin}, motion, b)
+        if h.hit && (!best.hit || h.fraction < best.fraction || (h.fraction == best.fraction && i < id)) {
+            best = h
+            id = i
+        }
+    }
+    return (id, best)
+}
+
+fn box_pairs(index: *BoxIndex) -> BoxPairs { return BoxPairs{index, 0, 1} }
+
+// Each unordered intersecting pair exactly once, including touching faces.
+fn next_pair(it: *BoxPairs) -> (i64, i64, bool) {
+    index := it.index
+    if index == nil { return (0, 0, false) }
+    while it.left + 1 < index.count {
+        a := i64(u32(index.keys[it.left]))
+        box := index.boxes[a]
+        while it.right < index.count {
+            b := i64(u32(index.keys[it.right]))
+            if index.boxes[b].min.x > box.max.x { break }
+            it.right += 1
+            if intersects(box, index.boxes[b]) { return (min(a, b), max(a, b), true) }
+        }
+        it.left += 1
+        it.right = it.left + 1
+    }
+    return (0, 0, false)
+}

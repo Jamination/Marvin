@@ -2178,9 +2178,25 @@ fn closest_point(r: Ray, p: vec3) -> vec3 {
 
 // where the ray enters the box: (t, true) with the hit at origin + dir * t, t = 0 if it starts inside; (_, false) on a miss
 fn ray_hit(r: Ray, b: Aabb) -> (f32, bool) {
-    inv := vec3(1.0) / r.dir
-    t0 := (b.min - r.origin) * inv
-    t1 := (b.max - r.origin) * inv
+    // A parallel ray on a face is inside that slab. Avoid 0 * infinity,
+    // which otherwise makes the result depend on the sign of zero.
+    if r.dir.x == 0.0 || r.dir.y == 0.0 || r.dir.z == 0.0 {
+        first: f32
+        last: f32 = INF
+        for i in 0..3 {
+            if r.dir[i] == 0.0 {
+                if r.origin[i] < b.min[i] || r.origin[i] > b.max[i] { return (0.0, false) }
+            } else {
+                a := (b.min[i] - r.origin[i]) / r.dir[i]
+                z := (b.max[i] - r.origin[i]) / r.dir[i]
+                first = fmax(first, fmin(a, z))
+                last = fmin(last, fmax(a, z))
+            }
+        }
+        return (first, first <= last)
+    }
+    t0 := (b.min - r.origin) / r.dir
+    t1 := (b.max - r.origin) / r.dir
     near := fmax(max_component(fmin(t0, t1)), 0.0)
     (near, min_component(fmax(t0, t1)) >= near)
 }

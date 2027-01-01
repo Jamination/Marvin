@@ -1,0 +1,145 @@
+// Fixed-step prototype for solid spheres and fixed axis-aligned scenery.
+// The caller owns the bodies, scheduling and storage order.
+use std.geometry
+
+struct BallBody {
+    shape: Sphere
+    inverse_mass: f32
+    velocity: vec3
+    spin: vec3
+    rotation: quat
+}
+
+struct BallSolver {
+    gravity: vec3
+    friction: f32
+    restitution: f32
+    bounce_threshold: f32
+    iterations: i64
+    index: BoxIndex
+}
+
+// Capacity includes static boxes. No allocation during a step.
+fn ball_solver(capacity: i64) -> BallSolver {
+    return BallSolver{index: box_index(capacity), iterations: 6, bounce_threshold: 0.5}
+}
+
+// Inverse inertia of a uniform solid ball about any diameter.
+priv fn inverse_inertia(body: *BallBody) -> f32 {
+    r := body.shape.radius
+    if r == 0.0 { return 0.0 }
+    return 2.5 * body.inverse_mass / (r * r)
+}
+
+// Apply a world-space impulse at a world-space point.
+fn apply_impulse(body: *BallBody, impulse: vec3, point: vec3) {
+    if body.inverse_mass == 0.0 { return }
+    body.velocity += impulse * body.inverse_mass
+    body.spin += cross(point - body.shape.center, impulse) * inverse_inertia(body)
+}
+
+priv fn surface_speed(body: *BallBody, arm: vec3) -> vec3 {
+    if body.inverse_mass == 0.0 { return vec3(0.0) }
+    return body.velocity + cross(body.spin, arm)
+}
+
+priv fn resolve_pair(s: *BallSolver, a: *BallBody, b: *BallBody, c: Contact) {
+    mass := a.inverse_mass + b.inverse_mass
+    if !c.hit || mass == 0.0 { return }
+    n := c.normal
+    // Correct positions independently so penetration cannot add kinetic energy.
+    if c.depth > 0.0 {
+        shift := n * (c.depth / mass)
+        if a.inverse_mass > 0.0 { a.shape.center += shift * a.inverse_mass }
+        if b.inverse_mass > 0.0 { b.shape.center -= shift * b.inverse_mass }
+    }
+    ra := -n * a.shape.radius
+    rb := n * b.shape.radius
+    rel := surface_speed(a, ra) - surface_speed(b, rb)
+    vn := dot(rel, n)
+    if vn >= 0.0 { return }
+    e := if -vn > s.bounce_threshold { s.restitution } else { 0.0 }
+    normal_impulse := -(1.0 + e) * vn / mass
+    impulse := n * normal_impulse
+    tangent := rel - n * vn
+    speed := length(tangent)
+    if s.friction > 0.0 && speed > 0.0 {
+        // Rotation contributes r^2/I to the effective inverse mass at the surface.
+        k := mass + length_sq(ra) * inverse_inertia(a) + length_sq(rb) * inverse_inertia(b)
+        friction := fmin(speed / k, s.friction * normal_impulse)
+        impulse -= tangent * (friction / speed)
+    }
+    if a.inverse_mass > 0.0 {
+        a.velocity += impulse * a.inverse_mass
+        a.spin += cross(ra, impulse) * inverse_inertia(a)
+    }
+    if b.inverse_mass > 0.0 {
+        b.velocity -= impulse * b.inverse_mass
+        b.spin -= cross(rb, impulse) * inverse_inertia(b)
+    }
+}
+
+// Recast after impact so a fast ball retains tangential movement along
+// the floor. Stop after four impacts rather than crossing unchecked geometry.
+priv fn advance_ball(s: *BallSolver, body: *BallBody, walls: []Aabb, dt: f32) {
+    body.velocity += s.gravity * dt
+    remaining := dt
+    for _impact in 0..4 {
+        move := body.velocity * remaining
+        if length_sq(move) < body.shape.radius * body.shape.radius * 0.25 || len(walls) == 0 {
+            body.shape.center += move
+            break
+        }
+        first: SweepHit
+        bounds := sphere_bounds(body.shape)
+        path := aabb_union(bounds, Aabb{bounds.min + move, bounds.max + move})
+        for wall in walls {
+            if !intersects(path, wall) { continue }
+            h := sweep(body.shape, move, wall)
+            if h.hit && dot(move, h.normal) < 0.0 && (!first.hit || h.fraction < first.fraction) { first = h }
+        }
+        if !first.hit {
+            body.shape.center += move
+            break
+        }
+        body.shape.center += move * first.fraction
+        fixed: BallBody
+        resolve_pair(s, body, &fixed, Contact{true, first.normal, first.depth})
+        remaining *= 1.0 - first.fraction
+    }
+    speed := length(body.spin)
+    body.rotation = normalize(body.rotation)
+    if speed > 0.0 { body.rotation = normalize(quat_axis_angle(body.spin, speed * dt) * body.rotation) }
+}
+
+// Exactly one fixed interval in seconds. Zero inverse mass is static.
+fn step_balls(s: *BallSolver, bodies: []BallBody, walls: []Aabb, dt: f32) {
+    assert dt > 0.0 && dt - dt == 0.0, "expected a positive finite physics step"
+    assert s.iterations > 0 && len(bodies) + len(walls) <= len(s.index.boxes), "check ball_solver capacity and iterations"
+    assert s.friction >= 0.0 && s.restitution >= 0.0 && s.restitution <= 1.0 && s.bounce_threshold >= 0.0, "invalid contact material"
+    for i in 0..len(bodies) {
+        b := &bodies[i]
+        assert b.inverse_mass >= 0.0 && b.shape.radius > 0.0, "expected positive radius and nonnegative inverse mass"
+        if b.inverse_mass > 0.0 { advance_ball(s, b, walls, dt) }
+    }
+    n := len(bodies)
+    for i, wall in walls { s.index.boxes[n + i] = wall }
+    for _pass in 0..s.iterations {
+        for i in 0..n { s.index.boxes[i] = sphere_bounds(bodies[i].shape) }
+        s.index.rebuild(s.index.boxes[..n + len(walls)])
+        it := s.index.box_pairs()
+        loop {
+            i, j, ok := it.next_pair()
+            if !ok { break }
+            if i >= n { continue }
+            a := &bodies[i]
+            if j < n {
+                b := &bodies[j]
+                resolve_pair(s, a, b, contact(a.shape, b.shape))
+            } else if a.inverse_mass > 0.0 {
+                fixed: BallBody
+                resolve_pair(s, a, &fixed, contact(a.shape, walls[j - n]))
+            }
+        }
+    }
+}

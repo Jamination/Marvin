@@ -1,0 +1,54 @@
+use std.geometry
+use std.property
+
+priv fn point(c: *PropertyCase) -> vec3 {
+    return vec3(f32(c.integer(-8, 8)), f32(c.integer(-8, 8)), f32(c.integer(-8, 8)))
+}
+
+test "box index agrees with all pairs" {
+    property("sweep and prune", fn(c: *PropertyCase) -> bool {
+        n := c.integer(0, 24)
+        boxes := alloc[Aabb](n)
+        for i in 0..n {
+            p := point(c)
+            boxes[i] = Aabb{p, p + abs(point(c))}
+        }
+        index := box_index(n)
+        index.rebuild(boxes)
+        pairs := index.box_pairs()
+        seen := alloc[bool](n * n)
+        loop {
+            i, j, ok := pairs.next_pair()
+            if !ok { break }
+            if i < 0 || i >= j || j >= n || seen[i * n + j] { return false }
+            seen[i * n + j] = true
+        }
+        for i in 0..n {
+            for j in i + 1..n {
+                if seen[i * n + j] != intersects(boxes[i], boxes[j]) { return false }
+            }
+        }
+        return true
+    })
+}
+
+test "sphere casts agree with sampled overlaps" {
+    property("finite sphere sweep", fn(c: *PropertyCase) -> bool {
+        p := point(c)
+        b := Aabb{p, p + abs(point(c))}
+        s := Sphere{point(c), f32(c.integer(0, 8)) * 0.5}
+        v := point(c)
+        h := sweep(s, v, b)
+        if h.hit {
+            if !(h.fraction >= 0.0 && h.fraction <= 1.0 && abs(length(h.normal) - 1.0) < 0.0001) { return false }
+            q := s.center + v * h.fraction
+            if distance(q, closest_point(b, q)) > s.radius + 0.0001 { return false }
+        }
+        for i in 0..=32 {
+            t := f32(i) / 32.0
+            if h.hit && t >= h.fraction - 0.00001 { break }
+            if intersects(b, Sphere{s.center + v * t, s.radius}) { return false }
+        }
+        return true
+    })
+}

@@ -1,0 +1,23 @@
+use std.physics
+use std.property
+
+test "isolated ball impacts conserve momentum and obey restitution" {
+    property("impact", fn(c: *PropertyCase) -> bool {
+        ma := f32(c.integer(1, 40))
+        mb := f32(c.integer(1, 40))
+        va := f32(c.integer(1, 30))
+        vb := -f32(c.integer(0, 30))
+        solver := ball_solver(2)
+        solver.restitution = f32(c.integer(0, 10)) * 0.1
+        balls := []BallBody{
+            BallBody{shape: Sphere{vec3(-0.5, 0, 0), 0.5}, inverse_mass: 1.0 / ma, velocity: vec3(va, 0, 0)},
+            BallBody{shape: Sphere{vec3(0.5, 0, 0), 0.5}, inverse_mass: 1.0 / mb, velocity: vec3(vb, 0, 0)},
+        }
+        solver.step_balls(balls, []Aabb{}, 1.0 / 120.0)
+        a := balls[0].velocity.x
+        b := balls[1].velocity.x
+        momentum_error := abs(ma * (a - va) + mb * (b - vb))
+        speed_error := abs(b - a - solver.restitution * (va - vb))
+        return momentum_error < 0.001 && speed_error < 0.0001
+    })
+}

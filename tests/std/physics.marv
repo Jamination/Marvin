@@ -1,0 +1,60 @@
+use std.physics
+
+fn ball(x: f32, y: f32, vx: f32) -> BallBody {
+    return BallBody{shape: Sphere{vec3(x, y, 0), 0.5}, inverse_mass: 1.0, velocity: vec3(vx, 0, 0)}
+}
+
+fn main() {
+    s := ball_solver(8)
+    s.restitution = 1.0
+    pair := []BallBody{ball(-0.5, 0, 2), ball(0.5, 0, -1)}
+    s.step_balls(pair, []Aabb{}, 0.01)
+    assert pair[0].velocity.x == -1.0 && pair[1].velocity.x == 2.0
+    pair[0] = ball(-0.4, 0, -1)
+    pair[1] = ball(0.4, 0, 1)
+    s.step_balls(pair, []Aabb{}, 0.01)
+    assert pair[0].velocity.x == -1.0 && pair[1].velocity.x == 1.0
+    assert abs(distance(pair[0].shape.center, pair[1].shape.center) - 1.0) < 0.00001
+    pair[0] = ball(-0.5, 0, 3)
+    pair[1] = ball(0.5, 0, 0)
+    pair[1].inverse_mass = 0.5
+    s.step_balls(pair, []Aabb{}, 0.01)
+    assert pair[0].velocity.x == -1.0 && pair[1].velocity.x == 2.0
+    pair[0] = ball(-0.5, 0, 2)
+    pair[1] = ball(0.5, 0, 0)
+    pair[1].inverse_mass = 0
+    stationary := pair[1]
+    s.step_balls(pair, []Aabb{}, 0.01)
+    assert pair[0].velocity.x == -2.0 && pair[1] == stationary
+
+    wall := []Aabb{Aabb{vec3(0, -5, -5), vec3(0.01, 5, 5)}}
+    pair[0] = ball(-4, 0, 1000)
+    s.step_balls(pair[..1], wall, 0.01)
+    assert abs(pair[0].shape.center.x + 7.0) < 0.00001 && pair[0].velocity.x == -1000.0
+    pair[0] = ball(0, 0, 0)
+    pair[0].apply_impulse(vec3(1, 0, 0), vec3(0, 0.5, 0))
+    assert pair[0].spin.z == -5.0 && pair[0].velocity.x == 1.0
+    s.step_balls(pair[..1], []Aabb{}, 0.01)
+    assert pair[0].rotation.z < 0.0 && abs(dot(pair[0].rotation, pair[0].rotation) - 1.0) < 0.00001
+
+    floor_boxes := []Aabb{Aabb{vec3(-100, -1, -100), vec3(100, 0, 100)}}
+    s.gravity = vec3(0, -9.81, 0)
+    s.restitution = 0.0
+    pair[0] = ball(0, 0.5, 100)
+    s.step_balls(pair[..1], floor_boxes, 0.01)
+    assert abs(pair[0].shape.center.x - 1.0) < 0.00001 && pair[0].shape.center.y == 0.5
+    s.friction = 0.6
+    pair[0] = ball(0, 0.5, 1)
+    s.step_balls(pair[..1], floor_boxes, 1.0 / 120.0)
+    assert pair[0].spin.z < 0.0 && pair[0].velocity.x < 1.0
+    pair[0] = ball(0, 2, 0)
+    pair[1] = ball(0, 4, 0)
+    start := memory_stats()
+    for _i in 0..1200 { s.step_balls(pair, floor_boxes, 1.0 / 120.0) }
+    assert memory_since(start).allocations == 0
+    for i in 0..2 {
+        assert abs(pair[i].shape.center.y - (0.5 + f32(i))) < 0.001
+        assert length(pair[i].velocity) < 0.01
+    }
+    print("physics ok")
+}

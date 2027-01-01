@@ -8,10 +8,9 @@ to the documentation or a runnable example.
 
 ## Physics
 
-- [ ] Start with collision queries and tests for touching, separating and
-  degenerate shapes. Extend [std.geometry](docs/std/geometry.md).
-- [ ] Prototype a native fixed-step rigid body simulation. Measure stability,
-  memory use and frame cost on repeatable game workloads before expanding it.
+- [ ] Evaluate continuous ball-to-ball collisions and persistent contacts for
+  resting stacks against the [sphere workload](examples/physics.marv) before
+  adding further shapes.
 
 ## Follow up alongside game projects
 
@@ -28,6 +27,8 @@ to the documentation or a runnable example.
 
 ## Completed milestones
 
+- [x] [Sphere and box contacts, sweeps and spatial queries](docs/std/geometry.md#contacts-and-sweeps).
+- [x] [Fixed-step solid sphere prototype](docs/std/physics.md) and a repeatable 512-body workload.
 - [x] [Zero-state guards](docs/ZERO_STATE.md) for rejected random samples, invalid fixed steps and stable pool growth.
 - [x] [Compile-time field queries](docs/LANGUAGE.md#struct-field-queries) and [generated typed columns](docs/std/storage.md#generate-columns-from-a-struct).
 - [x] [Allocation and slice copy counters](docs/std/mem.md#allocation-and-copy-counters) and [project benchmarks](docs/PROFILING.md#whole-program-benchmarks) with saved baselines.

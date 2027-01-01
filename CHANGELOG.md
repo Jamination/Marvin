@@ -23,6 +23,8 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   See the [migration examples](docs/std/sdl3.md#migrating-from-080).
 
 ### Added
+- [Sphere and box contacts, sweeps and spatial queries](docs/std/geometry.md), including a fix for rays parallel to box faces.
+- [Experimental fixed-step sphere physics](docs/std/physics.md) with impulses, spin, friction and swept motion against fixed boxes.
 - Compile-time struct field queries and [generated typed columns](docs/std/storage.md#generate-columns-from-a-struct).
 - [Project benchmarks](docs/PROFILING.md#whole-program-benchmarks) and opt-in [memory counters](docs/std/mem.md#allocation-and-copy-counters).
 - [Bounded binary readers and writers](docs/std/binary.md) with explicit byte order.

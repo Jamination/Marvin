@@ -22,7 +22,8 @@ See [Zero Is Initialised](ZERO_STATE.md) for types you can use immediately and t
 
 | Module | What it gives | Links against | Reference |
 |--------|---------------|---------------|-----------|
-| `std.geometry` | frustum culling, bounds, picking and triangle intersections | nothing | [std/geometry.md](std/geometry.md) |
+| `std.physics` | experimental fixed-step solid sphere simulation against balls and static boxes | nothing | [std/physics.md](std/physics.md) |
+| `std.geometry` | contacts, sweeps, spatial queries, frustum culling, bounds, picking and triangle intersections | nothing | [std/geometry.md](std/geometry.md) |
 | `std.gltf` | GLB 2.0 triangles, materials, embedded images and transform tracks | nothing | [std/gltf.md](std/gltf.md) |
 | `std.display` | windowed GPU rendering, uploads, resolution changes and presentation | window dependencies and Vulkan 1.3 | [std/display.md](std/display.md) |
 | `std.storage` | growable pools with stable addresses and typed structure-of-arrays columns sharing generational handles | nothing | [std/storage.md](std/storage.md) |
