@@ -58,3 +58,21 @@ test "mixed impacts conserve linear momentum without adding kinetic energy" {
         return solver.unspent_time == 0.0 && solver.impacts >= 1 && length(momentum - vec3(ma * speed, 0, 0)) < 0.001 && energy <= ma * speed * speed * 1.0001
     })
 }
+
+test "mixed distance constraints preserve momentum and enforce length" {
+    property("distance joint", fn(c: *PropertyCase) -> bool {
+        ma := f32(c.integer(1, 20))
+        mb := f32(c.integer(1, 20))
+        va := vec3(f32(c.integer(-10, 10)), f32(c.integer(-10, 10)), 0)
+        vb := vec3(0, f32(c.integer(-10, 10)), f32(c.integer(-10, 10)))
+        d := f32(c.integer(10, 50)) * 0.1
+        balls := []BallBody{BallBody{shape: Sphere{vec3(0), 0.1}, inverse_mass: 1 / ma, velocity: va}}
+        boxes := []BoxBody{BoxBody{shape: Obb{center: vec3(2, 1, 0), half: vec3(0.1)}, inverse_mass: 1 / mb, velocity: vb}}
+        joints := []Joint{Joint{kind: DistanceJoint, b: 1, distance: d}}
+        solver := box_solver(2)
+        solver.step_mixed(balls, boxes, joints, 1.0 / 120.0)
+        delta := balls[0].shape.center - boxes[0].shape.center
+        momentum := (balls[0].velocity - va) * ma + (boxes[0].velocity - vb) * mb
+        return abs(length(delta) - d) < 0.00001 && length(momentum) < 0.0001 && abs(dot(normalize(delta), balls[0].velocity - boxes[0].velocity)) < 0.00001
+    })
+}

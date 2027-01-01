@@ -15,12 +15,15 @@ fn main() {
     solver.gravity = vec3(0, -9.81, 0)
     solver.friction = 0.5
     solver.iterations = 8
+    if len(args()) > 1 && args()[1] == "--active" { solver.sleep_delay = 0 }
+    warmed := 0
     budget := frame_budget(8333333, 120)
     when MEMORY_COUNTING { start := memory_stats() }
     for _tick in 0..240 {
         before := time_ns()
         solver.step_mixed(balls, boxes, 1.0 / 120.0)
         budget.record_ns(time_ns() - before)
+        warmed += solver.warm_contacts
         assert solver.unspent_time == 0
     }
     when MEMORY_COUNTING { work := memory_since(start) }
@@ -30,7 +33,9 @@ fn main() {
         error = fmax(error, abs(boxes[i].shape.center.y - 0.5))
         error = fmax(error, abs(balls[i].shape.center.y - 1.5))
     }
-    assert error < 0.01
+    assert error < 0.01 && warmed > 0
+    assert solver.sleeping_count == if solver.sleep_delay > 0 { 2 * count } else { 0 }
+    print("sleeping", solver.sleeping_count, "warm contacts", warmed)
     print("32 mixed stacks, final 120 ticks, ns p50 p95 p99 worst", stats.p50_ns, stats.p95_ns, stats.p99_ns, stats.worst_ns)
     print("missed", stats.missed, "max height error", error)
     when MEMORY_COUNTING {

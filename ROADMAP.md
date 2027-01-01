@@ -6,11 +6,6 @@ This is a working plan for the development branch. See the [changelog](CHANGELOG
 for release status. Move completed items to the milestones below with a link
 to the documentation or a runnable example.
 
-## Physics
-
-- [ ] Evaluate warm starts and group sleeping for mixed stacks using the
-  [mixed workload](examples/physics_mixed.marv).
-
 ## Follow up alongside game projects
 
 - [ ] Combine recorded input, simulated time and network conditions in one
@@ -25,6 +20,11 @@ to the documentation or a runnable example.
   and LAN discovery between separate machines.
 
 ## Completed milestones
+
+- [x] [Mixed contact warm starts and group sleeping](docs/std/physics.md#mixed-contacts-and-sleeping)
+  with a [32-stack benchmark](examples/physics_mixed.marv).
+- [x] [Pin, distance, rope and hinge constraints](docs/std/physics.md#joints-and-constraints)
+  and a [pendulum example](examples/physics_joints.marv).
 
 - [x] [Mixed sphere and cuboid simulation](docs/std/physics.md#mixed-shapes),
   [multi-point contacts and rotational sweeps](docs/std/geometry.md#oriented-boxes).

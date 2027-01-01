@@ -1,0 +1,18 @@
+// A pendulum built from a fixed box and a ball on a rigid rod.
+use std.physics
+
+fn main() {
+    balls := []BallBody{BallBody{shape: Sphere{vec3(0, -2, 0), 0.15}, inverse_mass: 1}}
+    boxes := []BoxBody{BoxBody{shape: Obb{half: vec3(0.1)}}}
+    // Mixed indices put the ball at 0 and the fixed box at 1.
+    joints := []Joint{Joint{kind: DistanceJoint, a: 0, b: 1, distance: 2}}
+    solver := box_solver(2, 1)
+    solver.gravity = vec3(0, -9.81, 0)
+    balls[0].apply_impulse(vec3(3, 0, 0), balls[0].shape.center)
+    for tick in 0..360 {
+        solver.step_mixed(balls, boxes, joints, 1.0 / 120.0)
+        p := balls[0].shape.center
+        assert abs(length(p) - 2) < 0.0001
+        if (tick + 1) % 60 == 0 { print("tick", tick + 1, "ball", p) }
+    }
+}

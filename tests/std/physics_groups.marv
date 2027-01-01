@@ -1,0 +1,63 @@
+use std.physics
+fn main() {
+    s := box_solver(5)
+    s.gravity = vec3(0, -9.81, 0)
+    s.friction = 0.5
+    balls := alloc[BallBody](2)
+    boxes := alloc[BoxBody](3)
+    boxes[2] = BoxBody{shape: Obb{center: vec3(0, -1, 0), half: vec3(20, 1, 20)}}
+    for i in 0..2 {
+        p := vec3(f32(i) * 5, 0.5, 0)
+        boxes[i] = BoxBody{shape: Obb{center: p, half: vec3(0.5)}, inverse_mass: 1}
+        balls[i] = BallBody{shape: Sphere{p + vec3(0, 1, 0), 0.5}, inverse_mass: 1}
+    }
+    dt: f32 = 1.0 / 120.0
+    warmed := 0
+    for _i in 0..120 {
+        s.step_mixed(balls, boxes, dt)
+        warmed += s.warm_contacts
+    }
+    assert warmed > 0 && s.sleeping_count == 4 && s.warm_contacts == 0
+    before := boxes[1]
+    balls[0].apply_impulse(vec3(2, 0, 0), balls[0].shape.center)
+    s.step_mixed(balls, boxes, dt)
+    assert !balls[0].sleeping && !boxes[0].sleeping && boxes[1] == before && balls[1].sleeping
+    assert s.warm_contacts == 0 && s.sleeping_count == 2
+    for _i in 0..10 { s.step_mixed(balls, boxes, dt) }
+    assert boxes[1] == before && balls[1].sleeping
+    boxes[2].shape.center.y = -10
+    s.step_mixed(balls, boxes, dt)
+    assert s.sleeping_count == 0 && boxes[1].velocity.y < 0 && s.warm_contacts == 0
+    s.gravity = vec3(0)
+    boxes[0] = BoxBody{shape: Obb{half: vec3(1)}, inverse_mass: 1}
+    for _i in 0..90 { s.step_boxes(boxes[..1], dt) }
+    assert boxes[0].sleeping
+    boxes[0].apply_impulse(vec3(1, 0, 0), vec3(0))
+    assert !boxes[0].sleeping
+    s.step_boxes(boxes[..1], dt)
+    assert boxes[0].shape.center.x > 0
+    boxes[0].velocity = vec3(0)
+    s.sleep_delay = 0
+    for _i in 0..90 { s.step_boxes(boxes[..1], dt) }
+    assert s.sleeping_count == 0
+    // With only one global pass, the floor and ball must warm together.
+    s.gravity = vec3(0, -9.81, 0)
+    s.iterations = 1
+    s.friction = 0
+    balls[0] = BallBody{shape: Sphere{vec3(0, 1.5, 0), 0.5}, inverse_mass: 1}
+    boxes[0] = BoxBody{shape: Obb{center: vec3(0, 0.5, 0), half: vec3(0.5)}, inverse_mass: 1}
+    boxes[1] = BoxBody{shape: Obb{center: vec3(0, -1, 0), half: vec3(5, 1, 5)}}
+    for _i in 0..120 { s.step_mixed(balls[..1], boxes[..2], dt) }
+    assert s.warm_contacts == 5 && abs(balls[0].velocity.y) < 0.0001
+    s.step_mixed(balls[..1], boxes[..2], dt * 2)
+    assert s.warm_contacts == 0
+    // Put the floor first. Every dynamic body still has room for its patch.
+    row := alloc[BoxBody](13)
+    row[0] = BoxBody{shape: Obb{center: vec3(0, -1, 0), half: vec3(30, 1, 4)}}
+    for i in 1..13 { row[i] = BoxBody{shape: Obb{center: vec3(f32(i) * 2, 0.5, 0), half: vec3(0.5)}, inverse_mass: 1} }
+    many := box_solver(len(row))
+    many.gravity = s.gravity
+    for _i in 0..4 { many.step_boxes(row, dt) }
+    assert many.warm_contacts == 48
+    print("groups ok")
+}

@@ -144,12 +144,102 @@ body across the step. On exhaustion or stalled progress, `unspent_time`
 reports seconds of motion left. Gravity has already been applied for the
 whole tick. Reduce the fixed step if this occurs regularly.
 
-Mixed steps wake dynamic balls and rebuild contacts each tick. For
-sphere-only simulations with fixed AABBs, `step_balls` also supports
-warm starts and group sleeping. The [mixed example](../../examples/physics_mixed.marv)
-measures 32 ball and cube stacks at 120 Hz and checks final heights.
-Run `marvin run examples/physics_mixed.marv --cpu native --count-memory`
-to check allocations and slice copies during the simulation.
+## Mixed contacts and sleeping
+
+Keep the body slices in a stable order and reuse the same solver. Both
+`step_mixed` and `step_boxes` match nearby points on consecutive contact
+manifolds and apply the saved normal and friction impulses before the
+first pass. `warm_contacts` counts reused points in the last tick. Fast
+impacts skip this step. Each body has eight cache slots for pairs of
+bodies, each with up to eight points. Extra contacts still get solved.
+The constructor reserves this storage along with body and joint snapshots.
+Stepping performs no allocations or slice copies.
+
+Dynamic bodies touching each other or linked by active constraints share
+a sleep timer. Separate stacks on one static floor can sleep independently.
+With gravity, a group needs a static support. A slack rope supplies no
+support. The default speed threshold is 0.05 units per second, including
+spin times the bounding radius. The whole group must stay quiet for
+`sleep_delay` seconds (default 0.5). Sleeping clears linear and angular
+velocity. Inspect `body.sleeping` and `solver.sleeping_count`.
+Set `solver.sleep_delay = 0` to keep all bodies active.
+
+Calling `body.wake()` or `body.apply_impulse(impulse, point)` wakes that
+dynamic body immediately. The next step wakes its previous group and
+discards that group's cached impulses. Direct body edits also trigger
+this check. Changes to a static body, body counts, joint definitions,
+gravity, material, sleep settings or step length reset all groups.
+
+The [mixed example](../../examples/physics_mixed.marv) drops 32 ball and
+cube stacks at 120 Hz. Compare the final 120 ticks with sleeping enabled
+and disabled. The reported whole-program time also includes the drop.
+
+```sh
+./build/marvin bench examples/physics_mixed.marv --cpu native --runs 5
+./build/marvin bench examples/physics_mixed.marv --cpu native --runs 5 -- --active
+./build/marvin run examples/physics_mixed.marv --cpu native --count-memory
+```
+
+## Joints and constraints
+
+Pass a slice of `Joint` values before the timestep in
+`step_mixed(balls, boxes, joints, dt)` or `step_boxes(boxes, joints, dt)`.
+The default joint capacity equals the body capacity. Set it independently
+with `box_solver(body_capacity, joint_capacity)`. A zeroed joint is
+inactive and reusable. Set a slot to `Joint{}` to disconnect it.
+
+Indices `a` and `b` refer to distinct bodies, starting at zero. Mixed
+steps number all balls first, then boxes. Update indices when moving
+bodies or changing the number of balls. Both anchors are local offsets
+from the corresponding centre. Zero selects the centre. Use a zero-mass
+body for a fixed endpoint.
+
+| Kind | Constraint |
+|---|---|
+| `JointOff` | Inactive, no endpoints required |
+| `PinJoint` | Keep both anchors together while allowing free rotation |
+| `DistanceJoint` | Keep anchors a positive `distance` apart |
+| `RopeJoint` | Limit separation to a positive `distance`, allowing slack |
+| `HingeJoint` | Pin the anchors and align the nonzero local vectors `axis_a` and `axis_b`, allowing rotation about the common axis |
+
+The [pendulum example](../../examples/physics_joints.marv) connects a
+moving ball to a fixed box with a two-unit rod.
+
+```marvin
+// A pendulum built from a fixed box and a ball on a rigid rod.
+use std.physics
+
+fn main() {
+    balls := []BallBody{BallBody{shape: Sphere{vec3(0, -2, 0), 0.15}, inverse_mass: 1}}
+    boxes := []BoxBody{BoxBody{shape: Obb{half: vec3(0.1)}}}
+    // Mixed indices put the ball at 0 and the fixed box at 1.
+    joints := []Joint{Joint{kind: DistanceJoint, a: 0, b: 1, distance: 2}}
+    solver := box_solver(2, 1)
+    solver.gravity = vec3(0, -9.81, 0)
+    balls[0].apply_impulse(vec3(3, 0, 0), balls[0].shape.center)
+    for tick in 0..360 {
+        solver.step_mixed(balls, boxes, joints, 1.0 / 120.0)
+        p := balls[0].shape.center
+        assert abs(length(p) - 2) < 0.0001
+        if (tick + 1) % 60 == 0 { print("tick", tick + 1, "ball", p) }
+    }
+}
+```
+
+Each pass solves contacts and then joints in slice order. Constraint
+impulses adjust velocity and spin. A separate position correction reduces
+anchor drift. Contact impulses are cached across ticks. Joint impulses are
+recomputed each pass. Linked shapes still collide, so choose anchors
+that allow the shapes to fit. Joint corrections run after swept motion
+and can cross thin geometry if the initial error is large. Start near a
+valid pose, use short fixed ticks and increase `iterations` for long chains
+or large mass ratios. Hinges rotate freely without angle limits or motors.
+
+For example, in a 120 Hz test with eight unit-length distance joints,
+equal masses, a fixed top endpoint and gravity of 9.81 units/s², the chain
+remained awake after five seconds at 16 passes. At 32 passes all eight
+moving bodies slept. Check both anchor error and `sleeping_count` when
+tuning a chain.
 
 ## Character movement
 

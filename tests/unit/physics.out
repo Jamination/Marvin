@@ -1,3 +1,4 @@
 ok   isolated ball impacts conserve momentum and obey restitution
 ok   fast ball pairs agree with analytic impact positions
 ok   mixed impacts conserve linear momentum without adding kinetic energy
+ok   mixed distance constraints preserve momentum and enforce length

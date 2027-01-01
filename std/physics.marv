@@ -378,6 +378,8 @@ struct BoxBody {
     inverse_mass: f32
     velocity: vec3
     spin: vec3
+    sleeping: bool
+    quiet_time: f32
 }
 
 // Transform torque into the principal frame, apply the inverse diagonal
@@ -390,8 +392,11 @@ priv fn box_inertia(b: *BoxBody, torque: vec3) -> vec3 {
     return q * ((conjugate(q) * torque) * (3.0 * b.inverse_mass) / diagonal)
 }
 
+fn wake(b: *BoxBody) { b.sleeping = false; b.quiet_time = 0 }
+
 fn apply_impulse(b: *BoxBody, impulse: vec3, point: vec3) {
     if b.inverse_mass == 0.0 { return }
+    b.wake()
     b.velocity += impulse * b.inverse_mass
     b.spin += box_inertia(b, cross(point - b.shape.center, impulse))
 }
@@ -409,15 +414,18 @@ priv struct RigidPart {
     mass_inv: f32
     velocity: *vec3
     spin: *vec3
+    sleeping: *bool
+    quiet: *f32
+    rotation: *quat
 }
 
 priv fn part(balls: []BallBody, boxes: []BoxBody, id: i64) -> RigidPart {
     if id < len(balls) {
         a := &balls[id]
-        return RigidPart{a, nil, &a.shape.center, a.inverse_mass, &a.velocity, &a.spin}
+        return RigidPart{a, nil, &a.shape.center, a.inverse_mass, &a.velocity, &a.spin, &a.sleeping, &a.quiet_time, &a.rotation}
     }
     b := &boxes[id - len(balls)]
-    return RigidPart{nil, b, &b.shape.center, b.inverse_mass, &b.velocity, &b.spin}
+    return RigidPart{nil, b, &b.shape.center, b.inverse_mass, &b.velocity, &b.spin, &b.sleeping, &b.quiet_time, &b.shape.rotation}
 }
 
 priv fn linear(p: RigidPart) -> vec3 {
@@ -441,8 +449,14 @@ priv fn impulse_mass(p: RigidPart, point: vec3, axis: vec3) -> f32 {
 
 priv fn rigid_push(p: RigidPart, impulse: vec3, point: vec3) {
     if p.mass_inv == 0.0 { return }
-    if p.box != nil { p.box.apply_impulse(impulse, point) }
-    else { p.ball.apply_impulse(impulse, point) }
+    if *p.sleeping { *p.sleeping = false; *p.quiet = 0 }
+    *p.velocity += impulse * p.mass_inv
+    *p.spin += angular_response(p, cross(point - *p.center, impulse))
+}
+
+priv fn angular_response(p: RigidPart, torque: vec3) -> vec3 {
+    if p.mass_inv == 0 { return vec3(0) }
+    return if p.box != nil { box_inertia(p.box, torque) } else { torque * inverse_inertia(p.ball) }
 }
 
 priv fn patch(a: RigidPart, b: RigidPart, margin: f32) -> BoxManifold {
@@ -464,31 +478,242 @@ struct BoxSolver {
     index: BoxIndex
     impacts: i64
     unspent_time: f32
+    sleep_speed: f32, sleep_delay: f32, sleeping_count: i64, warm_contacts: i64
+    last_balls: []BallBody, last_boxes: []BoxBody, last_joints: []Joint
+    ball_count: i64, box_count: i64, joint_count: i64, tick: i64
+    last_friction: f32, last_restitution: f32
+    last_dt: f32, last_gravity: vec3, last_speed: f32, last_delay: f32
+    patches: []SavedPatch, parent: []i64, dirty: []bool, supported: []bool, quiet: []f32
 }
 
 fn box_solver(capacity: i64) -> BoxSolver {
-    return BoxSolver{iterations: 6, index: box_index(capacity)}
+    return box_solver(capacity, capacity)
+}
+
+fn box_solver(capacity: i64, joint_capacity: i64) -> BoxSolver {
+    return BoxSolver{iterations: 6, index: box_index(capacity), sleep_speed: 0.05, sleep_delay: 0.5,
+        last_balls: alloc[BallBody](capacity), last_boxes: alloc[BoxBody](capacity), last_joints: alloc[Joint](joint_capacity),
+        patches: alloc[SavedPatch](capacity * 8), parent: alloc[i64](capacity), dirty: alloc[bool](capacity), supported: alloc[bool](capacity), quiet: alloc[f32](capacity)}
+}
+
+priv struct SavedPatch {
+    tick: i64, other: i64, normal: vec3, count: i64
+    points: [8]vec3, impulses: [8]vec3
+}
+
+priv fn patch_slot(s: *BoxSolver, i: i64, j: i64) -> *SavedPatch {
+    free: *SavedPatch
+    for k in i * 8..i * 8 + 8 {
+        entry := &s.patches[k]
+        if entry.other == j && entry.tick > 0 && entry.tick >= s.tick - 1 { return entry }
+        if entry.tick != s.tick && (free == nil || entry.tick < free.tick) { free = entry }
+    }
+    if free != nil { *free = SavedPatch{other: j} }
+    return free
+}
+
+// Match each old contact at most once. Reproject friction onto the new plane.
+priv fn seed_patch(s: *BoxSolver, a: RigidPart, b: RigidPart, m: BoxManifold, old: *SavedPatch, rows: []PatchImpulse, apply: bool) {
+    used: [8]bool
+    n := m.normal
+    tolerance := 0.05 * fmin(part_size(a), part_size(b))
+    for i in 0..m.count {
+        x := m.points[i]
+        nearest := -1
+        best := tolerance * tolerance
+        for k in 0..old.count {
+            d := length_sq(x - old.points[k])
+            if !used[k] && d < best { nearest = k; best = d }
+        }
+        if nearest < 0 { continue }
+        used[nearest] = true
+        impulse := old.impulses[nearest]
+        normal := dot(impulse, n)
+        if normal <= 0 { continue }
+        t := impulse - n * normal
+        if length(t) > s.friction * normal { t = normalize(t) * (s.friction * normal) }
+        rows[i].normal = normal
+        rows[i].tangent = t
+        impulse = n * normal + t
+        if apply {
+            rigid_push(a, impulse, x)
+            rigid_push(b, -impulse, x)
+            s.warm_contacts += 1
+        }
+    }
+}
+
+priv fn save_patch(entry: *SavedPatch, m: BoxManifold, rows: []PatchImpulse, tick: i64) {
+    entry.count = m.count
+    entry.normal = m.normal
+    entry.tick = tick
+    for i in 0..m.count {
+        entry.points[i] = m.points[i]
+        entry.impulses[i] = m.normal * rows[i].normal + rows[i].tangent
+    }
+}
+
+// Seed all resting contacts before the first iteration so a support
+// impulse can propagate across a whole stack in one pass.
+priv fn warm_patches(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody) {
+    if s.tick < 2 || s.impacts > 0 { return }
+    for i in 0..len(balls) + len(boxes) {
+        for k in i * 8..i * 8 + 8 {
+            old := &s.patches[k]
+            if old.tick != s.tick - 1 || s.dirty[i] || s.dirty[old.other] { continue }
+            first := if i < old.other { i } else { old.other }
+            second := if i < old.other { old.other } else { i }
+            a := part(balls, boxes, first)
+            b := part(balls, boxes, second)
+            if *a.sleeping || *b.sleeping { continue }
+            m := patch(a, b, 0.00001)
+            if m.count == 0 || dot(m.normal, old.normal) < 0.99 { continue }
+            // Never replay a high-speed collision as a resting force.
+            total: f32
+            for j in 0..old.count { total += dot(old.impulses[j], m.normal) }
+            if total * (a.mass_inv + b.mass_inv) > 0.5 + length(s.gravity) * s.last_dt * 4 { continue }
+            rows: [8]PatchImpulse
+            seed_patch(s, a, b, m, old, rows[..], true)
+            save_patch(old, m, rows[..], s.tick)
+        }
+    }
+}
+
+priv fn part_size(p: RigidPart) -> f32 {
+    return if p.ball != nil { p.ball.shape.radius } else { min_component(p.box.shape.half) }
+}
+
+priv fn group_root(s: *BoxSolver, i: i64) -> i64 {
+    j := i
+    while s.parent[j] != j {
+        s.parent[j] = s.parent[s.parent[j]]
+        j = s.parent[j]
+    }
+    return j
+}
+
+priv fn connect_parts(s: *BoxSolver, i: i64, j: i64, a: RigidPart, b: RigidPart) {
+    if a.mass_inv == 0 { s.supported[j] = true }
+    else if b.mass_inv == 0 { s.supported[i] = true }
+    else {
+        x := group_root(s, i)
+        y := group_root(s, j)
+        s.parent[y] = x
+    }
+}
+
+priv fn dormant(p: RigidPart) -> bool { return p.mass_inv == 0 || *p.sleeping }
+
+priv fn begin_groups(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Joint, dt: f32) -> bool {
+    n := len(balls) + len(boxes)
+    reset := s.last_friction != s.friction || s.last_restitution != s.restitution || s.ball_count != len(balls) || s.box_count != len(boxes) || s.last_dt != dt || s.last_gravity != s.gravity || s.joint_count != len(joints) || s.last_speed != s.sleep_speed || s.last_delay != s.sleep_delay
+    for i, j in joints {
+        if j != s.last_joints[i] { reset = true }
+        s.last_joints[i] = j
+    }
+    s.last_friction = s.friction
+    s.last_restitution = s.restitution
+    s.joint_count = len(joints)
+    s.ball_count = len(balls)
+    s.box_count = len(boxes)
+    s.last_dt = dt
+    s.last_gravity = s.gravity
+    s.last_speed = s.sleep_speed
+    s.last_delay = s.sleep_delay
+    for i in 0..n { s.dirty[i] = false }
+    if !reset {
+        for i in 0..n {
+            different := if i < len(balls) { balls[i] != s.last_balls[i] } else { boxes[i - len(balls)] != s.last_boxes[i - len(balls)] }
+            if !different { continue }
+            p := part(balls, boxes, i)
+            was_fixed := if i < len(balls) { s.last_balls[i].inverse_mass == 0 } else { s.last_boxes[i - len(balls)].inverse_mass == 0 }
+            if p.mass_inv == 0 || was_fixed { reset = true; break }
+            s.dirty[group_root(s, i)] = true
+        }
+    }
+    // Expand edits to the whole previous group before rebuilding its links.
+    for i in 0..n { s.dirty[i] = reset || s.dirty[group_root(s, i)] }
+    s.tick += if reset { 2 } else { 1 }
+    s.warm_contacts = 0
+    s.sleeping_count = 0
+    s.impacts = 0
+    s.unspent_time = 0
+    active := false
+    for i in 0..n {
+        p := part(balls, boxes, i)
+        if p.mass_inv == 0 { continue }
+        if s.dirty[i] || s.sleep_delay == 0 {
+            *p.sleeping = false
+            *p.quiet = 0
+        }
+        if *p.sleeping { s.sleeping_count += 1 }
+        else { active = true; *p.velocity += s.gravity * dt }
+    }
+    if !active && !reset { return false }
+    // Preserve the previous island while all its members remain asleep.
+    // A tiny post-solve gap must not wake one member on an unrelated edit.
+    for i in 0..n {
+        p := part(balls, boxes, i)
+        if !reset && p.mass_inv > 0 && *p.sleeping { s.parent[i] = group_root(s, i) }
+        else { s.parent[i] = i }
+        s.supported[i] = p.mass_inv > 0 && *p.sleeping
+        s.quiet[i] = s.sleep_delay
+    }
+    return true
+}
+
+priv fn finish_groups(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f32) {
+    n := len(balls) + len(boxes)
+    s.sleeping_count = 0
+    for i in 0..n {
+        p := part(balls, boxes, i)
+        if p.mass_inv == 0 { continue }
+        root := group_root(s, i)
+        if s.supported[i] { s.supported[root] = true }
+        radius := if p.ball != nil { p.ball.shape.radius } else { length(p.box.shape.half) }
+        speed := length(*p.velocity) + radius * length(*p.spin)
+        quiet := if !s.dirty[i] && speed <= s.sleep_speed && s.unspent_time == 0 { *p.quiet + dt } else { 0.0 }
+        s.quiet[root] = fmin(s.quiet[root], quiet)
+    }
+    for i in 0..n {
+        p := part(balls, boxes, i)
+        if p.mass_inv > 0 {
+            root := group_root(s, i)
+            *p.quiet = if s.supported[root] || length_sq(s.gravity) == 0 { s.quiet[root] } else { 0.0 }
+            *p.sleeping = s.sleep_delay > 0 && *p.quiet >= s.sleep_delay
+            if *p.sleeping {
+                *p.velocity = vec3(0)
+                *p.spin = vec3(0)
+                s.sleeping_count += 1
+            }
+        }
+        if i < len(balls) { s.last_balls[i] = balls[i] }
+        else { s.last_boxes[i - len(balls)] = boxes[i - len(balls)] }
+    }
 }
 
 priv struct PatchImpulse { target: f32, normal: f32, tangent: vec3, k: f32 }
 
 // Sample all restitution targets before applying any impulse. Project the
 // accumulated normal and friction impulses during the local patch solve.
-priv fn solve_patch(s: *BoxSolver, a: RigidPart, b: RigidPart, m: BoxManifold) {
+priv fn solve_patch(s: *BoxSolver, a: RigidPart, b: RigidPart, m: BoxManifold, saved: *SavedPatch) {
     if m.count == 0 { return }
     n := m.normal
     correction := n * (m.depth / (a.mass_inv + b.mass_inv))
     if a.mass_inv > 0.0 { *a.center += correction * a.mass_inv }
     if b.mass_inv > 0.0 { *b.center -= correction * b.mass_inv }
     impulses: [8]PatchImpulse
+    bouncing := false
     approaching := false
     for i in 0..m.count {
         x := m.points[i]
         speed := dot(velocity_at(a, x) - velocity_at(b, x), n)
         if speed < 0.0 { approaching = true }
-        if speed < -0.5 { impulses[i].target = -speed * s.restitution }
+        if speed < -0.5 { impulses[i].target = -speed * s.restitution; bouncing = true }
     }
-    if !approaching { return }
+    if saved != nil && saved.tick == s.tick && dot(saved.normal, n) > 0.99 {
+        seed_patch(s, a, b, m, saved, impulses[..], false)
+    } else if !approaching { return }
     for i in 0..m.count {
         x := m.points[i]
         impulses[i].k = impulse_mass(a, x, n) + impulse_mass(b, x, n)
@@ -529,6 +754,10 @@ priv fn solve_patch(s: *BoxSolver, a: RigidPart, b: RigidPart, m: BoxManifold) {
         }
         if !changed { break }
     }
+    if saved != nil {
+        if bouncing { saved.tick = 0 }
+        else { save_patch(saved, m, impulses[..], s.tick) }
+    }
 }
 
 priv fn path_bounds(p: RigidPart, dt: f32) -> Aabb {
@@ -562,14 +791,14 @@ priv fn cast_parts(a: RigidPart, b: RigidPart, dt: f32) -> RotationCast {
 priv fn advance_parts(balls: []BallBody, boxes: []BoxBody, dt: f32) {
     for i in 0..len(balls) {
         b := &balls[i]
-        if b.inverse_mass == 0.0 { continue }
+        if b.inverse_mass == 0.0 || b.sleeping { continue }
         b.shape.center += b.velocity * dt
         w := length(b.spin)
         if w > 0.0 { b.rotation = normalize(quat_axis_angle(b.spin, w * dt) * b.rotation) }
     }
     for i in 0..len(boxes) {
         b := &boxes[i]
-        if b.inverse_mass > 0.0 { b.shape = moved_box(b.shape, b.velocity * dt, b.spin * dt, 1.0) }
+        if b.inverse_mass > 0.0 && !b.sleeping { b.shape = moved_box(b.shape, b.velocity * dt, b.spin * dt, 1.0) }
     }
 }
 
@@ -636,7 +865,7 @@ priv fn advance_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f3
         b := part(balls, boxes, second)
         m := patch(a, b, 0.00002)
         if m.count == 0 { break }
-        solve_patch(s, a, b, m)
+        solve_patch(s, a, b, m, nil)
         s.impacts += 1
     }
     s.unspent_time = left
@@ -644,26 +873,40 @@ priv fn advance_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f3
 
 // Both slices share one broad phase, time of impact and impulse solver.
 fn step_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f32) {
+    s.step_mixed(balls, boxes, []Joint{}, dt)
+}
+
+fn step_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Joint, dt: f32) {
+    assert s.sleep_speed >= 0 && s.sleep_delay >= 0 && len(joints) <= len(s.last_joints), "invalid sleeping thresholds or joint capacity"
     n := len(balls) + len(boxes)
     assert dt > 0.0 && dt - dt == 0.0 && s.iterations > 0 && n <= len(s.index.boxes), "invalid mixed step or capacity"
     assert s.friction >= 0.0 && s.restitution >= 0.0 && s.restitution <= 1.0, "invalid material"
     for i in 0..len(balls) {
         b := &balls[i]
         assert b.shape.radius > 0.0 && b.inverse_mass >= 0.0, "invalid sphere"
-        if b.inverse_mass > 0.0 {
-            b.wake()
-            b.rotation = normalize(b.rotation)
-            b.velocity += s.gravity * dt
-        }
     }
     for i in 0..len(boxes) {
         b := &boxes[i]
         assert min_component(b.shape.half) > 0.0 && b.inverse_mass >= 0.0, "invalid cuboid"
-        if b.inverse_mass > 0.0 { b.velocity += s.gravity * dt }
+    }
+    for j in joints {
+        if j.kind == JointOff { continue }
+        assert j.a >= 0 && j.a < n && j.b >= 0 && j.b < n && j.a != j.b, "invalid joint endpoints"
+        if j.kind == DistanceJoint || j.kind == RopeJoint { assert j.distance > 0, "expected positive joint distance" }
+        if j.kind == HingeJoint { assert length_sq(j.axis_a) > 0 && length_sq(j.axis_b) > 0, "expected nonzero hinge axes" }
+    }
+    if !begin_groups(s, balls, boxes, joints, dt) { return }
+    for i in 0..len(balls) {
+        b := &balls[i]
+        if !b.sleeping && b.inverse_mass > 0 { b.rotation = normalize(b.rotation) }
     }
     advance_mixed(s, balls, boxes, dt)
+    warm_patches(s, balls, boxes)
     for _pass in 0..s.iterations {
-        for i in 0..n { s.index.boxes[i] = path_bounds(part(balls, boxes, i), 0.0) }
+        for i in 0..n {
+            bounds := path_bounds(part(balls, boxes, i), 0.0)
+            s.index.boxes[i] = Aabb{bounds.min - vec3(0.00001), bounds.max + vec3(0.00001)}
+        }
         s.index.rebuild(s.index.boxes[..n])
         pairs := s.index.box_pairs()
         loop {
@@ -671,9 +914,19 @@ fn step_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f32) {
             if !ok { break }
             a := part(balls, boxes, i)
             b := part(balls, boxes, j)
-            if a.mass_inv + b.mass_inv > 0.0 { solve_patch(s, a, b, patch(a, b, 0.0)) }
+            if a.mass_inv + b.mass_inv == 0 { continue }
+            if dormant(a) && dormant(b) && _pass > 0 { continue }
+            m := patch(a, b, 0.00001)
+            if m.count == 0 { continue }
+            connect_parts(s, i, j, a, b)
+            if dormant(a) && dormant(b) { continue }
+            // A shared floor should not consume every slot in one bucket.
+            slot := if a.mass_inv == 0 { patch_slot(s, j, i) } else { patch_slot(s, i, j) }
+            solve_patch(s, a, b, m, slot)
         }
+        for j in joints { solve_joint(s, balls, boxes, j) }
     }
+    finish_groups(s, balls, boxes, dt)
 }
 
 fn step_boxes(s: *BoxSolver, boxes: []BoxBody, dt: f32) {
@@ -709,4 +962,99 @@ fn move_capsule(mesh: *TriangleMesh, c: *Capsule, motion: vec3, min_ground_y: f3
     result.grounded = floor_hit.hit && floor_hit.normal.y >= min_ground_y
     result.moved = c.a - start
     return result
+}
+
+enum JointKind { JointOff, PinJoint, DistanceJoint, RopeJoint, HingeJoint }
+struct Joint {
+    kind: JointKind
+    a: i64, b: i64
+    anchor_a: vec3, anchor_b: vec3
+    distance: f32
+    axis_a: vec3, axis_b: vec3
+}
+
+// Local anchors and axes follow each body's orientation. A static body
+// supplies a world anchor with the same indexing rules as any other body.
+priv fn anchor(p: RigidPart, local: vec3) -> vec3 {
+    return *p.center + normalize(*p.rotation) * local
+}
+
+priv fn turn_part(p: RigidPart, delta: vec3) {
+    angle := length(delta)
+    if angle > 0 { *p.rotation = normalize(quat_axis_angle(delta, fmin(angle, 0.4)) * normalize(*p.rotation)) }
+}
+
+// Split position correction keeps constraint error out of kinetic energy.
+priv fn shift_part(p: RigidPart, x: vec3, impulse: vec3) {
+    if p.mass_inv == 0 { return }
+    turn_part(p, angular_response(p, cross(x - *p.center, impulse)))
+    *p.center += impulse * p.mass_inv
+}
+
+priv fn solve_axis(a: RigidPart, b: RigidPart, x: vec3, y: vec3, n: vec3, error: f32, rope: bool) {
+    k := impulse_mass(a, x, n) + impulse_mass(b, y, n)
+    speed := dot(velocity_at(a, x) - velocity_at(b, y), n)
+    if !rope || speed > 0 {
+        impulse := n * (-speed / k)
+        rigid_push(a, impulse, x)
+        rigid_push(b, -impulse, y)
+    }
+    shift := n * (-error / k)
+    shift_part(a, x, shift)
+    shift_part(b, y, -shift)
+}
+
+priv fn solve_hinge(a: RigidPart, b: RigidPart, j: Joint) {
+    u := normalize(*a.rotation) * normalize(j.axis_a)
+    v := normalize(*b.rotation) * normalize(j.axis_b)
+    basis := if abs(u.x) < 0.8 { vec3(1, 0, 0) } else { vec3(0, 1, 0) }
+    t := normalize(cross(u, basis))
+    axis := cross(u, v)
+    sine := length(axis)
+    angle := atan2(sine, dot(u, v))
+    correction := (if sine > 1e-7 { axis / sine } else { t }) * angle
+    for i in 0..2 {
+        n := if i == 0 { t } else { cross(u, t) }
+        da := angular_response(a, n)
+        db := angular_response(b, n)
+        k := dot(n, da + db)
+        impulse := dot(angular(b) - angular(a), n) / k
+        if a.mass_inv > 0 { *a.spin += da * impulse }
+        if b.mass_inv > 0 { *b.spin -= db * impulse }
+        shift := dot(correction, n) / k
+        turn_part(a, da * shift)
+        turn_part(b, -db * shift)
+    }
+}
+
+priv fn solve_joint(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, j: Joint) {
+    if j.kind == JointOff { return }
+    a := part(balls, boxes, j.a)
+    b := part(balls, boxes, j.b)
+    if a.mass_inv + b.mass_inv == 0 { return }
+    if j.kind == DistanceJoint || j.kind == RopeJoint {
+        x := anchor(a, j.anchor_a)
+        y := anchor(b, j.anchor_b)
+        d := length(x - y)
+        if j.kind == RopeJoint && d < j.distance { return }
+        connect_parts(s, j.a, j.b, a, b)
+        if dormant(a) && dormant(b) { return }
+        n := if d > 0 { (x - y) / d } else { vec3(1, 0, 0) }
+        solve_axis(a, b, x, y, n, d - j.distance, j.kind == RopeJoint)
+        return
+    }
+    connect_parts(s, j.a, j.b, a, b)
+    if dormant(a) && dormant(b) { return }
+    if j.kind == HingeJoint { solve_hinge(a, b, j) }
+    for i in 0..3 {
+        x := anchor(a, j.anchor_a)
+        y := anchor(b, j.anchor_b)
+        n: vec3
+        n[i] = 1
+        solve_axis(a, b, x, y, n, x[i] - y[i], false)
+    }
+}
+
+fn step_boxes(s: *BoxSolver, boxes: []BoxBody, joints: []Joint, dt: f32) {
+    s.step_mixed([]BallBody{}, boxes, joints, dt)
 }
