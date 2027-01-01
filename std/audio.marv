@@ -643,3 +643,29 @@ when TARGET_OS == Windows {
 } else {
     use std.audio_linux
 }
+
+// Positions and distances use the same world units. A zero right vector centers the mix.
+struct AudioListener { position: vec3, right: vec3 }
+struct AudioSource { position: vec3, volume: f32, near: f32, far: f32 }
+
+// Squared distance fade with a full-volume inner region. Blend to center at the ear.
+fn spatial_mix(listener: AudioListener, source: AudioSource) -> (f32, f32) {
+    offset := source.position - listener.position
+    d := length(offset)
+    if source.near < 0.0 || source.far <= source.near || d >= source.far || source.volume <= 0.0 { return (0.0, 0.0) }
+    gain := 1.0 - clamp((d - source.near) / (source.far - source.near), 0.0, 1.0)
+    span := fmax(d, source.near) * length(listener.right)
+    pan := if span > 0.0 { clamp(dot(offset, listener.right) / span, -1.0, 1.0) } else { 0.0 }
+    return (source.volume * gain * gain, pan)
+}
+
+fn play_spatial(m: *Mixer, sound: Sound, listener: AudioListener, source: AudioSource, pitch: f32, looped: bool) -> VoiceId {
+    gain, pan := spatial_mix(listener, source)
+    return play(m, sound, gain, pan, pitch, looped)
+}
+
+fn update_spatial(m: *Mixer, id: VoiceId, listener: AudioListener, source: AudioSource) {
+    gain, pan := spatial_mix(listener, source)
+    set_volume(m, id, gain)
+    set_pan(m, id, pan)
+}

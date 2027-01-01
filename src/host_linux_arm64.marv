@@ -153,3 +153,10 @@ fn host_exe() -> str {
     }
     return clone(p)
 }
+
+fn project_regular(path: str) -> bool {
+    st: [36]u32
+    if syscall(79, AT_FDCWD, cstr(path), ptr(st), 256) != 0 { return false }
+    mode := st[4] & 0xf000
+    return mode == 0x8000 || mode == 0x4000
+}

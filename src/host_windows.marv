@@ -168,3 +168,9 @@ fn cpu_count() -> i64 {
 fn host_exe() -> str {
     return __win_exe_path()
 }
+
+priv extern "kernel32.dll" fn GetFileAttributesW(name: *u16) -> u32
+fn project_regular(path: str) -> bool {
+    attrs := GetFileAttributesW(__win_wide(path))
+    return attrs != 0xffffffff && attrs & 0x440 == 0
+}

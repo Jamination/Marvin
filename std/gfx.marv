@@ -36,19 +36,30 @@ struct GfxPresenter {
     ready: [16]u64
     extent: VkExtent2D
     dirty: bool
+    borrowed: bool
 }
 
 priv fn gfx_surface(g: *GfxPresenter) -> bool {
     w := g.window
-    platform := VK_KHR_WIN32_SURFACE_EXTENSION_NAME
-    when TARGET_OS == Linux {
-        platform = if w.wayland_display() != nil { VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME } else { VK_KHR_XLIB_SURFACE_EXTENSION_NAME }
-    }
+    platform := gfx_platform(w)
     exts := [2]*u8{cstr(VK_KHR_SURFACE_EXTENSION_NAME), cstr(platform)}
     info := vk_instance_create_info()
     info.enabledExtensionCount = 2
     info.ppEnabledExtensionNames = &exts[0]
     if vkCreateInstance(&info, nil, &g.instance) != VK_SUCCESS { return false }
+    return gfx_attach_surface(g)
+}
+
+fn gfx_platform(w: *Window) -> str {
+    platform := VK_KHR_WIN32_SURFACE_EXTENSION_NAME
+    when TARGET_OS == Linux {
+        platform = if w.wayland_display() != nil { VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME } else { VK_KHR_XLIB_SURFACE_EXTENSION_NAME }
+    }
+    return platform
+}
+
+fn gfx_attach_surface(g: *GfxPresenter) -> bool {
+    w := g.window
     when TARGET_OS == Windows {
         ci := vk_win32_surface_create_info_khr()
         ci.hwnd = w.win32_hwnd()
@@ -124,6 +135,10 @@ priv fn gfx_device(g: *GfxPresenter) -> bool {
     info.ppEnabledExtensionNames = &ext
     if vkCreateDevice(g.physical, &info, nil, &g.device) != VK_SUCCESS { return false }
     vkGetDeviceQueue(g.device, g.family, 0, &g.queue)
+    return gfx_pool(g)
+}
+
+priv fn gfx_pool(g: *GfxPresenter) -> bool {
     pool := vk_command_pool_create_info()
     pool.queueFamilyIndex = g.family
     pool.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT
@@ -165,6 +180,7 @@ priv fn gfx_slot(g: *GfxPresenter, s: *GfxSlot) -> bool {
     cmd.commandPool = g.pool
     cmd.commandBufferCount = 1
     if vkCreateSemaphore(d, &sem, nil, &s.acquired) != VK_SUCCESS || vkCreateFence(d, &fence, nil, &s.fence) != VK_SUCCESS || vkAllocateCommandBuffers(d, &cmd, &s.cmd) != VK_SUCCESS { return false }
+    if g.borrowed { return true }
     buf := vk_buffer_create_info()
     buf.size = u64(g.width * g.height * 4)
     buf.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT
@@ -252,10 +268,10 @@ fn gfx_close(g: *GfxPresenter) {
             if s.image != 0 { vkDestroyImage(d, s.image, nil) }
             if s.local != 0 { vkFreeMemory(d, s.local, nil) }
         }
-        vkDestroyDevice(d, nil)
+        if !g.borrowed { vkDestroyDevice(d, nil) }
     }
     if g.surface != 0 { vkDestroySurfaceKHR(g.instance, g.surface, nil) }
-    if g.instance != nil { vkDestroyInstance(g.instance, nil) }
+    if !g.borrowed && g.instance != nil { vkDestroyInstance(g.instance, nil) }
     *g = GfxPresenter{}
 }
 
@@ -287,7 +303,7 @@ priv fn gfx_barrier(cmd: *VkCommandBuffer, image: u64, old: i32, next: i32, src:
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, last, 0, 0, nil, 0, nil, 1, &b)
 }
 
-priv fn gfx_record(g: *GfxPresenter, s: *GfxSlot, target: u64) -> bool {
+priv fn gfx_record(g: *GfxPresenter, s: *GfxSlot, target: u64, image: u64) -> bool {
     cmd := s.cmd
     begin := vk_command_buffer_begin_info()
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
@@ -296,10 +312,15 @@ priv fn gfx_record(g: *GfxPresenter, s: *GfxSlot, target: u64) -> bool {
     src := VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
     write := VK_ACCESS_TRANSFER_WRITE_BIT
     layers := VkImageSubresourceLayers{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}
-    gfx_barrier(cmd, s.image, VK_IMAGE_LAYOUT_UNDEFINED, dst, 0, write)
-    region := VkBufferImageCopy{imageSubresource: layers, imageExtent: VkExtent3D{u32(g.width), u32(g.height), 1}}
-    vkCmdCopyBufferToImage(cmd, s.buffer, s.image, dst, 1, &region)
-    gfx_barrier(cmd, s.image, dst, src, write, VK_ACCESS_TRANSFER_READ_BIT)
+    source := s.image
+    if g.borrowed {
+        source = image
+    } else {
+        gfx_barrier(cmd, s.image, VK_IMAGE_LAYOUT_UNDEFINED, dst, 0, write)
+        region := VkBufferImageCopy{imageSubresource: layers, imageExtent: VkExtent3D{u32(g.width), u32(g.height), 1}}
+        vkCmdCopyBufferToImage(cmd, s.buffer, s.image, dst, 1, &region)
+        gfx_barrier(cmd, s.image, dst, src, write, VK_ACCESS_TRANSFER_READ_BIT)
+    }
     gfx_barrier(cmd, target, VK_IMAGE_LAYOUT_UNDEFINED, dst, 0, write)
     dw := i64(g.extent.width)
     dh := i64(g.extent.height)
@@ -315,7 +336,7 @@ priv fn gfx_record(g: *GfxPresenter, s: *GfxSlot, target: u64) -> bool {
     blit.srcOffsets[1] = VkOffset3D{i32(g.width), i32(g.height), 1}
     blit.dstOffsets[0] = VkOffset3D{i32(x), i32(y), 0}
     blit.dstOffsets[1] = VkOffset3D{i32(x + width), i32(y + height), 1}
-    vkCmdBlitImage(cmd, s.image, src, target, dst, 1, &blit, VK_FILTER_NEAREST)
+    vkCmdBlitImage(cmd, source, src, target, dst, 1, &blit, VK_FILTER_NEAREST)
     gfx_barrier(cmd, target, dst, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, write, 0)
     return vkEndCommandBuffer(cmd) == VK_SUCCESS
 }
@@ -324,6 +345,38 @@ priv fn gfx_record(g: *GfxPresenter, s: *GfxSlot, target: u64) -> bool {
 // Minimized windows skip frames. Close the presenter on failure before falling back.
 fn gfx_present(g: *GfxPresenter, pixels: []u8) -> bool {
     if g == nil || g.device == nil || g.window.closing || len(pixels) < g.width * g.height * 4 { return false }
+    if g.borrowed { return false }
+    return gfx_send(g, pixels, 0)
+}
+
+// Borrow an existing device, surface and queue. The presenter owns the surface.
+fn gfx_attach_device(g: *GfxPresenter) -> bool {
+    if g == nil || !g.borrowed || g.device == nil || g.surface == 0 || g.pool != 0 { return false }
+    n: u32
+    if vkGetPhysicalDeviceSurfaceFormatsKHR(g.physical, g.surface, &n, nil) != VK_SUCCESS || n == 0 { return false }
+    formats := alloc[VkSurfaceFormatKHR](i64(n))
+    if vkGetPhysicalDeviceSurfaceFormatsKHR(g.physical, g.surface, &n, ptr(formats)) != VK_SUCCESS { return false }
+    fp: VkFormatProperties
+    vkGetPhysicalDeviceFormatProperties(g.physical, VK_FORMAT_R8G8B8A8_UNORM, &fp)
+    if fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT == 0 { return false }
+    for f in formats {
+        if f.format != VK_FORMAT_B8G8R8A8_UNORM && f.format != VK_FORMAT_R8G8B8A8_UNORM { continue }
+        if f.colorSpace != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR { continue }
+        vkGetPhysicalDeviceFormatProperties(g.physical, f.format, &fp)
+        if fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT == 0 { continue }
+        g.format = f
+        return gfx_pool(g) && gfx_slot(g, &g.slots[0]) && gfx_slot(g, &g.slots[1]) && gfx_resize(g)
+    }
+    return false
+}
+
+// Queue a blit from a TRANSFER_SRC_OPTIMAL image on the same queue.
+fn gfx_present_image(g: *GfxPresenter, image: u64) -> bool {
+    if g == nil || !g.borrowed || image == 0 || g.device == nil || g.window.closing { return false }
+    return gfx_send(g, []u8{}, image)
+}
+
+priv fn gfx_send(g: *GfxPresenter, pixels: []u8, image: u64) -> bool {
     w := g.window
     if w.minimized || w.width <= 0 || w.height <= 0 { return true }
     if g.dirty || w.width != i64(g.extent.width) || w.height != i64(g.extent.height) {
@@ -337,8 +390,8 @@ fn gfx_present(g: *GfxPresenter, pixels: []u8) -> bool {
     if result == VK_TIMEOUT || result == VK_NOT_READY { return true }
     if result == VK_ERROR_OUT_OF_DATE_KHR { g.dirty = true; return true }
     if result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR { return false }
-    memcopy(s.mapped, ptr(pixels), g.width * g.height * 4)
-    if !gfx_record(g, s, g.images[index]) { return false }
+    if !g.borrowed { memcopy(s.mapped, ptr(pixels), g.width * g.height * 4) }
+    if !gfx_record(g, s, g.images[index], image) { return false }
     sub := vk_submit_info()
     stage: u32 = VK_PIPELINE_STAGE_TRANSFER_BIT
     sub.waitSemaphoreCount = 1

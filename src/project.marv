@@ -1,0 +1,258 @@
+// Project mode is opt-in. Explicit source paths keep the ordinary single-file workflow.
+use std.asset
+
+priv fn project_error(reason: str) -> never {
+    driver_error("marvin.toml", reason)
+    exit(1)
+}
+
+priv fn project_name(s: str) -> bool {
+    if s == "" || len(s) > 100 || starts_with(s, "-") { return false }
+    for c in s {
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') { return false }
+    }
+    return true
+}
+
+priv fn project_write(path: str, data: str) {
+    if !write_file(path, data) { project_error(fmt("cannot write ", path)) }
+}
+
+priv fn project_dir(path: str) {
+    if !make_dir(path) { project_error(fmt("cannot create ", path)) }
+}
+
+fn project_new(av: []str) -> i64 {
+    if len(av) != 1 && !(len(av) == 3 && av[1] == "--template") { project_error("usage: marvin new PATH [--template empty|library|game2d|game3d]") }
+    root := av[0]
+    name := path_base(root)
+    if !project_name(name) { project_error("use letters, digits, underscores or hyphens for the project name") }
+    kind := if len(av) == 3 { av[2] } else { "empty" }
+    source := match kind {
+        "empty" => embed("../templates/empty.marv")
+        "library" => embed("../templates/library.marv")
+        "game2d" => embed("../templates/game2d.marv")
+        "game3d" => embed("../templates/game3d.marv")
+        _ => project_error("unknown template, choose empty, library, game2d or game3d")
+    }
+    if file_exists(root) || is_dir(root) { project_error(fmt("destination exists: ", root)) }
+    project_dir(path_join(root, "src"))
+    entry := if kind == "library" { "src/lib.marv" } else { "src/main.marv" }
+    project_write(path_join(root, entry), source)
+    project_write(path_join(root, ".gitignore"), "/build/\n/dist/\n")
+    cfg := fmt("[project]\nname = \"", name, "\"\nversion = \"0.1.0\"\nentry = \"", entry, "\"\n\n[build]\noptimize = true\n")
+    if kind == "game2d" || kind == "game3d" {
+        for folder in []str{"textures", "models", "sounds"} { project_dir(fmt(root, "/assets/", folder)) }
+        cfg = concat(cfg, "\n[assets]\ndirectory = \"assets\"\n")
+    }
+    if kind == "game3d" {
+        project_dir(path_join(root, "shaders"))
+        project_write(path_join(root, "shaders/mesh.marv"), embed("../templates/mesh.marv"))
+        cfg = concat(cfg, "\n[shaders]\ndirectory = \"shaders\"\n")
+    }
+    project_write(path_join(root, "marvin.toml"), cfg)
+    print("Created", root)
+    return 0
+}
+
+priv fn project_relative(path: str) -> bool {
+    if path == "" || find(path, "\\") >= 0 || find(path, ":") >= 0 || find(path, "\0") >= 0 { return false }
+    for part in split(path, "/") { if part == "" || part == "." || part == ".." { return false } }
+    return true
+}
+
+fn project_read() -> Config {
+    c, ok := config_load("marvin.toml")
+    if !ok || !project_name(c.get_str("project.name", "")) || !project_relative(c.get_str("project.entry", "")) { project_error("expected a valid [project] name and relative entry in marvin.toml") }
+    project_dir("build")
+    shaders := c.get_str("shaders.directory", "")
+    if shaders != "" {
+        if !project_relative(shaders) || !is_dir(shaders) { project_error("invalid shaders.directory") }
+        names := list_dir(shaders)
+        if io_error() != 0 { project_error("cannot list shaders") }
+        sort(names)
+        generated := vec[str]()
+        for n in names {
+            if !ends_with(n, ".marv") { continue }
+            stem := n[..len(n) - 5]
+            if !project_name(stem) { project_error(fmt("invalid shader name ", n)) }
+            cmd := []str{"shader", path_join(shaders, n), "--vertex", "vertex", "--fragment", "fragment", "-o", fmt("build/", stem)}
+            if ends_with(stem, "_compute") { cmd = []str{"shader", path_join(shaders, n), "--compute", "compute", "-o", fmt("build/", stem, ".spv")} }
+            if run_program(host_exe(), cmd) != 0 { project_error(fmt("shader failed: ", n)) }
+            generated.push(stem)
+        }
+        // A renamed source must not leave a stale embed that still builds.
+        previous, found := read_file("build/.marvin-shaders")
+        if found {
+            for old in lines(previous) {
+                if !project_name(old) || contains(&generated, old) { continue }
+                suffixes := if ends_with(old, "_compute") { []str{".spv"} } else { []str{".vert.spv", ".frag.spv"} }
+                for suffix in suffixes {
+                    path := fmt("build/", old, suffix)
+                    if file_exists(path) && !unlink_file(path) { project_error(fmt("cannot remove stale shader ", path)) }
+                }
+            }
+        }
+        project_write("build/.marvin-shaders", join(generated.items(), "\n"))
+    }
+    return c
+}
+
+// Never traverse links, pipes or devices when assembling a distribution.
+priv fn project_copy(source: str, dest: str, depth: i64) {
+    if depth > 64 || !project_regular(source) { project_error(fmt("unsafe or unreadable package input: ", source)) }
+    if is_dir(source) {
+        project_dir(dest)
+        names := list_dir(source)
+        if io_error() != 0 { project_error(fmt("cannot list ", source)) }
+        sort(names)
+        for n in names {
+            if !project_relative(n) { project_error(fmt("invalid asset name ", n)) }
+            project_copy(path_join(source, n), path_join(dest, n), depth + 1)
+        }
+    } else {
+        m := mark()
+        data, ok := read_file(source)
+        if !ok { project_error(fmt("cannot read ", source)) }
+        project_write(dest, data)
+        release(m)
+    }
+}
+
+priv fn package_target(c: *Config, os: str) {
+    if os != "windows" && os != "linux" { project_error("package targets are linux and windows") }
+    name := c.get_str("project.name", "")
+    stem := fmt(name, "-", os, "-x64")
+    dest := path_join("dist", stem)
+    stage := fmt("dist/.stage-", stem, "-", clock_ns())
+    project_dir(stage)
+    exe := path_join(stage, if os == "windows" { concat(name, ".exe") } else { name })
+    cmd := vec_of([]str{"build", c.get_str("project.entry", ""), "--target", os, "-O2", "-o", exe})
+    if os == "windows" {
+        cmd.extend([]str{"--version-info", fmt("FileVersion=", c.get_str("project.version", "0.1.0")), "--version-info", fmt("ProductName=", name)})
+        if c.has("build.icon") { cmd.extend([]str{"--icon", c.get_str("build.icon", "")}) }
+    }
+    if run_program(host_exe(), cmd.items()) != 0 { project_error(fmt("build failed for ", os)) }
+    assets := c.get_str("assets.directory", "")
+    if assets != "" {
+        if !project_name(assets) || assets == "dist" || assets == "build" || !is_dir(assets) { project_error("assets.directory must name a top-level source directory") }
+        project_copy(assets, path_join(stage, assets), 0)
+    }
+    if file_exists("LICENSE") { project_copy("LICENSE", path_join(stage, "LICENSE"), 0) }
+    project_write(path_join(stage, ".marvin-package"), stem)
+    backup := fmt("build/", stem, "-previous-", clock_ns())
+    had := is_dir(dest)
+    if had {
+        marker, ok := read_file(path_join(dest, ".marvin-package"))
+        if !ok || marker != stem || !rename(dest, backup) { project_error(fmt("cannot replace unmanaged or locked ", dest)) }
+    }
+    if !rename(stage, dest) {
+        if had { rename(backup, dest) }
+        project_error(fmt("cannot install ", dest))
+    }
+    if had { print("Previous package saved in", backup) }
+    print("Packaged", dest)
+}
+
+fn project_package(av: []str) -> i64 {
+    archive := len(av) > 0 && av[len(av) - 1] == "--zip"
+    if archive { av = av[..len(av) - 1] }
+    targets := []str{if TARGET_OS == Windows { "windows" } else { "linux" }}
+    if len(av) == 1 && av[0] == "--all-targets" { targets = []str{"linux", "windows"} }
+    else if len(av) == 2 && av[0] == "--target" { targets = []str{av[1]} }
+    else if len(av) != 0 { project_error("usage: marvin package [--target linux|windows | --all-targets] [--zip]") }
+    c := project_read()
+    for os in targets {
+        m := mark()
+        package_target(&c, os)
+        if archive {
+            name := c.get_str("project.name", "")
+            project_zip(fmt("dist/", name, "-", os, "-x64"), if os == "linux" { name } else { "" })
+        }
+        release(m)
+    }
+    return 0
+}
+
+// ZIP32, stored entries. Use sorted UTF-8 names, fixed timestamps and Unix
+// permissions, so building on Windows can still ship a Linux executable.
+priv struct ProjectZip {
+    bytes: Vec[u8]
+    directory: Vec[u8]
+    count: i64
+    table: [256]u32
+}
+
+priv fn zip_collect(z: *ProjectZip, folder: str, rel: str, executable: str) {
+    names := list_dir(folder)
+    if io_error() != 0 { project_error(fmt("cannot archive ", folder)) }
+    sort(names)
+    for n in names {
+        if rel == "" && n == ".marvin-package" { continue }
+        path := path_join(folder, n)
+        name := if rel == "" { n } else { fmt(rel, "/", n) }
+        if !project_regular(path) { project_error(fmt("invalid archive input ", path)) }
+        if is_dir(path) { zip_collect(z, path, name, executable); continue }
+        data, ok := read_file(path)
+        if !ok { project_error(fmt("cannot archive ", path)) }
+        if len(name) > 65535 || z.count >= 65534 || z.bytes.len + z.directory.len + len(data) + 2 * len(name) + 100 >= 0xffffffff { project_error("package exceeds ZIP32 limits") }
+        crc: u32 = 0xffffffff
+        for c in data { crc = z.table[i64((crc ^ u32(c)) & 255)] ^ (crc >> 8) }
+        crc = crc ^ 0xffffffff
+        local: [30]u8
+        zip32(local[..], 0, 0x04034b50)
+        zip16(local[..], 4, 20)
+        zip16(local[..], 6, 0x800)
+        zip16(local[..], 12, 33)
+        zip32(local[..], 14, crc)
+        zip32(local[..], 18, u32(len(data)))
+        zip32(local[..], 22, u32(len(data)))
+        zip16(local[..], 26, u16(len(name)))
+        central: [46]u8
+        zip32(central[..], 0, 0x02014b50)
+        zip16(central[..], 4, 0x0314)
+        for k in 4..30 { central[k + 2] = local[k] }
+        mode: u32 = if name == executable { 0o100755 } else { 0o100644 }
+        zip32(central[..], 38, mode << 16)
+        zip32(central[..], 42, u32(z.bytes.len))
+        z.bytes.extend(local[..])
+        z.bytes.extend(name)
+        z.bytes.extend(data)
+        z.directory.extend(central[..])
+        z.directory.extend(name)
+        z.count += 1
+    }
+}
+
+priv fn project_zip(folder: str, executable: str) {
+    z := ProjectZip{bytes: vec[u8](), directory: vec[u8]()}
+    for i in 0..256 {
+        x := u32(i)
+        for k in 0..8 { x = (x >> 1) ^ (if x & 1 != 0 { u32(0xedb88320) } else { u32(0) }) }
+        z.table[i] = x
+    }
+    zip_collect(&z, folder, "", executable)
+    end: [22]u8
+    zip32(end[..], 0, 0x06054b50)
+    zip16(end[..], 8, u16(z.count))
+    zip16(end[..], 10, u16(z.count))
+    zip32(end[..], 12, u32(z.directory.len))
+    zip32(end[..], 16, u32(z.bytes.len))
+    z.bytes.extend(z.directory.items())
+    z.bytes.extend(end[..])
+    target := concat(folder, ".zip")
+    temp := fmt(target, ".tmp-", clock_ns())
+    project_write(temp, z.bytes.items())
+    if !rename(temp, target) { project_error(fmt("cannot install ", target)) }
+    print("Archived", target)
+}
+
+// The bootstrap compiler predates store_le16 and store_le32.
+priv fn zip16(dst: []u8, offset: i64, n: u16) {
+    dst[offset] = u8(n)
+    dst[offset + 1] = u8(n >> 8)
+}
+priv fn zip32(dst: []u8, offset: i64, n: u32) {
+    zip16(dst, offset, u16(n))
+    zip16(dst, offset + 2, u16(n >> 16))
+}

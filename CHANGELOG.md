@@ -23,6 +23,14 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   See the [migration examples](docs/std/sdl3.md#migrating-from-080).
 
 ### Added
+- [Optional projects](docs/PROJECTS.md) with four templates, shader builds,
+  a debug run mode and Linux and Windows distribution folders or ZIP archives.
+- [std.display](docs/std/display.md) presents Vulkan scenes without CPU readback,
+  owns mesh and texture uploads and supports changing render resolution.
+- [std.geometry](docs/std/geometry.md) adds frustum tests, picking and bounds.
+  [std.gltf](docs/std/gltf.md) reads binary glTF geometry, materials and animation tracks.
+- Capture and persist input bindings, including gamepad axes. Position audio
+  sources in stereo with distance attenuation.
 - `std.window` can scale an RGBA8 framebuffer with XRender or Windows GDI through
   `present_native`. Use `pace_frame` for deadline-based frame pacing.
   See [native scaling and frame pacing](docs/std/window.md#native-scaling-and-frame-pacing).

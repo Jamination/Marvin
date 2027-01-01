@@ -408,3 +408,17 @@ with it. Nothing blocks: `audio_write` sends what the device has room for, like 
 call `audio_pump` once per frame. 1 or 2 channels, 8000 to 96000 Hz, at least 20 ms of
 buffer. `tests/web/audio_check.marv` checks in a page that the device takes frames at its rate
 (run in Chrome 156: 96381 frames in 2007 ms, no underruns; nobody listened).
+
+## Moving sources in stereo
+
+```marvin
+listener := AudioListener{camera_position, camera_right}
+source := AudioSource{position: door_position, volume: 0.8, near: 1.0, far: 18.0}
+voice := play_spatial(mixer, sound, listener, source, 1.0, true)
+// After moving the listener or the source, before the next mix
+update_spatial(mixer, voice, listener, source)
+```
+
+Use a mono sound for a point source. Volume is constant up to the near distance. In the remaining range the gain is the square of the remaining distance fraction. At or beyond far the source is silent. Invalid ranges also mute it. Panning follows the projection onto the listener's right vector and blends to center very close to the listener. This is stereo panning without occlusion, HRTF or Doppler effects.
+
+`spatial_mix(listener, source)` returns gain and pan without playing anything. Use these with play_stream for a long recording. update_spatial works on its voice ID too. Silent looping voices still advance and occupy a mixer slot until stopped.

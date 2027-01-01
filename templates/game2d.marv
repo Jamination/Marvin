@@ -1,0 +1,28 @@
+use std.window
+
+fn main() -> i64 {
+    w, opened := window_open(WindowDesc{title: "Marvin 2D", width: 960, height: 540, resizable: true})
+    if !opened { return 1 }
+    defer { w.close() }
+    pixels := alloc[u8](320 * 180 * 4)
+    x := 150
+    deadline := time_ns()
+    smoke := contains(args(), "--smoke")
+    while !w.closing {
+        w.poll()
+        if w.closing || key_pressed(&w.input, KEY_ESCAPE) { break }
+        if key_down(&w.input, KEY_RIGHT) { x = min(300, x + 2) }
+        if key_down(&w.input, KEY_LEFT) { x = max(0, x - 2) }
+        for i in 0..320 * 180 {
+            inside := i % 320 >= x && i % 320 < x + 20 && i / 320 >= 80 && i / 320 < 100
+            pixels[i * 4] = if inside { 250 } else { 16 }
+            pixels[i * 4 + 1] = if inside { 175 } else { 22 }
+            pixels[i * 4 + 2] = if inside { 60 } else { 40 }
+            pixels[i * 4 + 3] = 255
+        }
+        w.present(pixels, 320, 180)
+        if smoke { break }
+        deadline = w.pace_frame(deadline, 16666667)
+    }
+    return 0
+}

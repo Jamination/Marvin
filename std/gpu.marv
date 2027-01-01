@@ -134,6 +134,7 @@ priv fn c_names(names: []str) -> []*u8 {
 // Creates the instance (with `extensions` and VK_EXT_debug_utils; with the validation layer if
 // `validate` and it is installed) and the debug messenger. "" on success.
 fn gpu_create_instance(g: *Gpu, app_name: str, extensions: []str, validate: bool) -> str {
+    validate = validate || env_get("MARVIN_GPU_VALIDATE").0 == "1"
     if !has_instance_extension("", VK_EXT_DEBUG_UTILS_EXTENSION_NAME) { return "VK_EXT_debug_utils is not available" }
     exts := vec_of(extensions)
     exts.push(VK_EXT_DEBUG_UTILS_EXTENSION_NAME)
@@ -727,6 +728,16 @@ priv fn open_targets(width: u32, height: u32, vertex: []u8, fragment: []u8, vali
         gpu_destroy(g)
         return (nil, problem)
     }
+    if !gpu_scene_init(r, width, height, vertex, fragment, kinds, formats, storage, true) {
+        gpu_scene_close(r)
+        return (nil, "graphics pipeline creation failed")
+    }
+    return (r, "")
+}
+
+// Finish initialization on an already selected device.
+fn gpu_scene_init(r: *GpuScene, width: u32, height: u32, vertex: []u8, fragment: []u8, kinds: []i32, formats: []i32, storage: bool, readback: bool) -> bool {
+    g := &r.gpu
     pool_info := vk_command_pool_create_info()
     pool_info.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT
     pool_info.queueFamilyIndex = g.family
@@ -740,16 +751,18 @@ priv fn open_targets(width: u32, height: u32, vertex: []u8, fragment: []u8, vali
     info.pPushConstantRanges = &push
     gpu_check(vkCreatePipelineLayout(g.device, &info, nil, &r.pipeline_layout), "vkCreatePipelineLayout")
     attrs := mesh_attributes()
-    r.pipeline = pipeline_formats(g, r.pipeline_layout, formats, u32(sizeof[GpuVertex]()), attrs[..], vertex, fragment)
+    r.pipeline = try_pipeline(g, r.pipeline_layout, formats, u32(sizeof[GpuVertex]()), attrs[..], vertex, fragment)
+    if r.pipeline == 0 { return false }
     usage := VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
     if storage { usage |= VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT }
     r.targets = alloc[GpuImage](len(formats))
     for i, f in formats { r.targets[i] = image_create(g, width, height, f, usage, VK_IMAGE_ASPECT_COLOR_BIT) }
     r.colour = r.targets[0]
     r.depth = image_create(g, width, height, GPU_DEPTH_FORMAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT)
+    if !readback { return true }
     r.readback = buffer_create(g, gpu_image_bytes(&r.colour), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
-    return (r, "")
+    return true
 }
 
 priv fn mesh_attributes() -> [2]VkVertexInputAttributeDescription {
@@ -811,7 +824,7 @@ fn gpu_draw(r: *GpuScene, mesh: *GpuBuffer, ranges: []GpuRange, transform: mat4,
 }
 
 priv fn draw_pass(r: *GpuScene, mesh: *GpuBuffer, ranges: []GpuRange, transform: mat4, pixels: []u8, shadow: *GpuShadow) -> bool {
-    if r == nil || r.gpu.device == nil || (shadow == nil && !r.bindings.ready) { return false }
+    if r == nil || r.gpu.device == nil || (len(pixels) > 0 && r.readback.buffer == 0) || (shadow == nil && !r.bindings.ready) { return false }
     if len(pixels) > 0 && u64(len(pixels)) < r.readback.size { return false }
     if !valid_mesh(mesh, ranges) { return false }
     g := &r.gpu
@@ -830,7 +843,8 @@ priv fn valid_mesh(mesh: *GpuBuffer, ranges: []GpuRange) -> bool {
     return true
 }
 
-priv struct DrawSource { instances: u32, indirect: u64, offset: u64, count: u32 }
+struct GpuObject { mesh: *GpuBuffer, ranges: []GpuRange, transform: mat4 }
+priv struct DrawSource { instances: u32, indirect: u64, offset: u64, count: u32, more: []GpuObject }
 priv fn record_pass(cmd: *VkCommandBuffer, r: *GpuScene, mesh: *GpuBuffer, ranges: []GpuRange, transform: mat4, shadow: *GpuShadow, set: u64, dst: *GpuBuffer, source: DrawSource) {
     t := &r.colour
     target := &r.depth
@@ -893,6 +907,11 @@ priv fn record_pass(cmd: *VkCommandBuffer, r: *GpuScene, mesh: *GpuBuffer, range
         }
     } else {
         for span in ranges { vkCmdDraw(cmd, span.count, source.instances, span.first, 0) }
+    }
+    for obj in source.more {
+        vkCmdBindVertexBuffers(cmd, 0, 1, &obj.mesh.buffer, &offset)
+        vkCmdPushConstants(cmd, r.pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 64, &obj.transform)
+        for span in obj.ranges { vkCmdDraw(cmd, span.count, 1, span.first, 0) }
     }
     vkCmdEndRendering(cmd)
     if shadow != nil {
@@ -1290,6 +1309,14 @@ fn gpu_record_dispatch(b: *GpuBatch, c: *GpuCompute, resources: []GpuResource, x
 
 priv fn readback_fits(dst: *GpuBuffer, t: *GpuImage) -> bool {
     return dst != nil && dst.buffer != 0 && dst.usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT != 0 && dst.size >= gpu_image_bytes(t)
+}
+
+// One dynamic-rendering pass, sharing attachments and descriptors across objects.
+fn gpu_record_objects(b: *GpuBatch, r: *GpuScene, objects: []GpuObject, resources: []GpuResource, dst: *GpuBuffer) -> bool {
+    if len(objects) == 0 { return false }
+    for obj in objects[1..] { if !valid_mesh(obj.mesh, obj.ranges) { return false } }
+    first := objects[0]
+    return record_source(b, r, first.mesh, first.ranges, first.transform, resources, dst, DrawSource{instances: 1, more: objects[1..]})
 }
 
 fn gpu_record_draw(b: *GpuBatch, r: *GpuScene, mesh: *GpuBuffer, ranges: []GpuRange, transform: mat4, resources: []GpuResource, dst: *GpuBuffer) -> bool {

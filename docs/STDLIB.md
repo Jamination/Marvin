@@ -20,6 +20,9 @@ names). Ranges and edge cases are in the pages below.
 
 | Module | What it gives | Links against | Reference |
 |--------|---------------|---------------|-----------|
+| `std.geometry` | frustum culling, bounds, picking and triangle intersections | nothing | [std/geometry.md](std/geometry.md) |
+| `std.gltf` | GLB 2.0 triangles, materials, embedded images and transform tracks | nothing | [std/gltf.md](std/gltf.md) |
+| `std.display` | windowed GPU rendering, uploads, resolution changes and presentation | window dependencies and Vulkan 1.3 | [std/display.md](std/display.md) |
 | `std.asset` | files (also opened piece by piece, created exclusively, locked), directories, per-user data and config directories, paths, cached asset loading, hot-reload polling, config reader, JSON reader and serializer (`json_stringify` / `json_stringify_pretty`) | nothing | [std/asset.md](std/asset.md) |
 | `std.jobs` | Persistent worker pools, synchronous ranges and per-lane jobs | std.os | [std/jobs.md](std/jobs.md) |
 | `std.os` | for tools and build scripts: run programs (status, captured output, separated stdout/stderr, stdin input, files as standard streams, changed environment) or start them in the background (wait with a time limit, kill, process groups), shared memory, process id, working directory, temp directory, threads; loads `std.asset` for files and directories | nothing | [std/os.md](std/os.md) |
@@ -30,9 +33,9 @@ names). Ranges and edge cases are in the pages below.
 | `std.rudp` | reliable UDP for real-time games (in the manner of ENet): connections with a cookie handshake, reliable / unreliable / sequenced channels, fragmentation, congestion control, poll-driven events; a link simulator and an in-memory network for tests | nothing (Windows: `ws2_32.dll`, through `std.net`) | [std/rudp.md](std/rudp.md) |
 | `std.image` | images, PNG, BMP and JPEG load / save, inflate / deflate, CRC | nothing | [std/image.md](std/image.md) |
 | `std.font` | TrueType fonts, glyph rasterisation, atlases, text layout and drawing | nothing | [std/font.md](std/font.md) |
-| `std.input` | per-frame key / mouse / gamepad state, action maps | nothing (Windows: `xinput1_4.dll` or `xinput9_1_0.dll`, loaded when a gamepad is opened) | [std/input.md](std/input.md) |
+| `std.input` | per-frame key / mouse / gamepad state, action maps and saved remapping | nothing (Windows: `xinput1_4.dll` or `xinput9_1_0.dll`, loaded when a gamepad is opened) | [std/input.md](std/input.md) |
 | `std.window` | windows, events, frame pacing, software and native presentation, native handles for GPU surfaces; on Linux X11, and an experimental Wayland backend used only on request (`WindowDesc.display` `"wayland"`, `MARVIN_WINDOW=wayland`, or no X display and `$WAYLAND_DISPLAY` set) | `libX11.so.6`, `libdl.so.2` (optional `libXrender.so.1` for native scaling, `libXi.so.6` if installed, for mouse-look; Wayland: `libwayland-client.so.0`, `libxkbcommon.so.0`, `libwayland-cursor.so.0` loaded at run time); Windows: `user32.dll`, `gdi32.dll`, `imm32.dll`, `winmm.dll` | [std/window.md](std/window.md) |
-| `std.audio` | WAV, Ogg Vorbis (whole files or streamed), software mixer, sound device output | `libasound.so.2`, `libc.so.6` (`audio_devices`); Windows: `ole32.dll` (WASAPI) (device only) | [std/audio.md](std/audio.md) |
+| `std.audio` | WAV, Ogg Vorbis (whole files or streamed), software mixer, spatial audio, sound device output | `libasound.so.2`, `libc.so.6` (`audio_devices`); Windows: `ole32.dll` (WASAPI) (device only) | [std/audio.md](std/audio.md) |
 | `std.wayland` | Wayland client bindings: libwayland-client, core / xdg-shell / xdg-decoration protocols, xkbcommon, cursor themes | `libdl.so.2`: the generated functions load `libwayland-client.so.0` at run time (`wl_client_lib()`, `wl_client_interface(name)`); linked against it (+ `libxkbcommon.so.0`, `libwayland-cursor.so.0`) only when its `extern` functions are called | [std/wayland.md](std/wayland.md) |
 | `std.shader` | Native shaders, mipmaps, shadow comparison, derivatives, storage images, atomics and workgroups | none | [SHADERS.md](SHADERS.md) |
 | `std.material` | Generated shader bindings, reusable meshes and live pipeline replacement | Vulkan 1.3 | [std/material.md](std/material.md) |

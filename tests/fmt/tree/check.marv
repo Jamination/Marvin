@@ -1,5 +1,5 @@
 // The guarantees of `marvin fmt` on every .marv file of the repository (src/, std/, examples/,
-// tests/, bench/), checked on copies in a scratch directory. tests/run.marv runs it from the
+// tests/, bench/, templates/), checked on copies in a scratch directory. tests/run.marv runs it from the
 // repository root as the test fmt/tree:
 //   check MARVIN DIR [ROUNDS [SEED]]
 // 1. `marvin fmt` on a copy of the tree: no internal error; a file with a syntax error is left
@@ -24,7 +24,7 @@ when TARGET_OS == Windows {
     priv const EXE = ""
 }
 
-priv const ROOTS = [5]str{"src", "std", "examples", "tests", "bench"}
+priv const ROOTS = [6]str{"src", "std", "examples", "tests", "bench", "templates"}
 // files of other languages that src/main.marv embeds: the copy of the tree needs them to build
 priv const EMBEDDED = [_]str{"std/web/loader.mjs", "std/web/page.html", "std/web/marvin_window.mjs", "std/web/marvin_webgpu.mjs", "std/web/marvin_audio.mjs", "std/web/marvin_net.mjs"}
 

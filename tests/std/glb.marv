@@ -1,0 +1,44 @@
+use std.gltf
+
+fn main() {
+    json := `{"asset":{"version":"2.0"},"buffers":[{"byteLength":84}],
+"bufferViews":[{"buffer":0,"byteLength":48,"byteStride":16},{"buffer":0,"byteOffset":48,"byteLength":4},{"buffer":0,"byteOffset":52,"byteLength":8},{"buffer":0,"byteOffset":60,"byteLength":24}],
+"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":1,"componentType":5121,"count":3,"type":"SCALAR"},{"bufferView":2,"componentType":5126,"count":2,"type":"SCALAR"},{"bufferView":3,"componentType":5126,"count":2,"type":"VEC3"}],
+"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],
+"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,0.25,0,1]}}],
+"nodes":[{"mesh":0}],"animations":[{"channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}],"samplers":[{"input":2,"output":3}]}]}`
+    j := (len(json) + 3) / 4 * 4
+    data := alloc[u8](28 + j + 84)
+    store_le32(data, 0, 0x46546c67)
+    store_le32(data, 4, 2)
+    store_le32(data, 8, u32(len(data)))
+    store_le32(data, 12, u32(j))
+    store_le32(data, 16, 0x4e4f534a)
+    for i in 0..j { data[20 + i] = if i < len(json) { json[i] } else { 32 } }
+    store_le32(data, 20 + j, 84)
+    store_le32(data, 24 + j, 0x004e4942)
+    bin := data[28 + j..]
+    store_le32(bin, 16, 0x3f800000)
+    store_le32(bin, 36, 0x3f800000)
+    bin[49] = 1
+    bin[50] = 2
+    store_le32(bin, 56, 0x40000000)
+    store_le32(bin, 72, 0x40800000)
+    for i in 0..len(data) { assert glb_parse(data[..i]).1 != "" }
+    g, msg := glb_parse(data)
+    assert msg == "", msg
+    part, problem := glb_primitive(&g, 0, 0)
+    assert problem == "", problem
+    assert part.positions[1].x == 1.0 && part.positions[2].y == 1.0 && part.indices[2] == 2 && part.material.colour.y == 0.25
+    track, err := glb_track(&g, 0, 0)
+    assert err == "", err
+    assert glb_sample(&track, 1.0).x == 2.0 && glb_sample(&track, 4.0).x == 4.0
+    track.step = true
+    assert glb_sample(&track, 1.0).x == 0.0
+    bin[50] = 3
+    assert glb_primitive(&g, 0, 0).1 != ""
+    store_le32(bin, 56, 0)
+    assert glb_track(&g, 0, 0).1 != ""
+    assert glb_primitive(&g, 99, 0).1 != ""
+    print("GLB triangles, material and animation ok")
+}

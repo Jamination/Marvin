@@ -1,0 +1,61 @@
+use std.input
+use std.audio
+use std.geometry
+
+fn main() {
+    p := perspective_vk(1.1, 1.5, 0.1, 100.0)
+    f := frustum(p)
+    assert intersects(f, Sphere{vec3(0, 0, -2), 0.5})
+    assert !intersects(f, Sphere{vec3(0, 0, 2), 0.2})
+    assert !intersects(f, Sphere{vec3(0, 0, -105), 1.0})
+    b := Aabb{vec3(-1.0), vec3(1.0)}
+    assert intersects(f, transform_bounds(translate(vec3(0, 0, -5)), b))
+    assert !intersects(f, transform_bounds(translate(vec3(100, 0, -5)), b))
+    assert intersects(b, Sphere{vec3(2, 0, 0), 1.0})
+    r := picking_ray(inverse(p), vec2(0, 0))
+    t, weights, ok := ray_triangle(r, vec3(-1, -1, -1), vec3(1, -1, -1), vec3(0, 1, -1))
+    assert ok && abs(t - 0.9) < 0.00001 && abs(weights.z - 0.5) < 0.00001
+    assert !ray_triangle(r, vec3(0.0), vec3(0.0), vec3(0.0)).2
+    i: Input
+    map1 := action_map()
+    map1.bind_key(5, KEY_SPACE)
+    map1.bind_pad(5, PAD_A)
+    i.begin_frame()
+    i.pad.gamepad_event(2, PAD_AXIS_LT, -32767)
+    assert !capture_binding(&i, 5).1
+    i.pad.gamepad_event(2, PAD_AXIS_LX, -30000)
+    binding, found := capture_binding(&i, 5)
+    assert found && binding.source == BIND_NEGATIVE && map1.rebind(1, binding)
+    assert map1.action_pressed(&i, 5)
+    i.begin_frame()
+    assert map1.action_down(&i, 5) && !map1.action_pressed(&i, 5)
+    i.pad.gamepad_event(2, PAD_AXIS_LX, 0)
+    assert map1.action_released(&i, 5)
+    text := map1.bindings_text()
+    map2 := action_map()
+    assert map2.load_bindings(text)
+    assert !map2.load_bindings("marvin-input-1\n5 1 800")
+    assert map2.bindings_text() == text
+    i.feed(Event{kind: EventKeyDown, key: KEY_SPACE})
+    assert map2.action_pressed(&i, 5)
+    l := AudioListener{vec3(0.0), vec3(2, 0, 0)}
+    s := AudioSource{vec3(3, 0, 0), 1.0, 1.0, 5.0}
+    gain, pan := spatial_mix(l, s)
+    assert gain == 0.25 && pan == 1.0
+    mixer := mixer_new(48000, 2, 1)
+    sound := sound_new(48000, 1, 4)
+    for k in 0..4 { sound.samples[k] = 1.0 }
+    id := play_spatial(mixer, sound, l, s, 1.0, true)
+    buf := alloc[f32](2)
+    mixer.mix(buf, 1)
+    assert buf[0] == 0.0 && buf[1] > 0.0
+    s.position = vec3(-2, 0, 0)
+    update_spatial(mixer, id, l, s)
+    mixer.mix(buf, 1)
+    assert buf[1] == 0.0 && buf[0] > 0.0
+    s.position = vec3(6, 0, 0)
+    update_spatial(mixer, id, l, s)
+    mixer.mix(buf, 1)
+    assert buf[0] == 0.0 && buf[1] == 0.0
+    print("geometry, remapping and stereo mix ok")
+}

@@ -1,0 +1,173 @@
+// Windowed Vulkan scenes. Each batch has independent command and descriptor
+// storage. Queue barriers order attachment writes after the preceding blit.
+use std.gpu
+use std.gfx
+
+struct GpuDisplay {
+    scene: *GpuScene
+    presenter: GfxPresenter
+    frames: [2]*GpuBatch
+    next: i64
+    meshes: Vec[GpuBuffer]
+    textures: Vec[GpuImage]
+    failed: bool
+}
+
+fn display_open(w: *Window, width: u32, height: u32, vertex: []u8, fragment: []u8, kinds: []i32, validate: bool) -> (*GpuDisplay, str) {
+    if w == nil || w.closing || width == 0 || height == 0 { return (nil, "invalid window or render size") }
+    for code in [2][]u8{vertex, fragment} {
+        if len(code) < 20 || len(code) % 4 != 0 || code[0] != 3 || code[1] != 2 || code[2] != 35 || code[3] != 7 { return (nil, "expected SPIR-V shader bytes") }
+    }
+    for k in kinds {
+        if k != GPU_FLOAT_IMAGE && k != GPU_MIP_SAMPLER && k != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && k != GPU_SHADOW_SAMPLER && k != VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && k != VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && k != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER { return (nil, "unknown descriptor kind") }
+    }
+    d := new[GpuDisplay]()
+    d.scene = new[GpuScene]()
+    d.meshes = vec[GpuBuffer]()
+    d.textures = vec[GpuImage]()
+    g := &d.scene.gpu
+    p := &d.presenter
+    problem := gpu_create_instance(g, "Marvin", []str{VK_KHR_SURFACE_EXTENSION_NAME, gfx_platform(w)}, validate)
+    *p = GfxPresenter{borrowed: true, window: w, instance: g.instance, width: i64(width), height: i64(height)}
+    if problem == "" && !gfx_attach_surface(p) { problem = "cannot create Vulkan window surface" }
+    if problem == "" { problem = gpu_pick_device(g, p.surface) }
+    if problem == "" && max(width, height) > g.props.limits.maxImageDimension2D { problem = "render size exceeds device limit" }
+    if problem == "" { problem = gpu_create_device(g, true) }
+    if problem == "" {
+        p.device = g.device
+        p.physical = g.physical
+        p.queue = g.queue
+        p.family = g.family
+        p.device_name = clone(from_cstr(ptr(g.props.deviceName)))
+        if !gfx_attach_device(p) { problem = "cannot create display swapchain or blit RGBA8" }
+    }
+    if problem != "" {
+        gfx_close(p)
+        gpu_destroy(g)
+        return (nil, problem)
+    }
+    if !gpu_scene_init(d.scene, width, height, vertex, fragment, kinds, []i32{VK_FORMAT_R8G8B8A8_UNORM}, false, false) {
+        gfx_close(p)
+        gpu_scene_close(d.scene)
+        return (nil, "graphics pipeline creation failed")
+    }
+    if g.validation {
+        name_object(g, VK_OBJECT_TYPE_PIPELINE, d.scene.pipeline, "display pipeline")
+        name_object(g, VK_OBJECT_TYPE_IMAGE, d.scene.colour.image, "display colour")
+        name_object(g, VK_OBJECT_TYPE_IMAGE, d.scene.depth.image, "display depth")
+    }
+    for i in 0..2 {
+        b := gpu_batch_create(g)
+        if len(kinds) > 0 { b.slots.push(gpu_bindings_create(g, kinds, d.scene.bindings.stages)) }
+        d.frames[i] = b
+    }
+    return (d, "")
+}
+
+// Handles are borrowed copies. The display keeps ownership until close.
+fn display_mesh(d: *GpuDisplay, vertices: []GpuVertex) -> (GpuBuffer, str) {
+    if d == nil || d.scene == nil || len(vertices) == 0 || len(vertices) % 3 != 0 { return (GpuBuffer{}, "expected triangles and live display") }
+    mesh := gpu_mesh(d.scene, vertices)
+    if d.scene.gpu.validation { name_object(&d.scene.gpu, VK_OBJECT_TYPE_BUFFER, mesh.buffer, fmt("display mesh ", d.meshes.len)) }
+    d.meshes.push(mesh)
+    return (mesh, "")
+}
+
+fn display_texture(d: *GpuDisplay, encoded: []u8, mipmaps: bool) -> (GpuImage, str) {
+    if d == nil || d.scene == nil { return (GpuImage{}, "closed display") }
+    r := d.scene
+    m := mark()
+    t, problem := if mipmaps { texture_load_mips(&r.gpu, r.pool, encoded) } else { texture_load(&r.gpu, r.pool, encoded) }
+    release(m)
+    if problem == "" {
+        if r.gpu.validation { name_object(&r.gpu, VK_OBJECT_TYPE_IMAGE, t.image, fmt("display texture ", d.textures.len)) }
+        d.textures.push(t)
+    }
+    return (t, problem)
+}
+
+fn display_draw(d: *GpuDisplay, mesh: *GpuBuffer, ranges: []GpuRange, transform: mat4, resources: []GpuResource) -> str {
+    one := [1]GpuObject{GpuObject{mesh, ranges, transform}}
+    return display_draw(d, one[..], resources)
+}
+
+fn display_draw(d: *GpuDisplay, objects: []GpuObject, resources: []GpuResource) -> str {
+    if d == nil || d.scene == nil || d.failed { return "display closed or failed" }
+    if d.presenter.window.minimized { return "" }
+    b := d.frames[d.next]
+    r := d.scene
+    if !gpu_batch_wait(b, VK_WHOLE_SIZE) || !gpu_batch_begin(b) { return "frame unavailable" }
+    if !gpu_record_objects(b, r, objects, resources, nil) {
+        gpu_batch_cancel(b)
+        return "invalid mesh, draw ranges or shader bindings"
+    }
+    image_barrier(b.cmd, r.colour.image, VK_IMAGE_ASPECT_COLOR_BIT,
+        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
+    if !gpu_batch_submit(b) || !gfx_present_image(&d.presenter, r.colour.image) {
+        d.failed = true
+        return "GPU submission or window presentation failed"
+    }
+    d.next = 1 - d.next
+    return ""
+}
+
+fn display_close(d: *GpuDisplay) {
+    if d == nil || d.scene == nil { return }
+    g := &d.scene.gpu
+    vkDeviceWaitIdle(g.device)
+    for b in d.frames { gpu_batch_destroy(b) }
+    for i in 0..d.meshes.len { buffer_destroy(g, &d.meshes.buf[i]) }
+    for i in 0..d.textures.len { image_destroy(g, &d.textures.buf[i]) }
+    gfx_close(&d.presenter)
+    gpu_scene_close(d.scene)
+    *d = GpuDisplay{}
+}
+
+// Explicitly change internal resolution. Window resizing alone keeps the
+// render resolution fixed and adjusts the aspect-preserving destination.
+fn display_resolution(d: *GpuDisplay, width: u32, height: u32) -> bool {
+    if d == nil || d.scene == nil || d.failed || width == 0 || height == 0 { return false }
+    r := d.scene
+    g := &r.gpu
+    if max(width, height) > g.props.limits.maxImageDimension2D { return false }
+    if r.colour.extent.width == width && r.colour.extent.height == height { return true }
+    if vkDeviceWaitIdle(g.device) != VK_SUCCESS { return false }
+    image_destroy(g, &r.targets[0])
+    image_destroy(g, &r.depth)
+    r.targets[0] = image_create(g, width, height, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT)
+    r.colour = r.targets[0]
+    r.depth = image_create(g, width, height, GPU_DEPTH_FORMAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT)
+    d.presenter.width = i64(width)
+    d.presenter.height = i64(height)
+    return true
+}
+
+// Explicit eviction waits for submitted users. Prefer level boundaries
+// and use display_close for normal whole-display shutdown.
+fn display_unload(d: *GpuDisplay, mesh: *GpuBuffer) -> bool {
+    if d == nil || d.scene == nil || mesh == nil || mesh.buffer == 0 { return false }
+    g := &d.scene.gpu
+    for i, owned in d.meshes.items() {
+        if owned.buffer != mesh.buffer || owned.memory != mesh.memory { continue }
+        if vkDeviceWaitIdle(g.device) != VK_SUCCESS { return false }
+        buffer_destroy(g, mesh)
+        d.meshes.swap_remove(i)
+        return true
+    }
+    return false
+}
+
+fn display_unload(d: *GpuDisplay, texture: *GpuImage) -> bool {
+    if d == nil || d.scene == nil || texture == nil || texture.image == 0 { return false }
+    g := &d.scene.gpu
+    for i, owned in d.textures.items() {
+        if owned.image != texture.image || owned.memory != texture.memory { continue }
+        if vkDeviceWaitIdle(g.device) != VK_SUCCESS { return false }
+        image_destroy(g, texture)
+        d.textures.swap_remove(i)
+        return true
+    }
+    return false
+}

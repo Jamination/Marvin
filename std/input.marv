@@ -241,6 +241,7 @@ struct GamepadWatch {
 
 // Keyboard, mouse, text and (optionally) one gamepad for the current frame. Zero value is valid.
 struct Input {
+    prior_axes: [PAD_AXIS_COUNT]f32
     keys: [KEY_COUNT]u8
     buttons: [MOUSE_BUTTON_COUNT]u8
     mouse_x: f32
@@ -258,6 +259,7 @@ struct Input {
 
 // Starts a new frame: forgets pressed/released edges, mouse delta, wheel and text of the last one.
 fn begin_frame(i: *Input) {
+    i.prior_axes = i.pad.axes
     for k in 0..KEY_COUNT {
         i.keys[k] &= INPUT_DOWN
     }
@@ -622,7 +624,8 @@ priv fn input_action_bits(m: *ActionMap, i: *Input, action: i64) -> u8 {
         bits |= match b.source {
             BIND_KEY => input_key_state(i, b.code)
             BIND_MOUSE => input_button_state(i, b.code)
-            _ => input_pad_state(&i.pad, b.code)
+            BIND_PAD => input_pad_state(&i.pad, b.code)
+            _ => axis_bits(i, b.source, b.code)
         }
     }
     bits
@@ -686,4 +689,72 @@ fn feed_motion(i: *Input, dx: f32, dy: f32) {
     i.mouse_x += dx
     i.mouse_y += dy
     i.mouse_seen = true
+}
+const BIND_POSITIVE = 3
+const BIND_NEGATIVE = 4
+
+priv fn axis_bits(i: *Input, source: i64, axis: i64) -> u8 {
+    if axis < 0 || axis >= PAD_AXIS_COUNT || (source != BIND_POSITIVE && source != BIND_NEGATIVE) { return 0 }
+    sign: f32 = if source == BIND_POSITIVE { 1.0 } else { -1.0 }
+    was := i.prior_axes[axis] * sign > 0.5
+    now := i.pad.axes[axis] * sign > 0.5
+    if now { return if was { INPUT_DOWN } else { INPUT_DOWN | INPUT_PRESSED } }
+    return if was { INPUT_RELEASED } else { 0 }
+}
+
+priv fn valid_binding(b: Binding) -> bool {
+    if b.action < 0 || b.code < 0 { return false }
+    return match b.source {
+        BIND_KEY => b.code < KEY_COUNT
+        BIND_MOUSE => b.code < MOUSE_BUTTON_COUNT
+        BIND_PAD => b.code < PAD_BUTTON_COUNT
+        BIND_POSITIVE => b.code < PAD_AXIS_COUNT
+        BIND_NEGATIVE => b.code < PAD_AXIS_COUNT && b.code != PAD_AXIS_LT && b.code != PAD_AXIS_RT
+        _ => false
+    }
+}
+
+// Capture a fresh edge, ignoring negative (resting) trigger axes.
+fn capture_binding(i: *Input, action: i64) -> (Binding, bool) {
+    for k in 0..KEY_COUNT { if key_pressed(i, k) { return (Binding{action, BIND_KEY, k}, true) } }
+    for k in 0..MOUSE_BUTTON_COUNT { if mouse_pressed(i, k) { return (Binding{action, BIND_MOUSE, k}, true) } }
+    for k in 0..PAD_BUTTON_COUNT { if pad_pressed(&i.pad, k) { return (Binding{action, BIND_PAD, k}, true) } }
+    for source in BIND_POSITIVE..BIND_NEGATIVE + 1 {
+        for k in 0..PAD_AXIS_COUNT {
+            b := Binding{action, source, k}
+            if valid_binding(b) && axis_bits(i, source, k) & INPUT_PRESSED != 0 { return (b, true) }
+        }
+    }
+    return (Binding{}, false)
+}
+
+// Replace just one slot, preserving alternate controls.
+fn rebind(m: *ActionMap, slot: i64, b: Binding) -> bool {
+    if slot < 0 || slot >= m.binds.len || !valid_binding(b) || m.binds.buf[slot].action != b.action { return false }
+    m.binds.buf[slot] = b
+    return true
+}
+
+fn bindings_text(m: *ActionMap) -> str {
+    rows := vec[str]()
+    rows.push("marvin-input-1")
+    for b in m.binds.items() { rows.push(fmt(b.action, " ", b.source, " ", b.code)) }
+    return join(rows.items(), "\n")
+}
+
+// Numeric action ids must be stable between saves. Parse fully before replacing.
+fn load_bindings(m: *ActionMap, text: str) -> bool {
+    rows := lines(text)
+    if len(rows) == 0 || trim(rows[0]) != "marvin-input-1" { return false }
+    next := vec[Binding]()
+    for row in rows[1..] {
+        if trim(row) == "" { continue }
+        parts := split(trim(row), " ")
+        if len(parts) != 3 { return false }
+        b := Binding{parse_i64_or(parts[0], -1), parse_i64_or(parts[1], -1), parse_i64_or(parts[2], -1)}
+        if !valid_binding(b) { return false }
+        next.push(b)
+    }
+    m.binds = next
+    return true
 }

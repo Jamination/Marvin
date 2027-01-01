@@ -268,3 +268,11 @@ frame 2 move -1.0 jump pressed false jump held false typed 0
 ```
 
 Note: `in` is a keyword in Marvin, so call the variable `inp` or `input`.
+
+## Capturing and saving controls
+
+Call `begin_frame` (or poll the window) before gamepad polling. During a rebind prompt use `b, found := capture_binding(&input, action_id)`. A new key, mouse button, gamepad button or half-axis crossing the 0.5 threshold can be captured. Axes use BIND_POSITIVE and BIND_NEGATIVE. Resting triggers are ignored. The threshold compares the previous and final frame samples, so a stick flick completed within one frame can be missed.
+
+`rebind(&map, slot, b)` replaces a single zero-based slot in map.binds and checks its action. Other controls for the same action remain intact. Use `bind(&map, id, BIND_NEGATIVE, PAD_AXIS_LX)` to bind left on the stick directly. Use pad_stick for analog movement.
+
+Save `bindings_text(&map)` to a settings file. `load_bindings(&map, text)` validates the full list before replacing the bindings. The format stores numeric action IDs. Keep IDs stable across game versions or migrate the saved bindings. The action name registry stays in memory.

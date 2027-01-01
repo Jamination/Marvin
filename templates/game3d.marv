@@ -1,0 +1,45 @@
+use std.display
+
+fn main() -> i64 {
+    w, opened := window_open(WindowDesc{title: "Marvin 3D", width: 960, height: 540, resizable: true})
+    if !opened { eprint("Window creation failed"); return 1 }
+    defer { w.close() }
+    d, problem := display_open(w, 960, 540, embed("../build/mesh.vert.spv"), embed("../build/mesh.frag.spv"), []i32{}, false)
+    if d == nil { eprint(problem); return 1 }
+    defer { display_close(d) }
+    mesh, error := display_mesh(d, []GpuVertex{
+        GpuVertex{vec4(0.0, 0.95, 0.0, 1.0), vec4(1.0, 0.45, 0.12, 1.0)},
+        GpuVertex{vec4(-1.0, -0.75, 0.0, 1.0), vec4(0.08, 0.8, 1.0, 1.0)},
+        GpuVertex{vec4(1.0, -0.75, 0.0, 1.0), vec4(0.62, 0.2, 1.0, 1.0)}
+    })
+    if error != "" { eprint(error); return 1 }
+    ranges := []GpuRange{GpuRange{0, 3}}
+    projection := perspective_vk(1.0, 960.0 / 540.0, 0.1, 100.0)
+    view := look_at(vec3(0, 0, 3), vec3(0, 0, 0), vec3(0, 1, 0))
+    controls := action_map()
+    controls.bind_key(0, KEY_SPACE)
+    controls.bind_pad(0, PAD_A)
+    watch: GamepadWatch
+    defer { gamepad_close(&w.input.pad); gamepad_watch_close(&watch) }
+    angle: f32
+    paused := false
+    clock := frame_clock()
+    frames := 0
+    smoke := contains(args(), "--smoke")
+    while !w.closing {
+        w.poll()
+        if w.closing || key_pressed(&w.input, KEY_ESCAPE) { break }
+        if gamepad_changed(&watch) && !w.input.pad.connected { gamepad_open(&w.input.pad, 0) }
+        if w.input.pad.connected { gamepad_poll(&w.input.pad) }
+        if controls.action_pressed(&w.input, 0) { paused = !paused }
+        dt := clock.tick()
+        if !paused { angle += f32(dt) }
+        if w.minimized { sleep_ms(30); continue }
+        transform := projection * view * rotate_y(angle) * rotate_z(0.2)
+        failure := display_draw(d, &mesh, ranges, transform, []GpuResource{})
+        if failure != "" { eprint(failure); return 1 }
+        frames += 1
+        if smoke && frames >= 12 { break }
+    }
+    return if debug_stats.errors == 0 { 0 } else { 1 }
+}

@@ -1,0 +1,64 @@
+// Clip depth 0..1, column vectors, inward facing planes.
+struct Frustum { planes: [6]Plane }
+
+fn frustum(view_projection: mat4) -> Frustum {
+    r := transpose(view_projection)
+    sides := [6]vec4{r[3] + r[0], r[3] - r[0], r[3] + r[1], r[3] - r[1], r[2], r[3] - r[2]}
+    f: Frustum
+    for i, s in sides {
+        n := length(s.xyz)
+        if n > 0.0 { f.planes[i] = Plane{s.xyz / n, -s.w / n} }
+    }
+    return f
+}
+
+fn intersects(f: Frustum, s: Sphere) -> bool {
+    for p in f.planes {
+        if dot(p.normal, s.center) + s.radius < p.d { return false }
+    }
+    return true
+}
+
+fn intersects(f: Frustum, b: Aabb) -> bool {
+    center := (b.min + b.max) * 0.5
+    half := (b.max - b.min) * 0.5
+    for p in f.planes {
+        if dot(p.normal, center) + dot(abs(p.normal), half) < p.d { return false }
+    }
+    return true
+}
+
+fn intersects(b: Aabb, s: Sphere) -> bool {
+    delta := closest_point(b, s.center) - s.center
+    return dot(delta, delta) <= s.radius * s.radius
+}
+
+// Exact bounds of an affine transformed box, including shear and negative scale.
+fn transform_bounds(m: mat4, b: Aabb) -> Aabb {
+    c := transform_point(m, (b.min + b.max) * 0.5)
+    h := (b.max - b.min) * 0.5
+    e := abs(m[0].xyz) * h.x + abs(m[1].xyz) * h.y + abs(m[2].xyz) * h.z
+    return Aabb{c - e, c + e}
+}
+
+// NDC coordinates. Use y=-1 at the top for perspective_vk.
+fn picking_ray(inverse_view_projection: mat4, ndc: vec2) -> Ray {
+    a := project_point(inverse_view_projection, vec3(ndc.x, ndc.y, 0.0))
+    b := project_point(inverse_view_projection, vec3(ndc.x, ndc.y, 0.5))
+    return Ray{a, normalize(b - a)}
+}
+
+// Two-sided Moller-Trumbore. Weights are in vertex order.
+fn ray_triangle(r: Ray, a: vec3, b: vec3, c: vec3) -> (f32, vec3, bool) {
+    e := b - a
+    f := c - a
+    h := cross(r.dir, f)
+    det := dot(e, h)
+    if abs(det) <= 0.0000001 * length(e) * length(h) { return (0.0, vec3(0.0), false) }
+    delta := r.origin - a
+    u := dot(delta, h) / det
+    q := cross(delta, e)
+    v := dot(r.dir, q) / det
+    t := dot(f, q) / det
+    return (t, vec3(1.0 - u - v, u, v), t >= 0.0 && u >= 0.0 && v >= 0.0 && u + v <= 1.0)
+}

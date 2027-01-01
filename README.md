@@ -131,6 +131,19 @@ verify.bat                          :: Windows: build.bat, the tests, VERIFY: PA
 Editors, scripts and AI agents can use the same JSON diagnostics and semantic queries.
 Marvin's compact syntax also helps agents read and navigate unfamiliar code.
 
+### Start a game from a source build
+
+```sh
+marvin new Orbit --template game3d
+cd Orbit
+marvin debug
+marvin package --all-targets --zip
+```
+
+The [project guide](docs/PROJECTS.md) covers the software 2D and Vulkan 3D starters,
+shader builds, debugging and distribution. Projects are optional. A single Marvin
+source file still builds on its own.
+
 ## Versions
 
 Releases are tagged `vX.Y.Z` (the first is `v0.1.0`); [CHANGELOG.md](CHANGELOG.md) lists what

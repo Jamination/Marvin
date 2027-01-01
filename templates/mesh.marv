@@ -1,0 +1,6 @@
+// Vertex data and the 64-byte per-draw push constant are ordinary Marvin types.
+fn vertex(position: vec4, colour: vec4, transform: mat4) -> (vec4, vec4) {
+    return (transform * position, colour)
+}
+
+fn fragment(colour: vec4) -> vec4 { colour }

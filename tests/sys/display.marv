@@ -1,0 +1,48 @@
+use std.display
+extern "libX11.so.6" fn XGetImage(d: *XDisplay, id: u64, x: i32, y: i32, width: u32, height: u32, mask: u64, format: i32) -> *XImage
+extern "libX11.so.6" fn XGetPixel(image: *XImage, x: i32, y: i32) -> u64
+extern "libX11.so.6" fn XDestroyImage(image: *XImage) -> i32
+
+fn main() {
+    display := env_get("MARVIN_TEST_DISPLAY").0
+    assert display != ""
+    w, opened := window_open(WindowDesc{display: display, title: "GPU display test", width: 320, height: 240})
+    assert opened
+    defer { w.close() }
+    vs := embed("../../examples/gpu/vertex.spv")
+    fs := embed("../../examples/gpu/fragment.spv")
+    assert display_open(w, 32, 32, vs[..8], fs, []i32{}, true).0 == nil
+    d, err := display_open(w, 32, 32, vs, fs, []i32{}, true)
+    assert d != nil, err
+    assert d.scene.readback.buffer == 0 && d.presenter.slots[0].buffer == 0
+    red := vec4(1, 0, 0, 1)
+    mesh, msg := display_mesh(d, []GpuVertex{GpuVertex{vec4(-1, -1, 0, 1), red}, GpuVertex{vec4(1, -1, 0, 1), red}, GpuVertex{vec4(0, 1, 0, 1), red}})
+    assert msg == ""
+    assert display_texture(d, []u8{}, true).1 != ""
+    tex, why := display_texture(d, png_encode(image_new(8, 8, 4)), true)
+    assert tex.image != 0, why
+    assert !display_resolution(d, 0, 0)
+    assert display_draw(d, &mesh, []GpuRange{GpuRange{0, 6}}, mat4_identity(), []GpuResource{}) != ""
+    spans := []GpuRange{GpuRange{0, 3}}
+    objects := []GpuObject{GpuObject{&mesh, spans, translate(vec3(3, 0, 0))}, GpuObject{&mesh, spans, mat4_identity()}}
+    for i in 0..12 {
+        w.poll()
+        if i == 4 { assert display_resolution(d, 64, 64) }
+        if i == 6 { d.presenter.dirty = true }
+        assert display_draw(d, objects, []GpuResource{}) == ""
+    }
+    vkDeviceWaitIdle(d.scene.gpu.device)
+    sleep_ms(80)
+    image := XGetImage(w.x11_display(), w.x11_window(), 0, 0, 320, 240, 0xffffffff, 2)
+    assert image != nil
+    assert XGetPixel(image, 160, 120) == 0xff0000
+    assert XGetPixel(image, 10, 120) == 0
+    XDestroyImage(image)
+    assert display_unload(d, &tex) && !display_unload(d, &tex)
+    assert display_unload(d, &mesh) && !display_unload(d, &mesh)
+    assert display_draw(d, objects, []GpuResource{}) != ""
+    display_close(d)
+    display_close(d)
+    assert debug_stats.errors == 0 && debug_stats.warnings == 0
+    print("GPU window and resources ok")
+}
