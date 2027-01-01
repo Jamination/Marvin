@@ -23,6 +23,10 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   See the [migration examples](docs/std/sdl3.md#migrating-from-080).
 
 ### Added
+- x86-64 builds accept `--cpu generic|native|avx|avx2`. The default remains portable.
+  The optimiser can combine matching conditional writes across arrays and emit
+  256-bit vector loops. Use `--report-vectorization` to inspect its decisions.
+  Five [game benchmarks](bench/game/README.md) compare results with Clang.
 - [Optional projects](docs/PROJECTS.md) with four templates, shader builds,
   a debug run mode and Linux and Windows distribution folders or ZIP archives.
 - [std.display](docs/std/display.md) presents Vulkan scenes without CPU readback,

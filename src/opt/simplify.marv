@@ -2086,8 +2086,8 @@ priv fn arm_cost(f: *Func, x: i64) -> i64 {
                 }
                 cost += 1
             }
-            // (only where both arms store to one address, and loads only for that address: see
-            // arm_store and same_value)
+            // (only where both arms store to matching addresses: see
+            // arm_stores and same_value)
             Store, Load => cost += 1
             _ => return IFC_ARM_MAX + 1
         }
@@ -2095,18 +2095,13 @@ priv fn arm_cost(f: *Func, x: i64) -> i64 {
     return cost
 }
 
-// the only store of block x: NOV if there is none, -1 if there are several
-priv fn arm_store(f: *Func, x: i64) -> i64 {
-    st := NOV
+// Keep the original store order even when two destinations alias.
+priv fn arm_stores(f: *Func, x: i64) -> Vec[i64] {
+    stores := vec[i64]()
     for v in f.blocks[x].insts {
-        if f.insts[v].op == Store {
-            if st != NOV {
-                return -1
-            }
-            st = i64(v)
-        }
+        if f.insts[v].op == Store { stores.push(i64(v)) }
     }
-    return st
+    return stores
 }
 
 // the number of loads in block x
@@ -3128,38 +3123,28 @@ priv fn simplify_cfg(f: *Func) -> bool {
                     ok = false
                 }
             }
-            // a store in an arm: each arm stores once to the same address, and the store sinks
-            // below the join with the value selected (anything else stays a branch)
-            st_t := if from_t != b { arm_store(f, from_t) } else { NOV }
-            st_e := if from_e != b { arm_store(f, from_e) } else { NOV }
-            if st_t != NOV || st_e != NOV {
-                if st_t == NOV || st_e == NOV || st_t < 0 || st_e < 0 {
-                    continue
-                }
-                si := f.insts[st_t]
-                se := f.insts[st_e]
-                // loads in the arms only where both compute the address with them: each path
-                // ran one of the two, before its store, from the same memory
-                nloads := 0
+            // Sink paired stores in source order. With multiple stores an
+            // intervening load might observe an earlier write, so reject all
+            // arm-local loads. Keep the single-store address-load exception.
+            ts := if from_t != b { arm_stores(f, from_t) } else { vec[i64]() }
+            es := if from_e != b { arm_stores(f, from_e) } else { vec[i64]() }
+            if ts.len != es.len || ts.len > IFC_SELECTS_MAX { continue }
+            nloads := 0
+            for k, st in ts {
+                si := f.insts[st]
+                se := f.insts[es[k]]
                 dup := same_value(f, si.args[0], se.args[0], 4, &nloads)
-                if !ok || si.ty != se.ty || si.aux != se.aux || dup < 0 || arm_loads(f, from_t) != nloads || arm_loads(f, from_e) != nloads {
-                    continue
-                }
+                if si.ty != se.ty || si.aux != se.aux || dup < 0 { ok = false; break }
                 if si.args[1] != se.args[1] {
-                    if si.ty == F64 || si.ty == F32 {
-                        cost += 2
-                    } else if !si.ty.is_int() {
-                        continue
-                    } else {
-                        cost += 1
-                    }
+                    if si.ty == F64 || si.ty == F32 { cost += 2 }
+                    else if si.ty.is_int() { cost += 1 }
+                    else { ok = false; break }
                     selects += 1
                 }
-                // one store and one address remain
                 cost -= 1 + dup
-            } else if (from_t != b && arm_loads(f, from_t) != 0) || (from_e != b && arm_loads(f, from_e) != 0) {
-                continue
             }
+            if ts.len > 1 && nloads != 0 { continue }
+            if (from_t != b && arm_loads(f, from_t) != nloads) || (from_e != b && arm_loads(f, from_e) != nloads) { continue }
             if !ok || selects == 0 || selects > IFC_SELECTS_MAX {
                 continue
             }
@@ -3168,7 +3153,7 @@ priv fn simplify_cfg(f: *Func) -> bool {
                     cost += arm_cost(f, x)
                 }
             }
-            if cost > IFC_TOTAL_MAX {
+            if cost > IFC_TOTAL_MAX + max(0, ts.len - 1) {
                 continue
             }
             // hoist both arms into b and merge the values with selects
@@ -3195,24 +3180,22 @@ priv fn simplify_cfg(f: *Func) -> bool {
                 }
                 i.phi_add(nv, b)
             }
-            if st_t != NOV {
-                // the two stores become one after the selects
+            if ts.len > 0 {
                 bl := &f.blocks[b].insts
                 k := 0
                 while k < bl.len {
-                    if i64(bl[k]) == st_t || i64(bl[k]) == st_e {
-                        bl.remove(k)
-                    } else {
-                        k += 1
-                    }
+                    if contains(&ts, i64(bl[k])) || contains(&es, i64(bl[k])) { bl.remove(k) }
+                    else { k += 1 }
                 }
-                si := f.insts[st_t]
-                vt := si.args[1]
-                ve := f.insts[st_e].args[1]
-                val := if vt != ve { ifc_select(f, b, c, vt, ve, si.ty) } else { vt }
-                ns := f.push(b, Store, si.ty, vec_two(si.args[0], val), 0)
-                f.insts[ns].aux = si.aux
-                f.insts[ns].cap = si.cap
+                for n, st in ts {
+                    si := f.insts[st]
+                    vt := si.args[1]
+                    ve := f.insts[es[n]].args[1]
+                    val := if vt != ve { ifc_select(f, b, c, vt, ve, si.ty) } else { vt }
+                    ns := f.push(b, Store, si.ty, vec_two(si.args[0], val), 0)
+                    f.insts[ns].aux = si.aux
+                    f.insts[ns].cap = si.cap
+                }
             }
             f.blocks[b].term = Jmp(j)
             // keep going: the stale `preds` only over-count (a join loses its arms and gains b),

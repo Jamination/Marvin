@@ -160,3 +160,5 @@ fn project_regular(path: str) -> bool {
     mode := st[4] & 0xf000
     return mode == 0x8000 || mode == 0x4000
 }
+
+fn host_simd_level() -> i64 { CPU_GENERIC }

@@ -163,3 +163,20 @@ fn project_regular(path: str) -> bool {
     mode := st[6] & 0xf000
     return mode == 0x8000 || mode == 0x4000
 }
+
+// Linux advertises AVX only when the kernel enables extended register state.
+// Intersect the flags of all listed processors, falling back conservatively.
+fn host_simd_level() -> i64 {
+    info, ok := read_file("/proc/cpuinfo")
+    if !ok { return CPU_GENERIC }
+    seen := false
+    level := CPU_AVX2
+    for line in lines(info) {
+        if !starts_with(line, "flags") { continue }
+        seen = true
+        flags := split(line, " ")
+        if !contains(flags, "avx") { return CPU_GENERIC }
+        if !contains(flags, "avx2") { level = CPU_AVX }
+    }
+    return if seen { level } else { CPU_GENERIC }
+}

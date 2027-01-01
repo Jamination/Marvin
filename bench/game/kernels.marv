@@ -1,0 +1,110 @@
+// Structure-of-arrays workloads. Keep the reference in kernels.c in sync.
+const N = 131072
+const STEPS = 256
+
+noinline fn particles(y: []f32, v: []f32) {
+    for i in 0..N {
+        speed := v[i] - 0.1635
+        pos := y[i] + speed * 0.016666667
+        if pos < 0.0 {
+            y[i] = -pos
+            v[i] = -speed * 0.91
+        } else {
+            y[i] = pos
+            v[i] = speed
+        }
+    }
+}
+
+// Test sphere centres against a moving sphere, keeping the penetration proxy.
+noinline fn collision(x: []f32, y: []f32, z: []f32, out: []f32, t: f32) {
+    for i in 0..N {
+        dx := x[i] - t
+        dy := y[i] - 1.5
+        dz := z[i] - 0.5
+        d := dx * dx + dy * dy + dz * dz
+        out[i] = if d < 4.0 { 4.0 - d } else { 0.0 }
+    }
+}
+
+// Transform a batch of positions by an affine matrix.
+noinline fn transform(x: []f32, y: []f32, z: []f32, a: []f32, b: []f32, c: []f32, t: f32) {
+    for i in 0..N {
+        u := x[i]
+        v := y[i]
+        w := z[i]
+        a[i] = u * 0.8 - v * 0.6 + t
+        b[i] = u * 0.48 + v * 0.64 - w * 0.6
+        c[i] = u * 0.36 + v * 0.48 + w * 0.8
+    }
+}
+
+// Two bones per batch, with a different blend weight per vertex.
+noinline fn skin(x: []f32, y: []f32, w: []f32, a: []f32, b: []f32, c: []f32, t: f32) {
+    for i in 0..N {
+        u := x[i]
+        v := y[i]
+        k := w[i]
+        ax := u * 0.8 - v * 0.6
+        ay := u * 0.6 + v * 0.8
+        bx := u * 0.6 + v * 0.8 + t
+        bz := v * 0.6 - u * 0.8
+        a[i] = ax + (bx - ax) * k
+        b[i] = ay + (1.5 - ay) * k
+        c[i] = bz * k
+    }
+}
+
+// Shade covered fragments from interpolated attributes and update the z-buffer.
+noinline fn raster(x: []f32, y: []f32, z: []f32, depth: []f32, colour: []f32, t: f32) {
+    for i in 0..N {
+        d := z[i] + (x[i] - t) * (x[i] - t)
+        old := depth[i]
+        prev := colour[i]
+        shade := y[i] * 0.25 + z[i] * 0.125
+        if d < old {
+            depth[i] = d
+            colour[i] = shade
+        } else {
+            depth[i] = old
+            colour[i] = prev
+        }
+    }
+}
+
+fn checksum(x: []f32) -> u64 {
+    h: u64
+    for i in 0..N { h += u64(cast[u32](x[i])) }
+    h
+}
+
+fn main() {
+    x := alloc[f32](N)
+    y := alloc[f32](N)
+    z := alloc[f32](N)
+    a := alloc[f32](N)
+    b := alloc[f32](N)
+    c := alloc[f32](N)
+    for i in 0..N {
+        x[i] = f32(i % 991) * 0.01
+        y[i] = f32(i % 71) * 0.05
+        z[i] = f32(i % 101) * 0.01
+        a[i] = 128.0
+        b[i] = 0.0
+    }
+    start := time_ns()
+    for j in 0..STEPS { raster(x, y, z, a, b, f32(j) * 0.04) }
+    print("raster ", time_ns() - start, " ", checksum(a) + checksum(b))
+    start = time_ns()
+    for j in 0..STEPS { collision(x, y, z, a, f32(j) * 0.04) }
+    print("collision ", time_ns() - start, " ", checksum(a))
+    start = time_ns()
+    for j in 0..STEPS { transform(x, y, z, a, b, c, f32(j) * 0.04) }
+    print("transform ", time_ns() - start, " ", checksum(a) + checksum(b) + checksum(c))
+    start = time_ns()
+    for j in 0..STEPS { skin(x, y, z, a, b, c, f32(j) * 0.04) }
+    print("skin ", time_ns() - start, " ", checksum(a) + checksum(b) + checksum(c))
+    start = time_ns()
+    for _j in 0..1000 { particles(x, y) }
+    print("particles ", time_ns() - start, " ", checksum(x) + checksum(y))
+}

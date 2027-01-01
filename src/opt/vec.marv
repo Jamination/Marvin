@@ -1,6 +1,6 @@
 // The loop vectorizer: an innermost counted loop of one block (its bounds checks already
 // hoisted by BCE, after if-conversion) that counts up by 1 and whose memory accesses are to
-// consecutive elements becomes a loop over 128-bit vectors (SSE2 on x86-64) that runs W
+// consecutive elements becomes a loop over 128-bit or 256-bit vectors that runs W
 // iterations at a time, followed by the original loop for the iterations that are left
 // (loop_remainder_begin / _end in loop.marv):
 //
@@ -10,8 +10,8 @@
 //
 // The data of the loop (its loads, its reductions and what is computed from them) is
 // vectorized; every data value has a lane size (its type's; a compare's: its operands'), and a
-// value of lane size s takes W * s / 16 vectors ("parts", part p holding iterations
-// p * 16 / s ...): W = 16 / (the smallest lane size), times 2 (two interleaved vectors) when all
+// value of lane size s takes W * s / width vectors ("parts", part p holding iterations
+// p * width / s ...): W = width / (the smallest lane size), times 2 (two interleaved vectors) when all
 // lane sizes are equal and the registers allow it. What can be data:
 //   - loads and stores at addresses that advance by the element size per iteration
 //     (loop_affine_coef); a stored value is data or loop-invariant;
@@ -145,11 +145,11 @@ priv fn vec_const_dist(f: *Func, a: i64, b: i64) -> Opt[i64] {
     return Some(ca - cb)
 }
 
-// Is the vector loop worth it? A rough count of SSE2 instructions for W iterations against
+// Is the vector loop worth it? A rough count of vector instructions for W iterations against
 // one instruction per data operation and store of the scalar loop W times: the vector loop must
 // be at most 4/5 of it. (Widening is what makes it lose: an i32 sum into an i64, sign-extended
 // on SSE2 in four instructions per two lanes, is no faster than the scalar loop.)
-priv fn vec_profitable(f: *Func, h: i64, data: *Map[i64, bool], lsz: *Map[i64, i64], sad: *Map[i64, bool], w: i64) -> bool {
+priv fn vec_profitable(f: *Func, h: i64, data: *Map[i64, bool], lsz: *Map[i64, i64], sad: *Map[i64, bool], w: i64, width: i64) -> bool {
     scalar := 0
     vector := 0
     for v0 in f.blocks[h].insts {
@@ -157,14 +157,14 @@ priv fn vec_profitable(f: *Func, h: i64, data: *Map[i64, bool], lsz: *Map[i64, i
         i := &f.insts[v]
         if i.op == Store {
             scalar += w
-            vector += w * i.ty.size() / 16
+            vector += w * i.ty.size() / width
             continue
         }
         if !data.has(v) || i.op == Phi {
             continue
         }
         scalar += w
-        np := w * lsz.get_or(v, 0) / 16
+        np := w * lsz.get_or(v, 0) / width
         if sad.has(v) {
             // psadbw and the add, once per 16 bytes (the extension costs nothing more)
             vector += if i.op == Add { 2 * np } else { 0 }
@@ -173,7 +173,7 @@ priv fn vec_profitable(f: *Func, h: i64, data: *Map[i64, bool], lsz: *Map[i64, i
         e := vec_lane_ty(f, v)
         // the instructions per part, times 2 (halves)
         c2 := match i.op {
-            Mul => if e == I32 { 12 } else { 2 }
+            Mul => if e == I32 && width == 16 { 12 } else { 2 }
             MulHiU => if e == I32 { 14 } else { 2 }
             Select => 6
             ZExt, SExt => {
@@ -288,6 +288,7 @@ struct VecAccess {
 
 // what vec_apply needs
 priv struct VPlan {
+    width: i64
     w: i64                // iterations per vector iteration
     lsz: Map[i64, i64]    // the lane size of each data value
     data: Map[i64, bool]
@@ -296,19 +297,62 @@ priv struct VPlan {
     checks: Vec[(i64, i64, i64, i64)] // run-time tests: addresses, element sizes
 }
 
+// Keep narrow/mixed lanes and reductions on the existing 128-bit path.
+// Widen a whole loop or none of it: the alias guards and tail use the same W.
+priv fn ymm_loop(f: *Func, h: i64, data: *Map[i64, bool]) -> bool {
+    for v in f.blocks[h].insts {
+        i := &f.insts[v]
+        if i.op != Store && !data.has(i64(v)) { continue }
+        e := vec_lane_ty(f, i64(v))
+        if e == F32 || e == F64 { continue }
+        if e != I32 || target_cpu < CPU_AVX2 { return false }
+        match i.op {
+            Load, Store, Add, Sub, Mul, And, Or, Xor, Select, Eq, Ne, Slt, Sle, Sgt, Sge => {}
+            _ => return false
+        }
+    }
+    return true
+}
+
+priv fn loop_vec_type(e: T, width: i64) -> T {
+    if width == 16 { return vec_for(e) }
+    return match e {
+        F32 => YF32
+        F64 => YF64
+        I32 => YI32
+        _ => panic("unsupported wide vector lane")
+    }
+}
+
+priv fn vec_note(f: *Func, h: i64, reason: str) -> bool {
+    if report_vectorization && !f.lib {
+        at: str = ""
+        for v in f.blocks[h].insts {
+            id := f.insts[v].srcloc()
+            if id <= 0 || i64(id) >= vector_module.locs.list.len { continue }
+            l := vector_module.locs.list[id]
+            if l.file >= 0 && i64(l.file) < len(vector_files) {
+                at = fmt(vector_files[l.file], ":", l.line, " ")
+                break
+            }
+        }
+        eput(fmt("[vector] ", at, f.name, " b", h, ": ", reason, "\n"))
+    }
+    return false
+}
+
 // vectorizes loop li if it qualifies; true if it did
 priv fn vec_try(f: *Func, cfg: *Cfg, loops: *Loops, li: i64, in_loop: []bool, def_block: []i32) -> bool {
+    h := loops.loops[li].header
     cl := match loop_counted(f, cfg, loops, li, in_loop, def_block) {
         Some(c) => c
-        None => return false
+        None => return vec_note(f, h, "not a counted loop")
     }
-    if f.insts[cl.cond].aux & (LOOP_NO_VEC | LOOP_NO_UNROLL) != 0 || cl.step != 1 || !loop_trip_known(&cl) {
-        return false
-    }
-    if cl.blocks.len != 1 || !loop_single_exit(f, &cl, in_loop) || loop_has_call(f, &cl) || loop_size(f, &cl) > VEC_MAX_SIZE {
-        return false
-    }
-    h := cl.header
+    if f.insts[cl.cond].aux & (LOOP_NO_VEC | LOOP_NO_UNROLL) != 0 { return false }
+    if cl.step != 1 || !loop_trip_known(&cl) { return vec_note(f, h, "requires unit stride and a known trip count") }
+    if loop_has_call(f, &cl) { return vec_note(f, h, "contains a call") }
+    if cl.blocks.len != 1 || !loop_single_exit(f, &cl, in_loop) { return vec_note(f, h, "control flow or bounds checks remain") }
+    if loop_size(f, &cl) > VEC_MAX_SIZE { return vec_note(f, h, "loop exceeds instruction limit") }
     outside := loop_used_outside(f, in_loop, def_block)
     // the header phis: the counter and reductions
     reds := vec[Reduction]()
@@ -323,12 +367,12 @@ priv fn vec_try(f: *Func, cfg: *Cfg, loops: *Loops, li: i64, in_loop: []bool, de
         match loop_reduction(f, &cl, i64(v), in_loop, def_block, outside.items()) {
             Some(r) => {
                 if r.kind == RED_MUL {
-                    return false
+                    return vec_note(f, h, "unsupported multiply reduction")
                 }
                 reds.push(r)
                 data.set(i64(v), true)
             }
-            None => return false
+            None => return vec_note(f, h, "loop-carried dependence or ordered reduction")
         }
     }
     // the data: loads, reductions and what depends on them
@@ -386,14 +430,14 @@ priv fn vec_try(f: *Func, cfg: *Cfg, loops: *Loops, li: i64, in_loop: []bool, de
             val := i.args[1]
             s = i.ty.size()
             if data.has(addr) || !data.has(val) && !loop_invariant(val, in_loop, def_block) {
-                return false
+                return vec_note(f, h, "data-dependent store")
             }
             if !i.ty.is_int() && i.ty != F32 && i.ty != F64 || data.has(val) && lsz.get_or(val, 0) != s {
-                return false
+                return vec_note(f, h, "unsupported store type")
             }
             match loop_affine_coef(f, &cl, addr, in_loop, def_block) {
                 Some(c) if c == s => {}
-                _ => return false
+                _ => return vec_note(f, h, "non-contiguous store")
             }
             accs.push(VecAccess{v: vi, addr: addr, size: s, store: true})
         } else if data.has(vi) {
@@ -403,24 +447,24 @@ priv fn vec_try(f: *Func, cfg: *Cfg, loops: *Loops, li: i64, in_loop: []bool, de
             } else {
                 s = vec_lane_ty(f, vi).size()
                 if i.op != Phi && !vec_op_ok(f, vi, &data, in_loop, def_block) {
-                    return false
+                    return vec_note(f, h, "unsupported operation or operand")
                 }
             }
             if i.op == Load {
                 addr := i.args[0]
                 if data.has(addr) {
-                    return false
+                    return vec_note(f, h, "data-dependent load")
                 }
                 match loop_affine_coef(f, &cl, addr, in_loop, def_block) {
                     Some(c) if c == s => {}
-                    _ => return false
+                    _ => return vec_note(f, h, "non-contiguous load")
                 }
                 accs.push(VecAccess{v: vi, addr: addr, size: s, store: false})
             }
             lsz.set(vi, s)
         } else {
             if i.op != Phi && !i.op.is_pure() {
-                return false
+                return vec_note(f, h, "side effects in loop")
             }
             continue
         }
@@ -428,7 +472,7 @@ priv fn vec_try(f: *Func, cfg: *Cfg, loops: *Loops, li: i64, in_loop: []bool, de
         smax = max(smax, s)
     }
     if smax == 0 {
-        return false
+        return vec_note(f, h, "no vector data")
     }
     // a data value used by a scalar instruction (an address from loaded data) or by the branch
     for v in f.blocks[h].insts {
@@ -438,13 +482,13 @@ priv fn vec_try(f: *Func, cfg: *Cfg, loops: *Loops, li: i64, in_loop: []bool, de
         }
         for k, a in i.args {
             if data.has(a) && !(i.op == Store && k == 1) {
-                return false
+                return vec_note(f, h, "vector data feeds scalar code")
             }
         }
     }
     for x in term_args(&f.blocks[h].term) {
         if data.has(x) {
-            return false
+            return vec_note(f, h, "data-dependent branch")
         }
     }
     // values used after the loop: the reductions' results and the counter's next value
@@ -456,7 +500,7 @@ priv fn vec_try(f: *Func, cfg: *Cfg, loops: *Loops, li: i64, in_loop: []bool, de
             }
         }
         if !ok {
-            return false
+            return vec_note(f, h, "value escapes loop")
         }
     }
     // interleave two vectors when all lanes have one size and the registers allow it: the
@@ -473,24 +517,30 @@ priv fn vec_try(f: *Func, cfg: *Cfg, loops: *Loops, li: i64, in_loop: []bool, de
         }
     }
     u := if smin == smax && 2 * (reds.len + 4) + ninv.len <= 16 && ndata <= 24 { 2 } else { 1 }
-    w := u * 16 / smin
-    if w * smax / 16 > VEC_MAX_PARTS {
-        return false
+    width := 16
+    if target_cpu >= CPU_AVX && target_arch == ArchX86_64 && smin == smax && reds.len == 0 && ymm_loop(f, h, &data) {
+        width = 32
+        u = 1
     }
-    if !vec_profitable(f, h, &data, &lsz, &sad, w) {
-        return false
-    }
+    w := u * width / smin
     match loop_const_trip(f, &cl) {
         Some(t) => {
-            if t < 2 * w && u == 2 {
+            if t < 2 * w && (u == 2 || width == 32) {
+                width = 16
                 u = 1
                 w = 16 / smin
             }
             if t < 2 * w {
-                return false
+                return vec_note(f, h, "trip count too small")
             }
         }
         None => {}
+    }
+    if w * smax / width > VEC_MAX_PARTS {
+        return vec_note(f, h, "too many vector parts")
+    }
+    if !vec_profitable(f, h, &data, &lsz, &sad, w, width) {
+        return vec_note(f, h, "cost exceeds scalar loop")
     }
     // the memory dependences
     esc := vec[bool]()
@@ -507,7 +557,7 @@ priv fn vec_try(f: *Func, cfg: *Cfg, loops: *Loops, li: i64, in_loop: []bool, de
                     Some(d) => {
                         span := w * a.size
                         if d != 0 && d > -span && d < span {
-                            return false
+                            return vec_note(f, h, "overlapping memory across iterations")
                         }
                         continue
                     }
@@ -534,14 +584,16 @@ priv fn vec_try(f: *Func, cfg: *Cfg, loops: *Loops, li: i64, in_loop: []bool, de
         }
     }
     if checks.len > VEC_MAX_CHECKS {
-        return false
+        return vec_note(f, h, "too many runtime alias checks")
     }
-    plan := VPlan{w: w, lsz: lsz, data: data, sad: sad, reds: reds, checks: checks}
+    if report_vectorization { vec_note(f, h, fmt("vectorized ", width * 8, " bits, ", w, " iterations, ", checks.len, " alias guards")) }
+    plan := VPlan{width: width, w: w, lsz: lsz, data: data, sad: sad, reds: reds, checks: checks}
     vec_apply(f, &cl, &plan, &outside, in_loop, def_block)
     return true
 }
 
 priv struct VB {
+    width: i64
     list: Vec[i32] // the new instructions of the header
     vm: IMap       // vk(value, part) -> its vector
     splats: IMap   // invariant scalar -> its splat (-2 - x: a masked shift count)
@@ -576,7 +628,7 @@ priv fn vb_splat(f: *Func, b: *VB, x: i64) -> i64 {
     if s >= 0 {
         return s
     }
-    s = f.push(b.pre, VSplat, vec_for(f.insts[x].ty), vec_one(x), 0)
+    s = f.push(b.pre, VSplat, loop_vec_type(f.insts[x].ty, b.width), vec_one(x), 0)
     b.splats.iset(x, s)
     return s
 }
@@ -670,7 +722,7 @@ priv fn vec_apply(f: *Func, cl: *CLoop, plan: *VPlan, outside: *Vec[i64], in_loo
         }
         f.blocks[chk].term = Br(ok, h, rem.rpre)
     }
-    b := VB{list: vec[i32](), vm: imap_new(8 * orig.len), splats: imap_new(8), negs: imap_new(8), pre: pre, w: w}
+    b := VB{width: plan.width, list: vec[i32](), vm: imap_new(8 * orig.len), splats: imap_new(8), negs: imap_new(8), pre: pre, w: w}
     // the phis: the counter, then the vector partial results of the reductions
     b.list.push(i32(cl.iv))
     acc_init := vec[i64]()
@@ -702,10 +754,10 @@ priv fn vec_apply(f: *Func, cl: *CLoop, plan: *VPlan, outside: *Vec[i64], in_loo
             addr := f.insts[v].args[0]
             val := f.insts[v].args[1]
             aux := f.insts[v].aux
-            st := vec_for(f.insts[v].ty)
-            np := w * f.insts[v].ty.size() / 16
+            st := loop_vec_type(f.insts[v].ty, b.width)
+            np := w * f.insts[v].ty.size() / b.width
             for p in 0..np {
-                a := if p == 0 { addr } else { vb_add(f, &b, Add, I64, vec_two(addr, vb_const(f, &b, I64, 16 * p)), 0, v) }
+                a := if p == 0 { addr } else { vb_add(f, &b, Add, I64, vec_two(addr, vb_const(f, &b, I64, b.width * p)), 0, v) }
                 x := vb_opnd(f, &b, val, p)
                 s := vb_add(f, &b, Store, st, vec_two(a, x), 0, v)
                 f.im(s).aux = aux
@@ -723,7 +775,7 @@ priv fn vec_apply(f: *Func, cl: *CLoop, plan: *VPlan, outside: *Vec[i64], in_loo
             }
             continue
         }
-        np := w * plan.lsz.get_or(v, 0) / 16
+        np := w * plan.lsz.get_or(v, 0) / b.width
         for p in 0..np {
             vec_inst(f, &b, plan, v, p)
         }
@@ -824,12 +876,12 @@ priv fn vec_sad_add(f: *Func, b: *VB, plan: *VPlan, v: i64) {
 priv fn vec_inst(f: *Func, b: *VB, plan: *VPlan, v: i64, p: i64) {
     src := f.insts[v]
     e := vec_lane_ty(f, v)
-    vt := vec_for(e)
+    vt := loop_vec_type(e, b.width)
     r := NOV
     match src.op {
         Load => {
             addr := src.args[0]
-            a := if p == 0 { addr } else { vb_add(f, b, Add, I64, vec_two(addr, vb_const(f, b, I64, 16 * p)), 0, v) }
+            a := if p == 0 { addr } else { vb_add(f, b, Add, I64, vec_two(addr, vb_const(f, b, I64, b.width * p)), 0, v) }
             r = vb_add(f, b, Load, vt, vec_one(a), 0, v)
             f.im(r).aux = src.aux
         }
@@ -851,6 +903,15 @@ priv fn vec_inst(f: *Func, b: *VB, plan: *VPlan, v: i64, p: i64) {
             x := vb_opnd(f, b, src.args[0], p)
             y := vb_opnd(f, b, src.args[1], p)
             r = vb_op(f, b, vt, vec_two(x, y), kind, v)
+        }
+        FNeg, FAbs if b.width == 32 => {
+            // Broadcast the sign mask once in the preheader.
+            neg := src.op == FNeg
+            sign := if e == F64 { i64(0x8000_0000_0000_0000) } else { 0x8000_0000 }
+            bits := if neg { sign } else { sign - 1 }
+            mask := vb_splat(f, b, f.push(b.pre, FConst, e, vec[i64](), bits))
+            x := vb_opnd(f, b, src.args[0], p)
+            r = vb_op(f, b, vt, vec_two(x, mask), if neg { VK_XOR } else { VK_AND }, v)
         }
         FSqrt, FNeg, FAbs => {
             kind := match src.op {

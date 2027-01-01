@@ -55,6 +55,7 @@ inline fn ra_decode(mf: *MFunc, i: *MInst, du: []i64, p: i64) -> i64 {
 }
 
 inline fn ra_call_clobber(mf: *MFunc) -> []i64 {
+    if mf.ymm { return CALL_CLOBBER[..] }
     return call_clobber()
 }
 
@@ -91,11 +92,13 @@ inline fn ra_new_vreg(mf: *MFunc, cls: u8) -> i64 {
 }
 
 inline fn ra_spill_slot(mf: *MFunc, v: i64) -> i64 {
+    if mf.ymm && mf.class(v) == 1 { return mf.new_slot(32, 16) }
     return if mf.wide_xmm && mf.class(v) == 1 { mf.new_slot(16, 16) } else { mf.new_slot(8, 8) }
 }
 
 // the size of a spill load or store of class cls
 priv fn spill_size(mf: *MFunc, cls: u8) -> u8 {
+    if mf.ymm && cls == 1 { return 32 }
     return if cls == 1 && mf.wide_xmm { 16 } else { 8 }
 }
 
@@ -304,7 +307,7 @@ fn ra_spill_forward(mf: *MFunc, order: []i64, first_spill: i64) {
                     ra_st_drop_reg(&st, du[j])
                 }
                 if h & (DU_CALL << 16) != 0 {
-                    for r in call_clobber() {
+                    for r in ra_call_clobber(mf) {
                         ra_st_drop_reg(&st, r)
                     }
                 }

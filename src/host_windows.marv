@@ -174,3 +174,10 @@ fn project_regular(path: str) -> bool {
     attrs := GetFileAttributesW(__win_wide(path))
     return attrs != 0xffffffff && attrs & 0x440 == 0
 }
+
+priv extern "kernel32.dll" fn IsProcessorFeaturePresent(feature: u32) -> i32
+fn host_simd_level() -> i64 {
+    if IsProcessorFeaturePresent(40) != 0 { return CPU_AVX2 }
+    if IsProcessorFeaturePresent(39) != 0 { return CPU_AVX }
+    return CPU_GENERIC
+}

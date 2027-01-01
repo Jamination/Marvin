@@ -169,6 +169,7 @@ between the two versions, then rebuild and run the project's tests with the new 
 
 ## Documentation
 
+- [Designing Marvin](docs/PHILOSOPHY.md) explains the game-first design and trade-offs.
 - [Language reference](docs/LANGUAGE.md): everything needed to write programs, about 900 lines
 - [The memory model and its trade-offs](docs/MEMORY.md): what arenas buy and cost, what is checked
 - [Defined behaviour](docs/SEMANTICS.md): overflow, division, shifts, evaluation order, conversions
@@ -203,6 +204,10 @@ between the two versions, then rebuild and run the project's tests with the new 
 - `examples/wayland_window.marv`, `win32_input.marv`, `audio_tone.marv`: a Wayland window, input events, a melody on the sound device
 
 ## Performance
+
+For CPU-heavy game loops, try `marvin build game.marv --cpu native --report-vectorization`.
+Use the default `generic` target for portable builds. See the [CPU targeting guide](docs/CPU.md)
+and [game benchmarks](bench/game/README.md).
 
 The same algorithms and sizes in Marvin, C, C++ and Rust; all must print identical output. Marvin runs
 with bounds and division checks enabled, Rust with its bounds checks. Each column is Marvin's time

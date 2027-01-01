@@ -254,6 +254,7 @@ struct MFunc {
     // the prologue saves every callee-saved register (a function using `__ra_addr()`: a stack
     // walk starting there finds the values of its caller's registers in its frame)
     save_all: bool
+    ymm: bool // YMM values require full-width spills and volatile upper halves
     wide_xmm: bool // some xmm value is a vector: spill slots hold 16 bytes
     xuses: Vec[i64] // the fixed registers read by calls, `ret` and `syscall` (see MInst)
     dvars: Vec[i64] // -g: pairs (variable, frame slot) (src/debug.marv)
@@ -595,7 +596,7 @@ priv fn reg_name(r: i64, sz: u8) -> str {
         return fmt("v", r - VREG0)
     }
     if r >= 16 {
-        return fmt("xmm", r - 16)
+        return fmt(if sz == 32 { "ymm" } else { "xmm" }, r - 16)
     }
     match sz {
         1 => N8[r]
@@ -659,9 +660,14 @@ fn mir_print_mfunc(f: *MFunc) -> str {
                 }
                 _ => {}
             }
-            line = fmt(line, i.sz, " ")
+            if i.sz == 32 {
+                line = if i.op == MovSd { "    vmovups " } else { fmt("    vex256(", i.tgt, ") ") }
+            } else {
+                line = fmt(line, i.sz, " ")
+            }
             a := opnd_str(i.a, i.sz)
             bsz: u8 = match i.op {
+                Ssew if i.sz == 32 && (i.tgt == 0x518 || i.tgt == 0x519 || i.tgt == 0x558) => 16
                 Shl, Shr, Sar, Rol, Ror => 1
                 _ => i.sz
             }

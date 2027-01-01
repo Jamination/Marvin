@@ -388,6 +388,7 @@ priv fn fsz_mem(t: T) -> u8 {
     match t {
         F32 => 4
         F64, V2 => 8
+        YF32, YF64, YI32 => 32
         _ => 16
     }
 }
@@ -2111,6 +2112,7 @@ priv fn ext32(self: *Sel, v: i64, signed: bool) -> i64 {
 priv fn inst(self: *Sel, v: i64) {
     i := &self.f.insts[v]
     ty := i.ty
+    if ty == YF32 || ty == YF64 || ty == YI32 { self.mf.ymm = true }
     match i.op {
         Add => {
             cv, fused := self.carry_of.get(v)
@@ -2472,7 +2474,7 @@ priv fn inst(self: *Sel, v: i64) {
             m := self.addr(i.args[0])
             match ty {
                 // (movups: vector accesses need not be aligned)
-                F64, F32, V2, V4, VI8, VI16, VI32, VI64, VF64 => self.e(MovSd, fsz_mem(ty), R(d), M(m))
+                F64, F32, V2, V4, VI8, VI16, VI32, VI64, VF64, YF32, YF64, YI32 => self.e(MovSd, fsz_mem(ty), R(d), M(m))
                 V3 => {
                     // x, y as one 8-byte load; z joins as the upper half
                     t := new_vreg(&self.mf, 1)
@@ -2562,6 +2564,7 @@ priv fn inst(self: *Sel, v: i64) {
             self.e(Zero, 8, R(d), Opnd.None)
             self.e(Cvtf, fsz(ty), R(d), s)
         }
+        VSplat if ty.size() == 32 => self.ymm_splat(v)
         VSplat if ty.vec_elem() != F32 => self.vsplat(v)
         VSplat => {
             d := self.vr(v)
@@ -2569,6 +2572,7 @@ priv fn inst(self: *Sel, v: i64) {
             self.e(MovSd, 8, R(d), R(s))
             self.shufps(d, d, 0)
         }
+        VBin if ty.size() == 32 => self.ymm_bin(v)
         VBin => self.vbin(v)
         VBuild => {
             d := self.vr(v)
@@ -3584,4 +3588,77 @@ priv fn dbg_tag(self: *Sel, v: i64, from: i64) {
             k -= 1
         }
     }
+}
+
+// Keep the allocator's two-address contract for arithmetic, reserving vvvv for Ssew.
+priv fn ymm(self: *Sel, op: MOp, code: i64, d: i64, b: Opnd) {
+    mi := minst_new(op, 32, R(d), b)
+    mi.tgt = i32(code)
+    self.out.push(mi)
+}
+
+priv fn ymm_splat(self: *Sel, v: i64) {
+    i := &self.f.insts[v]
+    a := i.args[0]
+    ai := &self.f.insts[a]
+    d := self.vr(v)
+    code := if i.ty == YF64 { 0x519 } else { 0x518 }
+    if ai.op == Const || ai.op == FConst {
+        self.ymm(Ssew, code, d, M(self.fconst(splat_bits(i.ty.vec_elem(), u64(ai.k)))))
+        return
+    }
+    s := self.reg(a)
+    if i.ty == YI32 {
+        self.e(MovqToX, 4, R(d), R(s))
+        self.ymm(Ssew, 0x558, d, R(d))
+    } else if target_cpu >= CPU_AVX2 {
+        self.ymm(Ssew, code, d, R(s))
+    } else {
+        // AVX1 can only broadcast memory. Duplicate the low half explicitly.
+        self.e(MovSd, 8, R(d), R(s))
+        if i.ty == YF64 { self.sse(Sse, 0x14, 0x66, d, R(d)) } else { self.shufps(d, d, 0) }
+        self.ymm(Sse, 0x906 | SSE_IMM, d, R(d))
+    }
+}
+
+priv fn ymm_bin(self: *Sel, v: i64) {
+    i := &self.f.insts[v]
+    kind := i.k & 255
+    d := self.vr(v)
+    a := self.reg(i.args[0])
+    fp := if i.ty == YF64 { 0x100 } else { 0 }
+    if kind == VK_SEL {
+        yes := self.reg(i.args[1])
+        no := self.reg(i.args[2])
+        self.e(MovSd, 32, R(d), R(yes))
+        self.ymm(Sse, 0x57, d, R(no))
+        self.ymm(Sse, 0x54, d, R(a))
+        self.ymm(Sse, 0x57, d, R(no))
+        return
+    }
+    if kind == VK_FSQRT {
+        self.ymm(Ssew, 0x51 | fp, d, R(a))
+        return
+    }
+    self.e(MovSd, 32, R(d), R(a))
+    code := match kind {
+        VK_AND => 0x54
+        VK_OR => 0x56
+        VK_XOR => 0x57
+        VK_ANDN => 0x55
+        VK_CEQ => 0x176
+        VK_CGT => 0x166
+        VK_ADD if i.ty == YI32 => 0x1fe
+        VK_SUB if i.ty == YI32 => 0x1fa
+        VK_MUL if i.ty == YI32 => 0x540
+        VK_ADD => fp | 0x58
+        VK_SUB => fp | 0x5c
+        VK_MUL => fp | 0x59
+        VK_FDIV => fp | 0x5e
+        VK_FMIN => fp | 0x5d
+        VK_FMAX => fp | 0x5f
+        VK_FCMP => fp | 0xc2 | SSE_IMM | ((i.k >> 8) << 16)
+        _ => panic("unsupported AVX vector operation")
+    }
+    self.ymm(Sse, code, d, R(self.reg(i.args[1])))
 }

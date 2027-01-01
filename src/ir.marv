@@ -21,6 +21,8 @@ enum T {
     VI32,
     VI64,
     VF64,
+    // Internal x86 YMM values, never part of the source ABI.
+    YF32, YF64, YI32,
 }
 
 fn size(self: T) -> i64 {
@@ -32,6 +34,7 @@ fn size(self: T) -> i64 {
         I64, F64, V2 => 8
         V3 => 12
         V4, VI8, VI16, VI32, VI64, VF64 => 16
+        YF32, YF64, YI32 => 32
     }
 }
 
@@ -50,7 +53,7 @@ fn is_fp(self: T) -> bool {
 
 fn is_vec(self: T) -> bool {
     match self {
-        V2, V3, V4, VI8, VI16, VI32, VI64, VF64 => return true
+        V2, V3, V4, VI8, VI16, VI32, VI64, VF64, YF32, YF64, YI32 => return true
         _ => return false
     }
 }
@@ -60,9 +63,9 @@ fn vec_elem(self: T) -> T {
     match self {
         VI8 => I8
         VI16 => I16
-        VI32 => I32
+        VI32, YI32 => I32
         VI64 => I64
-        VF64 => F64
+        VF64, YF64 => F64
         _ => F32
     }
 }
@@ -96,6 +99,9 @@ priv fn name(self: T) -> str {
         VI32 => "v4i32"
         VI64 => "v2i64"
         VF64 => "v2f64"
+        YF32 => "v8f32"
+        YF64 => "v4f64"
+        YI32 => "v8i32"
     }
 }
 
