@@ -200,6 +200,7 @@ struct Pool[T] { items: []T, gens: []u32, free: []u32, len: i64, used: i64, nfre
 
 // a pool with room for exactly `cap` objects; allocates once, insert() never allocates
 fn pool_new[T](cap: i64) -> Pool[T] {
+    assert cap >= 0 && cap <= 0x100000000, "pool capacity exceeds handle range"
     return Pool[T]{items: alloc[T](cap), gens: alloc[u32](cap), free: alloc[u32](cap)}
 }
 
@@ -211,31 +212,37 @@ fn pool_growable[T](cap: i64) -> Pool[T] {
     return p
 }
 
-// doubles the storage; only called when the free list is empty, so `free` starts afresh
-fn __pool_grow[T](p: *Pool[T]) {
-    cap := max(len(p.items) * 2, 8)
+// Reserve slot storage before a hot loop. Growth preserves handles and the free
+// list, but invalidates pointers into the old item array.
+fn reserve[T](p: *Pool[T], n: i64) {
+    assert n >= 0 && n <= 0x100000000, "pool capacity exceeds handle range"
+    if n <= len(p.items) { return }
+    assert p.growable, "cannot grow a fixed pool"
+    cap := min(0x100000000, max(n, 2 * len(p.items)))
     items := alloc[T](cap)
     gens := alloc[u32](cap)
+    free := alloc[u32](cap)
     copy(items, p.items)
     copy(gens, p.gens)
+    copy(free, p.free[..p.nfree])
     p.items = items
     p.gens = gens
-    p.free = alloc[u32](cap)
+    p.free = free
 }
 
-// stores v and returns its handle; the zero Handle if a fixed-capacity pool is full
-fn insert[T](p: *Pool[T], v: T) -> Handle {
+// Retire a slot at the last even generation. Wrapping would revive old handles.
+priv const POOL_RETIRED: u32 = 0xfffffffe
+
+// Never allocates, including on a growable pool. Returns Handle{} when full.
+fn try_insert[T](p: *Pool[T], v: T) -> Handle {
     i: i64
     if p.nfree > 0 {
         p.nfree -= 1
         i = i64(p.free[p.nfree])
     } else {
-        if p.used == len(p.items) {
-            if !p.growable {
-                return Handle{}
-            }
-            __pool_grow(p)
-        }
+        // clear() restarts the high-water mark but never resets generations.
+        while p.used < len(p.items) && p.gens[p.used] == POOL_RETIRED { p.used += 1 }
+        if p.used == len(p.items) { return Handle{} }
         i = p.used
         p.used += 1
     }
@@ -244,6 +251,14 @@ fn insert[T](p: *Pool[T], v: T) -> Handle {
     p.items[i] = v
     p.len += 1
     return Handle{u32(i), p.gens[i]}
+}
+
+// Growth is allowed only for a pool made with pool_growable.
+fn insert[T](p: *Pool[T], v: T) -> Handle {
+    h := p.try_insert(v)
+    if h.gen != 0 || !p.growable || len(p.items) == 0x100000000 { return h }
+    p.reserve(max(8, len(p.items) + 1))
+    return p.try_insert(v)
 }
 
 // true if h names an object that is still in the pool
@@ -265,8 +280,10 @@ fn remove[T](p: *Pool[T], h: Handle) -> bool {
         return false
     }
     p.gens[i64(h.idx)] += 1
-    p.free[p.nfree] = h.idx
-    p.nfree += 1
+    if p.gens[i64(h.idx)] != POOL_RETIRED {
+        p.free[p.nfree] = h.idx
+        p.nfree += 1
+    }
     p.len -= 1
     return true
 }

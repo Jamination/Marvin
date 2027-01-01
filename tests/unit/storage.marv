@@ -1,0 +1,63 @@
+use std.storage
+use std.property
+
+// The two stores receive identical operations. Compare each against a flat log
+// of all issued handles, including removed ones. No assumptions about row order.
+test "storage preserves live objects and rejects stale references" {
+    property("storage churn", fn(c: *PropertyCase) -> bool {
+        page_size := c.integer(1, 9)
+        actors := stable_pool[i64](page_size)
+        rows := soa_new(c.integer(0, 6))
+        ids := rows.column[i64]()
+        weights := rows.column[f32]()
+        ops := c.integers(80, 0, 15)
+        objects := vec[Handle]()
+        particles := vec[Handle]()
+        addresses := vec[*i64]()
+        alive := vec[bool]()
+        count_live := 0
+        for op in ops {
+            if op < 7 || count_live == 0 {
+                value := objects.len + 1
+                a := actors.insert(value)
+                h := rows.insert()
+                if a.gen == 0 || h.gen == 0 || *ids.get(h) != 0 || *weights.get(h) != 0.0 { return false }
+                objects.push(a)
+                addresses.push(actors.get(a))
+                particles.push(h)
+                alive.push(true)
+                *ids.get(h) = value
+                *weights.get(h) = f32(value) * 0.25
+                count_live += 1
+            } else if op == 15 {
+                actors.clear()
+                rows.clear()
+                fill(alive.items(), false)
+                count_live = 0
+            } else if op == 14 {
+                actors.reserve(actors.count() + 5)
+                rows.reserve(rows.count() + 5)
+            } else {
+                i := c.integer(0, objects.len - 1)
+                if actors.remove(objects[i]) != alive[i] || rows.remove(particles[i]) != alive[i] { return false }
+                if alive[i] { count_live -= 1 }
+                alive[i] = false
+            }
+            if actors.count() != count_live || rows.count() != count_live { return false }
+            for i in 0..objects.len {
+                p := actors.get(objects[i])
+                h := particles[i]
+                if alive[i] {
+                    if p != addresses[i] || *p != i + 1 { return false }
+                    j := rows.index_of(h)
+                    if j < 0 || rows.handles()[j] != h { return false }
+                    if ids.items()[j] != i + 1 || weights.items()[j] != f32(i + 1) * 0.25 { return false }
+                } else if p != nil || ids.get(h) != nil { return false }
+            }
+            for h in actors.handles() {
+                if !actors.is_valid(h) || objects[*actors.get(h) - 1] != h { return false }
+            }
+        }
+        return true
+    })
+}

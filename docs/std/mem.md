@@ -162,12 +162,22 @@ free list, objects never move, and each object is named by a `Handle`.
 | `pool_new[T](cap: i64) -> Pool[T]` | A pool with room for exactly `cap` objects. Allocates once; no later operation allocates. |
 | `pool_growable[T](cap: i64) -> Pool[T]` | A pool that doubles its storage when full. Growing allocates and moves the objects (handles stay valid, pointers do not), and the old storage stays in the arena. |
 | `insert[T](p: *Pool[T], v: T) -> Handle` | Stores `v` and returns its handle; the zero `Handle` if a fixed-capacity pool is full. |
+| `try_insert[T](p: *Pool[T], v: T) -> Handle` | Insert without allocation even in a growable pool. Returns the zero handle when full. |
+| `reserve[T](p: *Pool[T], n: i64)` | Preallocate at least n slots on a growable pool, preserving handles and free slots. Growth invalidates pointers. A fixed pool cannot grow. |
 | `get[T](p: *Pool[T], h: Handle) -> *T` | The object, or `nil` if `h` is stale (the object was removed) or zero. |
 | `is_valid[T](p: *Pool[T], h: Handle) -> bool` | True if `h` names an object that is still in the pool. |
 | `remove[T](p: *Pool[T], h: Handle) -> bool` | Removes the object; `false` if the handle was stale. |
 | `is_live[T](p: *Pool[T], i: i64) -> bool` | True if slot `i` (`0 <= i < p.used`) holds an object. |
 | `handle_at[T](p: *Pool[T], i: i64) -> Handle` | The handle of the object in slot `i`. |
 | `clear[T](p: *Pool[T])` | Removes every object; all handles become stale, the capacity is kept. |
+
+A handle belongs to its originating pool. Handles from different pools can have
+identical bits. To prevent generation wraparound from reviving a stale handle,
+a slot retires after generation `0xfffffffd`. Even `clear()` leaves retired slots
+unavailable. The slot index limits physical capacity to 2^32 entries.
+
+For growable storage that keeps pointers valid or for packed arrays sharing
+one handle per row, see [std.storage](storage.md).
 
 **Why handles instead of pointers.** A pointer to a removed object silently points at whatever
 is stored there next. A handle carries the slot's generation at the time of `insert`; the

@@ -97,6 +97,12 @@ t := g.ents.get(g.target)
 if t != nil { aim_at(t.pos) }
 ```
 
+For a growable pool where live objects must keep their addresses, use
+`stable_pool[T](page_size)`. For tight loops that read a few fields from many
+objects, `soa_new(cap)` puts those fields in separate typed arrays. Both are
+optional [std.storage](std/storage.md) containers. Reserve capacity before
+the frame loop and use `try_insert` to keep a fixed allocation budget.
+
 Short-lived things that nothing refers to by handle (shots, particles, floating texts) can live
 in a plain `Vec`. Remove the dead ones once per step with `retain`, not with `remove` inside a
 loop over the indices (that skips the element after each removed one and moves the rest every

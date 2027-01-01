@@ -139,6 +139,7 @@ priv const STD_MODULES = [_](str, str){
     ("property", embed("../std/property.marv")),
     ("time", embed("../std/time.marv")),
     ("mem", embed("../std/mem.marv")),
+    ("storage", embed("../std/storage.marv")),
     ("libc", embed("../std/libc.marv")),
     ("asset", embed("../std/asset.marv")),
     ("os", embed("../std/os.marv")),

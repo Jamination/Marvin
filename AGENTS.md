@@ -12,6 +12,10 @@ external dependencies by default. Use SDL3 when the user requests it or when nat
 support would require disproportionate development effort. Respect the project's
 existing backend choices.
 
+For stable addresses across growth or packed field arrays, see
+[std.storage](docs/std/storage.md). The existing core `Pool[T]` remains useful
+for fixed-size collections.
+
 For custom game data formats, see [std.text](docs/std/text.md) and the [marker loader](examples/markers/main.marv).
 
 ## Fast Agent Workflow

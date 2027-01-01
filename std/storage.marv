@@ -1,0 +1,191 @@
+// Two optional layouts using std.mem's eight-byte, pool-local Handle.
+// Both keep a packed list of live handles for iteration without scanning holes.
+priv struct RowIndex {
+    slots: Pool[u32]
+    live: Vec[Handle]
+}
+
+priv fn row_index(cap: i64) -> RowIndex {
+    r := RowIndex{slots: pool_growable[u32](cap)}
+    r.live.reserve(cap)
+    return r
+}
+
+priv fn reserve_rows(r: *RowIndex, n: i64) {
+    r.slots.reserve(n)
+    r.live.reserve(len(r.slots.items))
+}
+
+priv fn claim(r: *RowIndex) -> Handle {
+    h := r.slots.try_insert(u32(r.live.len))
+    if h.gen != 0 { r.live.push(h) }
+    return h
+}
+
+priv fn row_of(r: *RowIndex, h: Handle) -> i64 {
+    i := r.slots.get(h)
+    return if i == nil { -1 } else { i64(*i) }
+}
+
+// Return the hole filled by the former last row, or -1 for an invalid handle.
+priv fn erase_row(r: *RowIndex, h: Handle) -> i64 {
+    i := row_of(r, h)
+    if i < 0 { return -1 }
+    r.slots.remove(h)
+    r.live.swap_remove(i)
+    if i < r.live.len {
+        moved := r.live[i]
+        r.slots.items[i64(moved.idx)] = u32(i)
+    }
+    return i
+}
+
+priv fn clear_rows(r: *RowIndex) {
+    // Empty only live slots. Never scan an old high-water mark.
+    while r.live.len > 0 { r.slots.remove(r.live.pop()) }
+}
+
+// Pages never move. A pointer survives growth and removal of other objects.
+struct StablePool[T] {
+    page_size: i64
+    pages: Vec[[]T]
+    index: RowIndex
+}
+
+// Allocate storage on first insert or explicit reserve. page_size counts objects.
+fn stable_pool[T](page_size: i64) -> StablePool[T] {
+    assert page_size > 0 && page_size <= 0x100000000, "invalid stable pool page size"
+    return StablePool[T]{page_size: page_size, index: row_index(0)}
+}
+
+fn count[T](p: *StablePool[T]) -> i64 { p.index.live.len }
+fn capacity[T](p: *StablePool[T]) -> i64 { min(0x100000000, p.pages.len * p.page_size) }
+fn handles[T](p: *StablePool[T]) -> []Handle { p.index.live.items() }
+fn is_valid[T](p: *StablePool[T], h: Handle) -> bool { p.index.slots.is_valid(h) }
+
+fn reserve[T](p: *StablePool[T], n: i64) {
+    assert n >= 0 && n <= 0x100000000, "invalid stable pool capacity"
+    if n <= p.capacity() { return }
+    page_count := (n + p.page_size - 1) / p.page_size
+    reserve_rows(&p.index, min(0x100000000, page_count * p.page_size))
+    p.pages.reserve(page_count)
+    while p.pages.len < page_count {
+        p.pages.push(alloc[T](p.page_size))
+    }
+}
+
+priv fn slot_ptr[T](p: *StablePool[T], h: Handle) -> *T {
+    i := i64(h.idx)
+    return &p.pages[i / p.page_size][i % p.page_size]
+}
+
+fn get[T](p: *StablePool[T], h: Handle) -> *T {
+    if !p.is_valid(h) { return nil }
+    return slot_ptr(p, h)
+}
+
+fn try_insert[T](p: *StablePool[T], value: T) -> Handle {
+    // The handle index doubles, but object pages are committed one at a time.
+    if p.index.slots.nfree == 0 && p.index.slots.used >= p.capacity() { return Handle{} }
+    h := claim(&p.index)
+    if h.gen != 0 { *slot_ptr(p, h) = value }
+    return h
+}
+
+fn insert[T](p: *StablePool[T], value: T) -> Handle {
+    h := p.try_insert(value)
+    if h.gen != 0 || p.capacity() == 0x100000000 { return h }
+    p.reserve(p.capacity() + 1)
+    return p.try_insert(value)
+}
+
+fn remove[T](p: *StablePool[T], h: Handle) -> bool {
+    return erase_row(&p.index, h) >= 0
+}
+
+fn clear[T](p: *StablePool[T]) { clear_rows(&p.index) }
+
+// Packed structure-of-arrays storage. Type erasure is confined to moving whole
+// rows. Buffers have the same arena alignment as alloc[T], including SIMD types.
+priv struct ColumnBuffer { bytes: []u8, stride: i64 }
+struct SoA { index: RowIndex, columns: Vec[*ColumnBuffer] }
+struct Column[T] { owner: *SoA, buffer: *ColumnBuffer }
+
+// The owner and column descriptors have stable addresses across buffer growth.
+fn soa_new(cap: i64) -> *SoA {
+    s := new[SoA]()
+    s.index = row_index(cap)
+    return s
+}
+
+fn count(s: *SoA) -> i64 { s.index.live.len }
+fn capacity(s: *SoA) -> i64 { len(s.index.slots.items) }
+fn handles(s: *SoA) -> []Handle { s.index.live.items() }
+fn is_valid(s: *SoA, h: Handle) -> bool { s.index.slots.is_valid(h) }
+fn index_of(s: *SoA, h: Handle) -> i64 { row_of(&s.index, h) }
+
+// Add a typed column. Existing rows start with all bytes zero.
+fn column[T](s: *SoA) -> Column[T] {
+    stride := sizeof[T]()
+    assert stride > 0, "a column needs nonempty elements"
+    b := new[ColumnBuffer]()
+    b.stride = stride
+    b.bytes = as_bytes(alloc[T](s.capacity()))
+    s.columns.push(b)
+    return Column[T]{owner: s, buffer: b}
+}
+
+// Reacquire after structural edits. The slice always covers exactly the live rows.
+fn items[T](col: *Column[T]) -> []T {
+    return from_bytes[T](col.buffer.bytes)[..col.owner.count()]
+}
+
+fn get[T](col: *Column[T], h: Handle) -> *T {
+    i := col.owner.index_of(h)
+    if i < 0 { return nil }
+    return &col.items()[i]
+}
+
+fn reserve(s: *SoA, n: i64) {
+    assert n >= 0 && n <= 0x100000000, "invalid row capacity"
+    if n <= s.capacity() { return }
+    reserve_rows(&s.index, n)
+    for b in s.columns {
+        next := alloc[u8](__alloc_size(s.capacity(), b.stride))
+        copy(next, b.bytes[..s.count() * b.stride])
+        b.bytes = next
+    }
+}
+
+// A new row is always zeroed, even after clear or a swap removal.
+fn try_insert(s: *SoA) -> Handle {
+    h := claim(&s.index)
+    if h.gen != 0 {
+        i := s.count() - 1
+        for b in s.columns {
+            zero(b.bytes[i * b.stride..(i + 1) * b.stride])
+        }
+    }
+    return h
+}
+
+fn insert(s: *SoA) -> Handle {
+    h := s.try_insert()
+    if h.gen != 0 || s.capacity() == 0x100000000 { return h }
+    s.reserve(max(8, s.capacity() + 1))
+    return s.try_insert()
+}
+
+fn remove(s: *SoA, h: Handle) -> bool {
+    i := erase_row(&s.index, h)
+    if i < 0 { return false }
+    last := s.count()
+    if i != last {
+        for b in s.columns {
+            copy(b.bytes[i * b.stride..(i + 1) * b.stride], b.bytes[last * b.stride..(last + 1) * b.stride])
+        }
+    }
+    return true
+}
+
+fn clear(s: *SoA) { clear_rows(&s.index) }

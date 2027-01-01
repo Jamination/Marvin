@@ -1,0 +1,61 @@
+// A mine vent emits sparks. A stable pool holds infrequently accessed objects.
+// The simulation streams contiguous columns and never looks up a handle per particle.
+use std.storage
+
+struct Vent { name: str, emitted: i64 }
+struct Sparks {
+    rows: *SoA
+    height: Column[f32]
+    speed: Column[f32]
+    owner: Column[Handle]
+}
+
+fn sparks_new(cap: i64) -> Sparks {
+    rows := soa_new(cap)
+    return Sparks{rows: rows, height: rows.column[f32](), speed: rows.column[f32](), owner: rows.column[Handle]()}
+}
+
+// The caller can drop a cosmetic effect when the preallocated storage is full.
+fn emit(s: *Sparks, vent: Handle, speed: f32) -> Handle {
+    h := s.rows.try_insert()
+    if h.gen != 0 {
+        *s.owner.get(h) = vent
+        *s.speed.get(h) = speed
+    }
+    return h
+}
+
+noinline fn integrate(y: []f32, speed: []f32, dt: f32) {
+    for i in 0..len(y) {
+        v := speed[i] - 9.81 * dt
+        y[i] += v * dt
+        speed[i] = v
+    }
+}
+
+fn tick_sparks(s: *Sparks, dt: f32) {
+    integrate(s.height.items(), s.speed.items(), dt)
+    // Remove backwards because the last row replaces each removed row.
+    i := s.rows.count()
+    while i > 0 {
+        i -= 1
+        if s.height.items()[i] < 0.0 { s.rows.remove(s.rows.handles()[i]) }
+    }
+}
+
+fn main() {
+    vents := stable_pool[Vent](8)
+    source := vents.insert(Vent{name: "West shaft"})
+    vent := vents.get(source)
+    vents.reserve(64) // vent stays valid while the pool grows
+    sparks := sparks_new(1024)
+    for i in 0..1024 {
+        h := emit(&sparks, source, 1.0 + f32(i % 10))
+        if h.gen != 0 { vent.emitted += 1 }
+    }
+    for _frame in 0..60 { tick_sparks(&sparks, 1.0 / 60.0) }
+    print(vent.name, "emitted", vent.emitted, "still airborne", sparks.rows.count())
+    vents.remove(source)
+    // Old sparks may outlive their vent. Resolve its handle before using it.
+    for h in sparks.owner.items() { assert vents.get(h) == nil }
+}

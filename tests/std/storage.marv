@@ -1,0 +1,103 @@
+use std.storage
+
+struct Payload { name: str, pos: vec3, id: i64 }
+
+fn main() {
+    // Reserve with a partially populated free list. The live object and the
+    // generation of each free slot must survive a metadata resize.
+    basic := pool_growable[i64](2)
+    first := basic.insert(10)
+    second := basic.insert(20)
+    assert basic.try_insert(30) == Handle{}
+    assert basic.remove(first)
+    basic.reserve(40)
+    again := basic.try_insert(40)
+    assert again.idx == first.idx && again.gen != first.gen
+    assert basic.get(first) == nil && *basic.get(second) == 20
+
+    // Fast-forward one slot to exhaustion rather than doing billions of edits.
+    pool := pool_new[i64](2)
+    pool.gens[0] = 0xfffffffc
+    old := pool.insert(1)
+    assert old.gen == 0xfffffffd && pool.remove(old)
+    assert pool.insert(2).idx == 1
+    assert pool.insert(3) == Handle{}
+    pool.clear()
+    assert pool.insert(4).idx == 1 && !pool.is_valid(Handle{0, 1})
+    pool.gens[1] = 0xfffffffd
+    pool.clear()
+    assert pool.insert(5) == Handle{}
+
+    actors := stable_pool[Payload](3)
+    assert actors.try_insert(Payload{}) == Handle{}
+    assert actors.get(Handle{}) == nil
+    a := actors.insert(Payload{name: "first", id: 7})
+    original := actors.get(a)
+    assert actors.capacity() == 3
+    for i in 1..1000 {
+        actors.insert(Payload{id: i})
+    }
+    assert actors.count() == 1000 && actors.capacity() == 1002
+    assert actors.get(a) == original && original.name == "first"
+    original.id = 99
+    assert actors.get(a).id == 99
+    for _i in 0..500 {
+        assert actors.remove(actors.handles()[1])
+    }
+    assert actors.get(a) == original && actors.count() == 500
+    actors.reserve(5000)
+    assert actors.get(a) == original
+    for h in actors.handles() { assert actors.is_valid(h) }
+    assert actors.remove(a) && !actors.remove(a)
+    replacement := actors.insert(Payload{id: 123})
+    assert replacement.idx == a.idx && actors.get(a) == nil
+    cap := actors.capacity()
+    actors.clear()
+    assert actors.count() == 0 && actors.capacity() == cap && actors.get(replacement) == nil
+    before := mem_used()
+    for i in 0..cap {
+        h := actors.try_insert(Payload{id: i})
+        assert h.gen != 0 && actors.get(h).id == i
+    }
+    assert actors.try_insert(Payload{}) == Handle{}
+    actors.clear()
+    assert mem_used() == before
+
+    rows := soa_new(0)
+    ids := rows.column[u8]()
+    pos := rows.column[vec3]()
+    assert rows.try_insert() == Handle{} && len(ids.items()) == 0
+    h0 := rows.insert()
+    h1 := rows.insert()
+    h2 := rows.insert()
+    *ids.get(h0) = 11
+    *ids.get(h1) = 22
+    *ids.get(h2) = 33
+    *pos.get(h2) = vec3(1.0, 2.0, 3.0)
+    // Columns registered after insertion start out zeroed.
+    info := rows.column[Payload]()
+    assert info.get(h1).id == 0
+    info.get(h2).name = "last"
+    rows.reserve(100)
+    assert rows.remove(h1) && !rows.remove(h1)
+    assert rows.index_of(h1) == -1 && pos.get(h1) == nil
+    assert rows.handles()[1] == h2 && rows.index_of(h2) == 1
+    assert ids.items()[1] == 33 && pos.items()[1].z == 3.0 && info.items()[1].name == "last"
+    recycled := rows.insert()
+    assert recycled.idx == h1.idx && recycled.gen != h1.gen
+    assert *ids.get(recycled) == 0 && pos.get(recycled).x == 0.0 && info.get(recycled).name == ""
+    assert len(pos.items()) == rows.count()
+    assert rows.remove(recycled) && rows.is_valid(h0)
+    rows.clear()
+    assert !rows.is_valid(h0) && !rows.is_valid(h2) && rows.index_of(Handle{}) == -1
+    reserved := mem_used()
+    for i in 0..rows.capacity() {
+        h := rows.try_insert()
+        assert rows.index_of(h) == i && *ids.get(h) == 0
+        *ids.get(h) = u8(i)
+    }
+    assert rows.try_insert() == Handle{}
+    while rows.count() > 0 { assert rows.remove(rows.handles()[0]) }
+    assert mem_used() == reserved
+    print("storage checks passed")
+}
