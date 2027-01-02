@@ -1,0 +1,35 @@
+// Measure mesh construction separately from repeated local queries.
+use std.geometry
+fn main() {
+    faces := alloc[Triangle](32768)
+    for i in 0..16384 {
+        p := vec3(f32(i % 128), 0, f32(i / 128))
+        dx := vec3(1, 0, 0)
+        dz := vec3(0, 0, 1)
+        faces[2 * i] = Triangle{p, p + dx, p + dz}
+        faces[2 * i + 1] = Triangle{p + dx + dz, p + dz, p + dx}
+    }
+    before := time_ns()
+    mesh := triangle_mesh(faces)
+    print("build ns", time_ns() - before)
+    when MEMORY_COUNTING { start := memory_stats() }
+    begin := time_ns()
+    sum := 0
+    for i in 0..4096 {
+        tile := (i * 7919) % 16384
+        p := vec3(f32(tile % 128) + 0.25, 3, f32(tile / 128) + 0.25)
+        fall := vec3(0, -6, 0)
+        id, h := mesh.cast_segment(p, fall)
+        assert h.hit && id == tile * 2
+        body := Capsule{p, p + vec3(0, 1, 0), 0.2}
+        face, hit := mesh.cast_capsule(body, fall)
+        assert hit.hit && face == id
+        sum += face
+    }
+    elapsed := time_ns() - begin
+    when MEMORY_COUNTING {
+        work := memory_since(start)
+        assert work.allocations == 0 && work.copies == 0
+    }
+    print("8192 casts ns", elapsed, "checksum", sum)
+}

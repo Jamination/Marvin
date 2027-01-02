@@ -144,3 +144,51 @@ test "convex box hulls agree with oriented box contacts" {
         return !ref.hit || (abs(ref.depth - m.depth) < 0.0001 && abs(length(m.normal) - 1) < 0.0001)
     })
 }
+
+test "mesh hierarchy agrees with exhaustive capsule and segment casts" {
+    property("BVH casts", fn(c: *PropertyCase) -> bool {
+        faces := alloc[Triangle](c.integer(0, 24))
+        for i in 0..len(faces) {
+            a := point(c)
+            faces[i] = Triangle{a, a + vec3(2, 0, 0), a + vec3(0, 0, 2)}
+        }
+        if len(faces) > 1 { faces[1] = faces[0] }
+        mesh := triangle_mesh(faces)
+        x := point(c)
+        body := Capsule{x, x + vec3(0, 1, 0), 0.25}
+        d := point(c) * 2
+        id, hit := mesh.cast_capsule(body, d)
+        ray, line := mesh.cast_segment(x, d)
+        best := -1
+        first := -1
+        t: f32 = 2
+        r: f32 = 2
+        for i, f in faces {
+            h := sweep(body, d, f)
+            if h.hit && (h.depth > 0 || dot(d, h.normal) < -0.000001) && h.fraction < t { best = i; t = h.fraction }
+            u, _, ok := ray_triangle(Ray{x, d}, f.a, f.b, f.c)
+            if ok && u <= 1 && u < r { first = i; r = u }
+        }
+        return id == best && ray == first && (best < 0 || hit.fraction == t) && (first < 0 || line.fraction == r)
+    })
+}
+
+test "moving capsule casts cover sampled box contacts" {
+    property("capsule CCD", fn(c: *PropertyCase) -> bool {
+        a := OrbitShape{shape: Obb{center: point(c) * 0.25}, radius: 0.25, half_segment: 1, turn: point(c) * 0.35, motion: point(c) * 0.5}
+        b := OrbitShape{shape: Obb{center: point(c) * 0.25, half: vec3(0.75, 0.25, 1)}}
+        h := sweep_orbit(a, b)
+        for i in 0..=12 {
+            t := f32(i) / 12
+            if (h.hit || h.limited) && t >= h.fraction - 0.00001 { break }
+            q := quat_axis_angle(a.turn, length(a.turn) * t)
+            x := q * a.shape.center + a.motion * t
+            // An independent lower bound on overlap from points on the spine.
+            for j in -2..=2 {
+                p := x + q * vec3(0, f32(j) * 0.5, 0)
+                if length(closest_point(b.shape, p) - p) < 0.2499 { return false }
+            }
+        }
+        return true
+    })
+}

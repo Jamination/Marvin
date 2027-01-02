@@ -5,3 +5,5 @@ ok   capsule triangle sweeps catch sampled intersections
 ok   rotating box casts cover sampled overlap and produce contact patches
 ok   orbit sweeps cover sampled sphere and box overlaps
 ok   convex box hulls agree with oriented box contacts
+ok   mesh hierarchy agrees with exhaustive capsule and segment casts
+ok   moving capsule casts cover sampled box contacts

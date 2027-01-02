@@ -27,6 +27,8 @@ can break a program is listed under **Breaking**. A patch version never breaks o
 
 ### Added
 
+- [BVH mesh queries](docs/std/geometry.md#capsules-and-triangle-meshes), [dynamic capsule colliders](docs/std/physics.md#dynamic-capsules) and [stair, slope and moving platform support](docs/std/physics.md#walking-on-stairs-and-slopes).
+
 - [Convex hulls, static triangle mesh collisions and compound inertia fitting](docs/std/physics.md#static-meshes-and-dynamic-hulls) for the mixed solver.
 
 - [Collision layers, trigger volumes, compound colliders and contact events](docs/std/physics.md#collision-filters-and-triggers) for mixed and box simulations. Extra shapes support swept motion about an offset pivot.

@@ -1,0 +1,44 @@
+use std.physics
+fn main() {
+    mesh := triangle_mesh([]Triangle{Triangle{vec3(-10, 0, -10), vec3(10, 0, -10), vec3(10, 0, 10)}, Triangle{vec3(-10, 0, -10), vec3(10, 0, 10), vec3(-10, 0, 10)}})
+    for i in 0..3 {
+        b := []BoxBody{BoxBody{shape: Obb{center: vec3(0, -0.5, 0), half: vec3(10, 0.5, 10)}}, BoxBody{shape: Obb{center: vec3(0, 3, 0), half: vec3(1)}, velocity: vec3(0, -1000, 0)}}
+        s := box_solver(2, 0, 2, 8)
+        s.gravity = vec3(0, -9.81, 0)
+        if i != 0 { s.filters[0].disabled = true; s.children[0] = Collider{body: 0, mesh: &mesh, shape: Obb{center: vec3(0, 0.5, 0)}} }
+        s.children[1] = Collider{body: 1, radius: 0.25, half_segment: 0.75}
+        if i == 2 { s.children[1].shape.rotation = quat_axis_angle(vec3(0, 0, 1), PI * 0.5) }
+        assert s.fit_compound([]BallBody{}, b, []Joint{}, 1, 1)
+        when MEMORY_COUNTING { start := memory_stats() }
+        for t in 0..240 {
+            s.step_boxes(b, 1.0 / 120.0)
+            if t == 0 { assert s.impacts == 1 && s.unspent_time == 0 }
+            assert abs(b[1].shape.center.y - (if i == 2 { 0.25 } else { 1.0 })) < 0.001
+        }
+        assert b[1].sleeping && s.event_count == 1
+        when MEMORY_COUNTING {
+            work := memory_since(start)
+            assert work.allocations == 0 && work.copies == 0
+        }
+    }
+    cap := OrbitShape{radius: 0.25, half_segment: 1}
+    ball := OrbitShape{shape: Obb{center: vec3(0, 1.4, 0)}, radius: 0.25}
+    assert abs(surface_manifold(cap, ball).depth - 0.1) < 0.0001
+    other := cap
+    other.shape.center = vec3(0.4, 0.25, 0)
+    pair := surface_manifold(cap, other)
+    assert pair.count == 2 && abs(pair.depth - 0.1) < 0.0001
+    hull := convex_hull([]vec3{vec3(-1, 0, -1), vec3(1, 0, -1), vec3(-1, 0, 1), vec3(1, 0, 1), vec3(0, 2, 0)})
+    assert surface_manifold(cap, OrbitShape{hull: &hull}).count > 0
+    cap.turn = vec3(0, 0, PI)
+    target := OrbitShape{shape: Obb{center: vec3(1, 0, 0), half: vec3(0.1)}}
+    h := sweep_orbit(cap, target)
+    assert h.hit && h.fraction > 0 && h.fraction < 0.5
+    // Radius one, cylinder length two, density one.
+    parts := []Collider{Collider{radius: 1, half_segment: 1}}
+    m := compound_mass(parts, 0, 1)
+    assert abs(m.mass - 10 * PI / 3) < 0.0001
+    assert abs(m.inertia.diagonal.y - 23 * PI / 15) < 0.0001
+    assert abs(m.inertia.diagonal.x - 121 * PI / 30) < 0.0001
+    print("capsules ok")
+}

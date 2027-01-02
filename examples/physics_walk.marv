@@ -1,0 +1,35 @@
+// Walk up a riser onto a lift, ride it and jump off.
+use std.physics
+
+fn main() {
+    a := vec3(1, 0, -2)
+    b := vec3(1, 0, 2)
+    back := vec3(-5, 0, 0)
+    up := vec3(0, 0.3, 0)
+    world := triangle_mesh([]Triangle{
+        Triangle{a, b, a + back}, Triangle{b, b + back, a + back},
+        Triangle{a, a + up, b}, Triangle{b, a + up, b + up},
+    })
+    forward := vec3(4, 0, 0)
+    lift := triangle_mesh([]Triangle{
+        Triangle{a, b, a + forward}, Triangle{b, b + forward, a + forward},
+    })
+    platforms := []CharacterPlatform{CharacterPlatform{mesh: &lift, previous: PlatformPose{position: up}, current: PlatformPose{position: up}}}
+    player := Capsule{vec3(0, 0.25, 0), vec3(0, 1.25, 0), 0.25}
+    settings := WalkSettings{min_ground_y: 0.7, step_height: 0.35, snap_down: 0.35}
+    for _tick in 0..40 {
+        world.walk_capsule(&player, vec3(0.05, 0, 0), settings, platforms)
+    }
+    assert abs(player.a.y - 0.55) < 0.001
+    print("on lift", player.a)
+    for _tick in 0..120 {
+        platforms[0].previous = platforms[0].current
+        platforms[0].current.position.y += 0.025
+        ride := world.walk_capsule(&player, vec3(0), settings, platforms)
+        assert ride.grounded && ride.platform == 1 && !ride.crushed
+    }
+    print("after lift", player.a)
+    platforms[0].previous = platforms[0].current
+    jump := world.walk_capsule(&player, vec3(0.05, 0.1, 0), settings, platforms)
+    assert !jump.grounded && jump.platform == 0
+}

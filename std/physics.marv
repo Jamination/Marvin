@@ -481,7 +481,7 @@ priv fn patch(a: RigidPart, b: RigidPart, margin: f32) -> BoxManifold {
 }
 
 struct CollisionFilter { layer: i64, ignore: u64, trigger: bool, disabled: bool }
-struct Collider { body: i64, shape: Obb, radius: f32, filter: CollisionFilter, hull: *ConvexHull, mesh: *TriangleMesh }
+struct Collider { body: i64, shape: Obb, radius: f32, filter: CollisionFilter, hull: *ConvexHull, mesh: *TriangleMesh, half_segment: f32 }
 enum CollisionPhase { CollisionBegin, CollisionStay, CollisionEnd }
 struct CollisionEvent {
     phase: CollisionPhase
@@ -562,6 +562,7 @@ priv fn shape_at(s: *BoxSolver, n: i64, id: i64, p: RigidPart, dt: f32) -> Orbit
         q := normalize(*p.rotation)
         o.shape = Obb{*p.center + q * c.shape.center, c.shape.half, q * normalize(c.shape.rotation)}
         o.radius = c.radius
+        o.half_segment = c.half_segment
         o.hull = c.hull
         o.mesh = c.mesh
     }
@@ -585,7 +586,7 @@ priv fn fast_collider(s: *BoxSolver, n: i64, id: i64, p: RigidPart, dt: f32) -> 
         travel := (length(linear(p)) + length(angular(p)) * (length(c.shape.center) + length(orbit_extent(OrbitShape{hull: c.hull})))) * dt
         return travel >= 0.5 * c.hull.inner_radius
     }
-    radius := length(c.shape.center)
+    radius := length(c.shape.center) + c.half_segment
     extent := c.radius
     if extent == 0 { radius += length(c.shape.half); extent = min_component(c.shape.half) }
     return (length(linear(p)) + length(angular(p)) * radius) * dt >= 0.5 * extent
@@ -606,7 +607,7 @@ priv fn fill_bounds(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f32,
             o := shape_at(s, n, id, p, dt)
             bounds = orbit_bounds(o)
             if dt > 0 {
-                reach := length(o.shape.center - o.pivot)
+                reach := length(o.shape.center - o.pivot) + o.half_segment
                 if o.radius == 0 { reach += length(orbit_extent(o)) }
                 pad := vec3(fmin(2, length(o.turn)) * reach)
                 bounds = aabb_union(Aabb{bounds.min - pad, bounds.max + pad}, Aabb{bounds.min + o.motion - pad, bounds.max + o.motion + pad})
@@ -889,12 +890,13 @@ priv fn begin_groups(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints:
         if c != s.last_children[i] { reset = true; s.last_children[i] = c }
         if surface(s, n, n + i).disabled { continue }
         assert c.body >= 0 && c.body < n && c.filter.layer >= 0 && c.filter.layer < 64, "invalid collider owner or layer"
+        assert c.half_segment >= 0 && (c.half_segment == 0 || c.radius > 0), "invalid capsule segment"
         if c.mesh != nil {
             assert c.hull == nil && c.radius == 0 && part(balls, boxes, c.body).mass_inv == 0, "a triangle mesh requires a static owner"
         } else if c.hull != nil {
             assert c.radius == 0 && len(c.hull.vertices) >= 4 && len(c.hull.vertices) <= 64 && len(c.hull.faces) <= 128, "invalid convex hull"
         } else { assert c.radius > 0 || (c.radius == 0 && min_component(c.shape.half) > 0), "invalid collider shape" }
-        reach := length(c.shape.center) + (if c.radius > 0 { c.radius } else { length(orbit_extent(OrbitShape{shape: c.shape, hull: c.hull, mesh: c.mesh})) })
+        reach := length(c.shape.center) + (if c.radius > 0 { c.radius + c.half_segment } else { length(orbit_extent(OrbitShape{shape: c.shape, hull: c.hull, mesh: c.mesh})) })
         s.child_reach[c.body] = fmax(s.child_reach[c.body], reach)
         if c.filter.trigger { s.has_triggers = true }
     }
@@ -1607,8 +1609,15 @@ priv fn child_mass(c: Collider, density: f32) -> MassProperties {
     result := MassProperties{center: c.shape.center}
     if c.radius > 0 {
         r := c.radius
-        result.mass = density * (4.0 / 3.0) * PI * r * r * r
-        result.inertia.diagonal = vec3(0.4 * result.mass * r * r)
+        h := c.half_segment
+        caps := density * (4.0 / 3.0) * PI * r * r * r
+        cylinder := density * PI * r * r * 2 * h
+        result.mass = caps + cylinder
+        axial := (0.4 * caps + 0.5 * cylinder) * r * r
+        result.inertia.diagonal = vec3(axial)
+        // Each hemisphere's centroid is 3r/8 beyond the end plane.
+        extra := caps * (h * h + 0.75 * h * r) + cylinder * (h * h / 3 - 0.25 * r * r)
+        add_moment(&result.inertia, q * vec3(0, 1, 0), extra)
     } else if c.hull != nil {
         if len(c.hull.vertices) == 0 { return MassProperties{} }
         origin := c.hull.vertices[0]
@@ -1695,4 +1704,183 @@ fn fit_compound(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Jo
         if j.b == body { joints[i].anchor_b -= m.center }
     }
     return true
+}
+
+// A platform borrows an immutable local mesh. Supply both poses for the tick.
+struct PlatformPose { position: vec3, rotation: quat }
+struct CharacterPlatform { mesh: *TriangleMesh, previous: PlatformPose, current: PlatformPose }
+struct WalkSettings { min_ground_y: f32, step_height: f32, snap_down: f32 }
+struct WalkResult {
+    moved: vec3, carried: vec3, grounded: bool, stepped: bool, blocked: bool, crushed: bool
+    normal: vec3, ground_normal: vec3, platform: i64
+}
+
+priv struct WalkHit { hit: SweepHit, platform: i64, face_normal: vec3, lip: bool }
+
+priv fn walk_cast(mesh: *TriangleMesh, platforms: []CharacterPlatform, c: Capsule, motion: vec3, previous: bool, skip: i64) -> WalkHit {
+    best: WalkHit
+    for id in 0..len(platforms) + 1 {
+        if id != 0 && id == skip { continue }
+        source := mesh
+        pose := PlatformPose{}
+        if id > 0 {
+            p := platforms[id - 1]
+            if p.mesh == nil { continue }
+            source = p.mesh
+            pose = if previous { p.previous } else { p.current }
+        }
+        q := normalize(pose.rotation)
+        inv := conjugate(q)
+        local := Capsule{inv * (c.a - pose.position), inv * (c.b - pose.position), c.radius}
+        face, h := source.cast_capsule(local, inv * motion)
+        if !h.hit { continue }
+        // A tread and riser can belong to different meshes. Resolve a
+        // downward tie in favour of the face supporting the character.
+        tie := best.hit.hit && motion.y < 0 && abs(h.fraction - best.hit.fraction) * length(motion) <= 0.00001
+        if best.hit.hit && !tie && h.fraction >= best.hit.fraction { continue }
+        t := source.faces[face]
+        n := normalize(cross(t.b - t.a, t.c - t.a))
+        if dot(n, h.normal) < 0 { n = -n }
+        world := q * h.normal
+        lip := false
+        // On a rounded stair contact a short stride can end with the foot
+        // still outside the riser. Check for a real tread just past the lip.
+        if motion.y < 0 && motion.x == 0 && motion.z == 0 && world.y > 0.001 && dot(n, h.normal) < 0.99999 {
+            point := local.a + (inv * motion) * h.fraction - h.normal * c.radius
+            up := inv * vec3(0, 0.002, 0)
+            _, top := source.cast_segment(point + up - inv * vec3(world.x, 0, world.z) * 0.0002, -2 * up)
+            if top.hit { n = top.normal; lip = true }
+        }
+        h.normal = world
+        face_normal := q * n
+        if tie && face_normal.y <= best.face_normal.y { continue }
+        best = WalkHit{h, id, face_normal, lip}
+    }
+    return best
+}
+
+priv fn walkable(h: WalkHit, min_y: f32) -> bool {
+    return h.hit.hit && h.hit.normal.y > 0 && (h.lip || h.hit.normal.y >= min_y) && h.face_normal.y >= min_y
+}
+
+priv fn walk_shift(c: *Capsule, d: vec3) {
+    c.a += d
+    c.b += d
+}
+
+priv fn walk_travel(h: SweepHit, motion: vec3) -> vec3 {
+    if !h.hit { return motion }
+    return motion * h.fraction + h.normal * (h.depth + 0.00002)
+}
+
+// Try a complete up/forward/down path before committing any motion.
+priv fn try_step(mesh: *TriangleMesh, platforms: []CharacterPlatform, c: *Capsule, forward: vec3, settings: WalkSettings) -> bool {
+    up := vec3(0, settings.step_height + 0.0001, 0)
+    raised := *c
+    if walk_cast(mesh, platforms, raised, up, false, 0).hit.hit { return false }
+    walk_shift(&raised, up)
+    if walk_cast(mesh, platforms, raised, forward, false, 0).hit.hit { return false }
+    walk_shift(&raised, forward)
+    down := -up - vec3(0, 0.0002, 0)
+    landing := walk_cast(mesh, platforms, raised, down, false, 0)
+    if !walkable(landing, settings.min_ground_y) { return false }
+    walk_shift(&raised, walk_travel(landing.hit, down))
+    rise := raised.a.y - c.a.y
+    if landing.lip { rise += c.radius * (1 - landing.hit.normal.y) }
+    if rise <= 0.00001 || rise > settings.step_height + 0.00005 { return false }
+    *c = raised
+    return true
+}
+
+fn walk_capsule(mesh: *TriangleMesh, c: *Capsule, motion: vec3, settings: WalkSettings) -> WalkResult {
+    return walk_capsule(mesh, c, motion, settings, []CharacterPlatform{})
+}
+
+// Y-up controller. Input is the requested displacement excluding platform
+// transport. A positive vertical request detaches from the old support.
+fn walk_capsule(mesh: *TriangleMesh, c: *Capsule, motion: vec3, settings: WalkSettings, platforms: []CharacterPlatform) -> WalkResult {
+    assert c.radius > 0 && settings.min_ground_y >= 0 && settings.min_ground_y <= 1 && settings.step_height >= 0 && settings.snap_down >= 0, "invalid walking settings"
+    min_y := if settings.min_ground_y > 0 { settings.min_ground_y } else { 0.7 }
+    settings.min_ground_y = min_y
+    start := c.a
+    result: WalkResult
+    probe := vec3(0, -0.0002, 0)
+    support := walk_cast(mesh, platforms, *c, probe, true, 0)
+    walking := motion.y <= 0 && walkable(support, min_y)
+    for i, p in platforms {
+        if p.mesh == nil { continue }
+        carry: vec3
+        inv := conjugate(normalize(p.previous.rotation))
+        if walking && support.platform == i + 1 {
+            local := inv * (c.a - p.previous.position)
+            carry = p.current.position + normalize(p.current.rotation) * local - c.a
+        } else {
+            // A translating lift or wall can reach a stationary character
+            // between poses. Cast relative to its starting frame.
+            delta := p.current.position - p.previous.position
+            if length_sq(delta) == 0 { continue }
+            local := Capsule{inv * (c.a - p.previous.position), inv * (c.b - p.previous.position), c.radius}
+            _, h := p.mesh.cast_capsule(local, inv * (-delta))
+            if !h.hit { continue }
+            normal := normalize(p.previous.rotation) * h.normal
+            carry = normal * fmax(0, dot(delta, normal) * (1 - h.fraction))
+        }
+        if length_sq(carry) == 0 { continue }
+        obstacle := walk_cast(mesh, platforms, *c, carry, false, i + 1)
+        travelled := walk_travel(obstacle.hit, carry)
+        result.carried += travelled
+        walk_shift(c, travelled)
+        if obstacle.hit.hit {
+            result.blocked = true
+            result.normal = obstacle.hit.normal
+            // Leave an obstructed rider on the safe side of the obstacle.
+            // Let the game choose how to resolve an impossible fit.
+            now := conjugate(normalize(p.current.rotation))
+            local := Capsule{now * (c.a - p.current.position), now * (c.b - p.current.position), c.radius}
+            _, overlap := p.mesh.cast_capsule(local, vec3(0))
+            if overlap.hit && overlap.depth > 0.00001 {
+                result.crushed = true
+                result.moved = c.a - start
+                return result
+            }
+        }
+    }
+    left := motion
+    for _i in 0..8 {
+        hit := walk_cast(mesh, platforms, *c, left, false, 0)
+        h := hit.hit
+        if !h.hit { walk_shift(c, left); break }
+        ground := walkable(hit, min_y)
+        if !ground && walking && settings.step_height > 0 && !result.stepped && h.normal.y >= 0 {
+            across := vec3(left.x, 0, left.z)
+            if length_sq(across) > 0 && try_step(mesh, platforms, c, across, settings) {
+                result.stepped = true
+                break
+            }
+        }
+        walk_shift(c, walk_travel(h, left))
+        left *= 1 - h.fraction
+        n := h.normal
+        if !ground {
+            result.blocked = true
+            result.normal = n
+            // A steep slope acts like a wall for uphill movement.
+            if n.y > 0 && dot(vec3(left.x, 0, left.z), n) < 0 {
+                n = normalize(vec3(n.x, 0, n.z))
+            }
+        }
+        left -= n * fmin(dot(left, n), 0)
+        if length_sq(left) < 1e-12 { break }
+    }
+    down := probe
+    if walking { down.y -= settings.snap_down }
+    floor_hit := walk_cast(mesh, platforms, *c, down, false, 0)
+    if motion.y <= 0 && walkable(floor_hit, min_y) {
+        if walking && settings.snap_down > 0 { walk_shift(c, walk_travel(floor_hit.hit, down)) }
+        result.grounded = true
+        result.ground_normal = floor_hit.hit.normal
+        result.platform = floor_hit.platform
+    }
+    result.moved = c.a - start
+    return result
 }

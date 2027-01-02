@@ -1,7 +1,7 @@
 # Fixed-step physics
 
 `use std.physics` for experimental 3D rigid-body solvers and
-kinematic capsule movement against static triangle meshes. The game owns the arrays and decides when to step them.
+kinematic capsule movement on static meshes and moving platforms. The game owns the arrays and decides when to step them.
 For collision tests alone see [std.geometry](geometry.md).
 
 ```marvin
@@ -186,7 +186,8 @@ A zeroed slot is inactive. Set it back to `Collider{}` to remove the child.
 
 | Shape | Fields |
 |---|---|
-| Sphere | Positive `radius` and local offset in `shape.center` |
+| Sphere | Positive `radius`, zero `half_segment` and local offset in `shape.center` |
+| Capsule | Positive `radius` and `half_segment`, local offset and rotation in `shape` |
 | Box | Zero `radius`, positive `shape.half`, local `shape.center` and `shape.rotation` |
 | Convex hull | `hull` points to a prebuilt convex solid |
 | Static mesh | `mesh` points to an indexed triangle snapshot |
@@ -200,11 +201,32 @@ filter is disabled. Use `fit_compound` to derive both from the child
 solids. Editing filters or child definitions resets sleep groups and
 cached impulses.
 
+## Dynamic capsules
+
+Use a capsule child on a ball or box owner with `step_mixed` or
+`step_boxes`. The segment lies along local Y. Its half length excludes
+the rounded ends, so the total height is `2 * (half_segment + radius)`.
+A zero half length gives a sphere.
+
+```marvin
+solver.children[0] = Collider{body: 0, radius: 0.25, half_segment: 0.75}
+assert solver.fit_compound([]BallBody{}, boxes, []Joint{}, 0, 1.0)
+```
+
+Here `boxes[0]` supplies the world pose and must have valid half extents.
+Fitting uses the cylinder and two solid hemispheres, disables the main
+box and calculates mass and inertia. Rotate the child with
+`shape.rotation` to change its local axis. The capsule participates in
+sweeps, contacts, triggers, sleeping and joint motion through its owner.
+Parallel contacts can provide two support points. Use
+[walking](#walking-on-stairs-and-slopes) when movement should be
+controlled directly by game input.
+
 ## Static meshes and dynamic hulls
 
 Run `./build/marvin run examples/physics_hull.marv` to drop a solid
 [pyramid onto a two-triangle floor](../../examples/physics_hull.marv).
-Use the same mixed solver for spheres, boxes and convex hulls.
+Use the same mixed solver for spheres, capsules, boxes and convex hulls.
 
 ```marvin
 s := box_solver(2, 0, 2, 4)
@@ -509,6 +531,64 @@ uses 0.00002 world units of separation and probes 0.0001 units down at the
 end. The slope threshold classifies support. The game supplies gravity,
 jumping, stair behaviour and input. Meshes are static and movement applies
 no impulses to rigid bodies.
+
+### Walking on stairs and slopes
+
+Use `walk_capsule` for a Y-up character with an upright capsule. Put the
+lower hemisphere centre in `a`. Pass the desired displacement for this
+tick, including any gravity or jump displacement. The game owns velocity,
+input, jumping and the response to crushing.
+
+```marvin
+settings := WalkSettings{min_ground_y: 0.7, step_height: 0.35, snap_down: 0.35}
+result := world.walk_capsule(&player, displacement, settings)
+```
+
+- `min_ground_y` is the minimum upward component of a walkable normal.
+  Zero selects 0.7 (roughly 46 degrees). Positive values through 1
+  select a custom threshold. Uphill motion against steeper faces slides
+  along the obstruction.
+- `step_height` permits one step up per tick from a supported position.
+  The controller checks overhead clearance, forward travel and a
+  walkable landing before committing. A short stride can end on the
+  rounded edge of a verified tread. Zero disables the step attempt.
+- `snap_down` extends the downward support probe for a grounded walker
+  crossing a descending slope or stair. Zero keeps the short probe.
+  Positive vertical input detaches from support.
+- `WalkResult` reports total `moved`, `grounded`, `ground_normal`,
+  `stepped`, `blocked` and the last blocking `normal`. Use short ticks
+  for staircases. The slide loop handles up to eight contacts.
+
+### Moving platforms
+
+The [walking example](../../examples/physics_walk.marv) walks up a riser
+onto a lift, rides it three units upward and jumps off. Run it with
+`./build/marvin run examples/physics_walk.marv`.
+
+```marvin
+platforms[0].previous = platforms[0].current
+platforms[0].current.position.y += lift_dy
+result := world.walk_capsule(&player, displacement, settings, platforms)
+```
+
+Each `CharacterPlatform` borrows a local `TriangleMesh` and has two
+`PlatformPose` values holding world position and rotation. Initialise
+both poses at the starting position. A nil mesh disables the slot.
+Keep the platform triangles separate from the static world.
+
+A rider follows the change in position and rotation of the support
+point while remaining upright. `result.carried` is already included in
+`result.moved`. When grounded, `platform` is zero for the static world or
+the platform index plus one. A translating lift or wall can also push a
+character it reaches between poses. The controller checks the carried
+path against obstacles and reports `crushed` when the final platform
+overlaps a blocked rider. It leaves the character on the obstacle's
+safe side. Check this flag before continuing normal movement.
+
+Platform transport uses the chord between the two poses. Swept pushes
+against non-riders use translation only. Substep fast rotation, and
+handle interactions between multiple moving platforms in game code.
+These kinematic queries do not transfer impulses to dynamic bodies.
 
 ## Repeatable measurement
 

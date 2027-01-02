@@ -493,7 +493,7 @@ fn sweep(s: Sphere, motion: vec3, b: Obb) -> SweepHit {
 // Capsule endpoints are the centres of the hemispheres.
 struct Capsule { a: vec3, b: vec3, radius: f32 }
 struct Triangle { a: vec3, b: vec3, c: vec3 }
-struct TriangleMesh { faces: []Triangle, index: BoxIndex, bounds: Aabb }
+struct TriangleMesh { faces: []Triangle, index: BoxIndex, bounds: Aabb, nodes: []MeshNode, order: []u64 }
 
 fn capsule_bounds(c: Capsule) -> Aabb {
     return Aabb{fmin(c.a, c.b) - vec3(c.radius), fmax(c.a, c.b) + vec3(c.radius)}
@@ -635,6 +635,63 @@ fn sweep(s: Sphere, motion: vec3, t: Triangle) -> SweepHit {
     return sweep(Capsule{s.center, s.center, s.radius}, motion, t)
 }
 
+// Nodes are laid out in preorder. A missed box jumps to the first node
+// beyond its subtree, so a query needs neither scratch storage nor a stack.
+priv struct MeshNode { bounds: Aabb, after: i64, first: i64, count: i64 }
+priv struct MeshScan { mesh: *TriangleMesh, region: Aabb, node: i64, cursor: i64, end: i64 }
+
+priv fn build_branch(mesh: *TriangleMesh, at: i64, first: i64, end: i64) -> i64 {
+    bounds := mesh.index.boxes[i64(u32(mesh.order[first]))]
+    lo := (bounds.min + bounds.max) * 0.5
+    hi := lo
+    for key in mesh.order[first + 1..end] {
+        b := mesh.index.boxes[i64(u32(key))]
+        bounds = aabb_union(bounds, b)
+        mid := (b.min + b.max) * 0.5
+        lo = fmin(lo, mid)
+        hi = fmax(hi, mid)
+    }
+    next := at + 1
+    node := MeshNode{bounds: bounds}
+    if end - first <= 4 {
+        node.first = first
+        node.count = end - first
+    } else {
+        span := hi - lo
+        axis := if span.x >= span.y { 0 } else { 1 }
+        if span.z > span[axis] { axis = 2 }
+        for i in first..end {
+            id := i64(u32(mesh.order[i]))
+            b := mesh.index.boxes[id]
+            mesh.order[i] = box_key((b.min[axis] + b.max[axis]) * 0.5, id)
+        }
+        sort(mesh.order[first..end])
+        mid := (first + end) / 2
+        next = build_branch(mesh, next, first, mid)
+        next = build_branch(mesh, next, mid, end)
+    }
+    node.after = next
+    mesh.nodes[at] = node
+    return next
+}
+
+priv fn next_face(scan: *MeshScan) -> i64 {
+    mesh := scan.mesh
+    loop {
+        while scan.cursor < scan.end {
+            id := i64(u32(mesh.order[scan.cursor]))
+            scan.cursor += 1
+            if intersects(mesh.index.boxes[id], scan.region) { return id }
+        }
+        if scan.node >= len(mesh.nodes) { return -1 }
+        node := mesh.nodes[scan.node]
+        if !intersects(node.bounds, scan.region) { scan.node = node.after; continue }
+        scan.node += 1
+        scan.cursor = node.first
+        scan.end = node.first + node.count
+    }
+}
+
 // Snapshot the triangles and bounds. Rebuild after editing the input mesh.
 fn triangle_mesh(faces: []Triangle) -> TriangleMesh {
     index := box_index(len(faces))
@@ -642,9 +699,13 @@ fn triangle_mesh(faces: []Triangle) -> TriangleMesh {
         index.boxes[i] = Aabb{fmin(t.a, fmin(t.b, t.c)), fmax(t.a, fmax(t.b, t.c))}
     }
     index.rebuild(index.boxes)
-    bounds: Aabb
-    for i, b in index.boxes { bounds = if i == 0 { b } else { aabb_union(bounds, b) } }
-    return TriangleMesh{clone(faces), index, bounds}
+    mesh := TriangleMesh{faces: clone(faces), index: index, nodes: alloc[MeshNode](len(faces)), order: clone(index.keys)}
+    if len(faces) > 0 {
+        count := build_branch(&mesh, 0, 0, len(faces))
+        mesh.nodes = mesh.nodes[..count]
+        mesh.bounds = mesh.nodes[0].bounds
+    }
+    return mesh
 }
 
 // Return the earliest blocking face. Ignore separating or sliding touches.
@@ -653,11 +714,10 @@ fn cast_capsule(mesh: *TriangleMesh, c: Capsule, motion: vec3) -> (i64, SweepHit
     id := -1
     bounds := capsule_bounds(c)
     path := aabb_union(bounds, Aabb{bounds.min + motion, bounds.max + motion})
-    for key in mesh.index.keys[..mesh.index.count] {
-        i := i64(u32(key))
-        b := mesh.index.boxes[i]
-        if b.min.x > path.max.x { break }
-        if !intersects(path, b) { continue }
+    scan := MeshScan{mesh: mesh, region: path}
+    loop {
+        i := next_face(&scan)
+        if i < 0 { break }
         h := sweep(c, motion, mesh.faces[i])
         if !h.hit || (h.depth <= 0.0 && dot(motion, h.normal) >= -0.000001) { continue }
         if !best.hit || h.fraction < best.fraction || (h.fraction == best.fraction && i < id) {
@@ -678,11 +738,10 @@ fn cast_segment(mesh: *TriangleMesh, origin: vec3, motion: vec3) -> (i64, SweepH
     id := -1
     best: SweepHit
     path := Aabb{fmin(origin, origin + motion), fmax(origin, origin + motion)}
-    for key in mesh.index.keys[..mesh.index.count] {
-        i := i64(u32(key))
-        b := mesh.index.boxes[i]
-        if b.min.x > path.max.x { break }
-        if !intersects(path, b) { continue }
+    scan := MeshScan{mesh: mesh, region: path}
+    loop {
+        i := next_face(&scan)
+        if i < 0 { break }
         t := mesh.faces[i]
         f, _, hit := ray_triangle(Ray{origin, motion}, t.a, t.b, t.c)
         if !hit || f > 1.0 || (best.hit && (best.fraction < f || (f == best.fraction && id < i))) { continue }
@@ -762,10 +821,10 @@ fn sweep_rotating(s: Sphere, motion: vec3, b: Obb, box_motion: vec3, turn: vec3)
 
 // World-space sphere or box at the start of a sweep about a moving pivot.
 // Positive radius selects a sphere centred at shape.center.
-struct OrbitShape { shape: Obb, radius: f32, pivot: vec3, motion: vec3, turn: vec3, hull: *ConvexHull, mesh: *TriangleMesh }
+struct OrbitShape { shape: Obb, radius: f32, pivot: vec3, motion: vec3, turn: vec3, hull: *ConvexHull, mesh: *TriangleMesh, half_segment: f32 }
 
 fn sweep_orbit(a: OrbitShape, b: OrbitShape) -> RotationCast {
-    if a.hull != nil || b.hull != nil || a.mesh != nil || b.mesh != nil { return sweep_surface(a, b, false) }
+    if a.half_segment != 0 || b.half_segment != 0 || a.hull != nil || b.hull != nil || a.mesh != nil || b.mesh != nil { return sweep_surface(a, b, false) }
     if a.radius < 0 || b.radius < 0 { return RotationCast{} }
     if a.radius == 0 && b.radius > 0 {
         h := sweep_orbit(b, a)
@@ -1029,11 +1088,12 @@ priv fn poly_patch(a: *Polytope, b: *Polytope, margin: f32) -> BoxManifold {
 fn orbit_extent(o: OrbitShape) -> vec3 {
     if o.hull != nil { return fmax(abs(o.hull.bounds.min), abs(o.hull.bounds.max)) }
     if o.mesh != nil { return fmax(abs(o.mesh.bounds.min), abs(o.mesh.bounds.max)) }
-    if o.radius > 0 { return vec3(o.radius) }
+    if o.radius > 0 { return vec3(o.radius, o.radius + o.half_segment, o.radius) }
     return o.shape.half
 }
 
 fn orbit_bounds(o: OrbitShape) -> Aabb {
+    if o.half_segment > 0 { return capsule_bounds(orbit_capsule(o)) }
     if o.radius > 0 { return sphere_bounds(Sphere{o.shape.center, o.radius}) }
     if o.hull == nil && o.mesh == nil { return obb_bounds(o.shape) }
     bounds := if o.hull != nil { o.hull.bounds } else { o.mesh.bounds }
@@ -1076,6 +1136,7 @@ priv fn sphere_poly(s: Sphere, o: OrbitShape, t: *Triangle, margin: f32) -> BoxM
 }
 
 priv fn convex_pair(a: OrbitShape, b: OrbitShape, t: *Triangle, margin: f32) -> BoxManifold {
+    if a.half_segment > 0 || (t == nil && b.half_segment > 0) { return capsule_pair(a, b, t, margin) }
     if a.radius > 0 { return sphere_poly(Sphere{a.shape.center, a.radius}, b, t, margin) }
     if t == nil && b.radius > 0 {
         m := sphere_poly(Sphere{b.shape.center, b.radius}, a, nil, margin)
@@ -1099,7 +1160,7 @@ priv fn orbit_pose(o: OrbitShape, t: f32) -> OrbitShape {
 
 priv fn orbit_reach(o: OrbitShape) -> f32 {
     arm := length(o.shape.center - o.pivot)
-    return if o.radius > 0 { arm } else { arm + length(orbit_extent(o)) }
+    return if o.radius > 0 { arm + o.half_segment } else { arm + length(orbit_extent(o)) }
 }
 
 priv fn convex_cast(a: OrbitShape, b: OrbitShape, t: *Triangle, blocking: bool) -> RotationCast {
@@ -1146,11 +1207,10 @@ priv fn mesh_query(a: OrbitShape, b: OrbitShape, margin: f32, preferred: vec3, c
     region := mesh_region(a, b, margin)
     q := normalize(b.shape.rotation)
     mesh := b.mesh
-    for key in mesh.index.keys[..mesh.index.count] {
-        id := i64(u32(key))
-        bounds := mesh.index.boxes[id]
-        if bounds.min.x > region.max.x { break }
-        if !intersects(bounds, region) { continue }
+    scan := MeshScan{mesh: mesh, region: region}
+    loop {
+        id := next_face(&scan)
+        if id < 0 { break }
         t := transformed_face(mesh.faces[id], q, b.shape.center)
         if length_sq(cross(t.b - t.a, t.c - t.a)) == 0 { continue }
         if cast_hit != nil {
@@ -1189,7 +1249,7 @@ fn surface_manifold(a: OrbitShape, b: OrbitShape) -> BoxManifold {
 }
 
 priv fn valid_orbit_shape(o: OrbitShape) -> bool {
-    if o.radius < 0 { return false }
+    if o.radius < 0 || o.half_segment < 0 || (o.half_segment > 0 && o.radius == 0) { return false }
     if o.hull != nil { return o.mesh == nil && o.radius == 0 && len(o.hull.vertices) >= 4 && len(o.hull.vertices) <= 64 && len(o.hull.faces) >= 4 && len(o.hull.faces) <= 128 }
     if o.mesh != nil { return o.radius == 0 && length_sq(o.turn) == 0 && length_sq(o.motion) == 0 }
     return o.radius > 0 || min_component(o.shape.half) >= 0
@@ -1197,7 +1257,7 @@ priv fn valid_orbit_shape(o: OrbitShape) -> bool {
 
 fn surface_manifold(a: OrbitShape, b: OrbitShape, margin: f32, preferred: vec3) -> BoxManifold {
     if margin < 0 || !valid_orbit_shape(a) || !valid_orbit_shape(b) { return BoxManifold{} }
-    if a.hull == nil && b.hull == nil && a.mesh == nil && b.mesh == nil { return primitive_patch(a, b, margin) }
+    if a.half_segment == 0 && b.half_segment == 0 && a.hull == nil && b.hull == nil && a.mesh == nil && b.mesh == nil { return primitive_patch(a, b, margin) }
     m: BoxManifold
     if b.mesh != nil { m = mesh_query(a, b, margin, preferred, nil, false) }
     else if a.mesh != nil {
@@ -1210,7 +1270,7 @@ fn surface_manifold(a: OrbitShape, b: OrbitShape, margin: f32, preferred: vec3) 
 
 fn sweep_surface(a: OrbitShape, b: OrbitShape, blocking: bool) -> RotationCast {
     if !valid_orbit_shape(a) || !valid_orbit_shape(b) { return RotationCast{} }
-    if a.hull == nil && b.hull == nil && a.mesh == nil && b.mesh == nil { return sweep_orbit(a, b) }
+    if a.half_segment == 0 && b.half_segment == 0 && a.hull == nil && b.hull == nil && a.mesh == nil && b.mesh == nil { return sweep_orbit(a, b) }
     h: RotationCast
     if b.mesh != nil { mesh_query(a, b, 0.00001, vec3(0), &h, blocking) }
     else if a.mesh != nil {
@@ -1218,4 +1278,99 @@ fn sweep_surface(a: OrbitShape, b: OrbitShape, blocking: bool) -> RotationCast {
         h.normal = -h.normal
     } else { h = convex_cast(a, b, nil, blocking) }
     return h
+}
+
+// Half the distance between cap centres, along the collider's local Y.
+fn orbit_capsule(o: OrbitShape) -> Capsule {
+    d := normalize(o.shape.rotation) * vec3(0, o.half_segment, 0)
+    return Capsule{o.shape.center - d, o.shape.center + d, o.radius}
+}
+
+priv fn rounded_pair(a: Capsule, b: Capsule, margin: f32) -> BoxManifold {
+    x, y := segment_points(a.a, a.b, b.a, b.b)
+    d := length(x - y)
+    n := if d > 0 { (x - y) / d } else { contact(a, b).normal }
+    m := BoxManifold{normal: n, depth: a.radius + b.radius - d}
+    if m.depth < -margin { return m }
+    shift := n * (m.depth * 0.5 - a.radius)
+    add_hit_point(&m, x + shift)
+    // A parallel overlap has a line of support. Keep both ends.
+    for p in [2]vec3{a.a, a.b} {
+        if length_sq(p - nearest_segment(b.a, b.b, p) - n * d) < 1e-10 { add_hit_point(&m, p + shift) }
+    }
+    for p in [2]vec3{b.a, b.b} {
+        if length_sq(nearest_segment(a.a, a.b, p) - p - n * d) < 1e-10 { add_hit_point(&m, p + n * d + shift) }
+    }
+    return m
+}
+
+priv fn capsule_axis(c: Capsule, p: *Polytope, axis: vec3, m: *BoxManifold) {
+    if length_sq(axis) < 1e-14 { return }
+    n := normalize(axis)
+    lo, hi := span_axis(p, n)
+    x := dot(c.a, n)
+    y := dot(c.b, n)
+    u := hi - fmin(x, y) + c.radius
+    v := fmax(x, y) - lo + c.radius
+    if u < m.depth { m.depth = u; m.normal = n }
+    if v < m.depth { m.depth = v; m.normal = -n }
+}
+
+priv fn capsule_edge(c: Capsule, p: *Polytope, a: vec3, b: vec3, m: *BoxManifold) {
+    capsule_axis(c, p, cross(c.b - c.a, b - a), m)
+    capsule_axis(c, p, segment_delta(c.a, c.b, a, b), m)
+}
+
+// Face normals, edge cross products and the closest rounded feature axes.
+priv fn capsule_poly(c: Capsule, o: OrbitShape, t: *Triangle, margin: f32) -> BoxManifold {
+    p: Polytope
+    if t != nil { poly_triangle(&p, *t) } else { poly_shape(&p, o) }
+    m := BoxManifold{depth: INF}
+    for n in p.normals[..p.plane_count] { capsule_axis(c, &p, n, &m) }
+    if t != nil {
+        for i in 0..3 { capsule_edge(c, &p, p.vertices[i], p.vertices[(i + 1) % 3], &m) }
+    } else if o.hull != nil {
+        q := normalize(o.shape.rotation)
+        for f in o.hull.faces {
+            face := transformed_face(f, q, o.shape.center)
+            capsule_edge(c, &p, face.a, face.b, &m)
+            capsule_edge(c, &p, face.b, face.c, &m)
+            capsule_edge(c, &p, face.c, face.a, &m)
+        }
+    } else {
+        for i in 0..8 {
+            for bit in 0..3 {
+                j := i | (1 << bit)
+                if j != i { capsule_edge(c, &p, p.vertices[i], p.vertices[j], &m) }
+            }
+        }
+    }
+    if m.depth < -margin { return m }
+    // Clip the supporting part of the axis to the opposite face at separation.
+    start := c.a + m.normal * (m.depth - c.radius)
+    dir := c.b - c.a
+    low: f32 = 0
+    high: f32 = 1
+    along := dot(dir, m.normal)
+    if along > 0.00001 { high = 0 }
+    if along < -0.00001 { low = 1 }
+    for i in 0..p.plane_count {
+        n := p.normals[i]
+        rate := dot(n, dir)
+        gap := p.offsets[i] - dot(n, start)
+        if rate > 1e-6 { high = fmin(high, gap / rate) }
+        if rate < -1e-6 { low = fmax(low, gap / rate) }
+    }
+    mid := start - m.normal * (m.depth * 0.5)
+    add_hit_point(&m, mid + dir * clamp(low, 0, 1))
+    if high > low { add_hit_point(&m, mid + dir * high) }
+    return m
+}
+
+priv fn capsule_pair(a: OrbitShape, b: OrbitShape, t: *Triangle, margin: f32) -> BoxManifold {
+    if t == nil && a.radius > 0 && b.radius > 0 { return rounded_pair(orbit_capsule(a), orbit_capsule(b), margin) }
+    if a.half_segment > 0 { return capsule_poly(orbit_capsule(a), b, t, margin) }
+    m := capsule_poly(orbit_capsule(b), a, nil, margin)
+    m.normal = -m.normal
+    return m
 }

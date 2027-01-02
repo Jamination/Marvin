@@ -1,0 +1,81 @@
+use std.physics
+fn quad(f: []Triangle, a: vec3, b: vec3, c: vec3, d: vec3) {
+    f[0] = Triangle{a, b, c}
+    f[1] = Triangle{a, c, d}
+}
+fn strip(f: []Triangle, x: f32, y: f32, u: f32, v: f32) {
+    quad(f, vec3(x, y, -4), vec3(x, y, 4), vec3(u, v, 4), vec3(u, v, -4))
+}
+fn actor() -> Capsule { return Capsule{vec3(0, 0.25, 0), vec3(0, 1.25, 0), 0.25} }
+fn main() {
+    settings := WalkSettings{min_ground_y: 0.7, step_height: 0.35, snap_down: 0.35}
+    faces := alloc[Triangle](8)
+    strip(faces, -5, 0, 1, 0)
+    strip(faces[2..], 1, 0, 1, 0.3)
+    strip(faces[4..], 1, 0.3, 6, 0.3)
+    mesh := triangle_mesh(faces[..6])
+    a := actor()
+    climbed := false
+    for _i in 0..30 {
+        walk := mesh.walk_capsule(&a, vec3(0.05, -0.001, 0), settings)
+        if walk.stepped { climbed = true }
+    }
+    assert climbed && abs(a.a.x - 1.5) < 0.002 && abs(a.a.y - 0.55) < 0.001
+    descent := mesh.walk_capsule(&a, vec3(-1, 0, 0), settings)
+    assert descent.grounded && abs(a.a.y - 0.25) < 0.001
+    a = actor()
+    low := settings
+    low.step_height = 0.2
+    for _i in 0..30 { mesh.walk_capsule(&a, vec3(0.05, 0, 0), low) }
+    assert a.a.x < 0.751 && a.a.y < 0.251
+    // A platform tread and static riser can report the same edge hit.
+    base := triangle_mesh(faces[..4])
+    tread := triangle_mesh(faces[4..6])
+    moving := []CharacterPlatform{CharacterPlatform{mesh: &tread}}
+    a = actor()
+    for _i in 0..30 { base.walk_capsule(&a, vec3(0.05, 0, 0), settings, moving) }
+    assert abs(a.a.y - 0.55) < 0.001 && abs(a.a.x - 1.5) < 0.002
+    strip(faces[6..], -2, 1.65, 4, 1.65)
+    roof := triangle_mesh(faces)
+    a = actor()
+    stopped := roof.walk_capsule(&a, vec3(1.5, 0, 0), settings)
+    assert stopped.blocked && !stopped.stepped && a.a.x < 0.751
+    for rise in []f32{1, 5} {
+        strip(faces[2..], 1, 0, 3, rise)
+        ramp := triangle_mesh(faces[..4])
+        a = actor()
+        for _i in 0..30 { ramp.walk_capsule(&a, vec3(0.05, 0, 0), settings) }
+        if rise == 1 { assert a.a.y > 0.45 && a.a.x > 1.35 }
+        else { assert a.a.y < 0.251 && a.a.x < 1 }
+    }
+    strip(faces, -4, 0, 4, 0)
+    tile := triangle_mesh(faces[..2])
+    empty := triangle_mesh([]Triangle{})
+    platform := []CharacterPlatform{CharacterPlatform{mesh: &tile, current: PlatformPose{position: vec3(1, 2, 0), rotation: quat_axis_angle(vec3(0, 1, 0), PI / 2)}}}
+    a = actor()
+    a.a.x = 1
+    a.b.x = 1
+    when MEMORY_COUNTING { start := memory_stats() }
+    ride := empty.walk_capsule(&a, vec3(0), WalkSettings{}, platform)
+    assert ride.grounded && ride.platform == 1 && length(ride.carried - vec3(0, 2, -1)) < 0.0001
+    platform[0].previous = platform[0].current
+    platform[0].current.position.x += 1
+    jump := empty.walk_capsule(&a, vec3(0, 1, 0), settings, platform)
+    assert !jump.grounded && jump.platform == 0 && abs(jump.moved.x) < 0.0001
+    // An upward platform passes through the old foot position in one tick.
+    platform[0] = CharacterPlatform{mesh: &tile, previous: PlatformPose{position: vec3(0, -1, 0)}, current: PlatformPose{position: vec3(0, 2, 0)}}
+    a = actor()
+    lift := empty.walk_capsule(&a, vec3(0), settings, platform)
+    assert lift.grounded && abs(a.a.y - 2.25) < 0.001
+    when MEMORY_COUNTING {
+        work := memory_since(start)
+        assert work.allocations == 0 && work.copies == 0
+    }
+    ceiling := triangle_mesh(faces[6..])
+    platform[0].previous.position.y = 0
+    platform[0].current.position.y = 0.3
+    a = actor()
+    crush := ceiling.walk_capsule(&a, vec3(0), settings, platform)
+    assert crush.crushed && crush.blocked && a.b.y <= 1.401
+    print("walking ok")
+}

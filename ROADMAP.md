@@ -21,6 +21,10 @@ to the documentation or a runnable example.
 
 ## Completed milestones
 
+- [x] [Mesh BVH acceleration](docs/std/geometry.md#capsules-and-triangle-meshes),
+  [dynamic capsules](docs/std/physics.md#dynamic-capsules) and
+  [walking on stairs, slopes and moving platforms](docs/std/physics.md#walking-on-stairs-and-slopes).
+
 - [x] [Rigid bodies against static meshes and convex hulls](docs/std/physics.md#static-meshes-and-dynamic-hulls),
   [compound mass and inertia fitting](docs/std/physics.md#compound-mass-and-inertia)
   and a [pyramid drop example](examples/physics_hull.marv).

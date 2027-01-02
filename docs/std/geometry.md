@@ -104,8 +104,10 @@ the remaining motion from that pose.
 For a shape mounted away from its rotation centre, use `sweep_orbit(a, b)`.
 Each `OrbitShape` contains an initial world-space `shape: Obb`, a world
 `pivot`, its linear displacement `motion` and a world-axis `turn` vector.
-A positive `radius` selects a sphere at `shape.center`. Zero selects the
-box. Set `pivot` to the initial centre for rotation in place. The result
+A positive `radius` selects a sphere at `shape.center`. Add a positive
+`half_segment` for a capsule along the rotated local Y axis.
+`orbit_capsule(o)` returns its world endpoints and radius. Zero radius
+and zero half length select the box. Set `pivot` to the initial centre for rotation in place. The result
 uses the same `RotationCast` limits as `sweep_rotating`.
 
 ## Convex hulls
@@ -141,9 +143,14 @@ Triangle vertices are in world coordinates. The triangle is double-sided.
 `closest_point(triangle, p)` includes edges and vertices. A sphere or
 capsule can also be swept against an individual triangle.
 
-`mesh := triangle_mesh(faces)` copies the triangle slice and builds a box
-index once. Keep it alive in a long-lived arena. Build a new snapshot if
-the geometry changes. Each query returns `(face_index, SweepHit)` with
+`mesh := triangle_mesh(faces)` copies the triangle slice and builds a
+bounding volume hierarchy (BVH) over the face bounds. It splits the
+widest centroid axis at the median and stores up to four faces per leaf.
+A query skips a whole subtree on a bounds miss. Segment, sphere, capsule
+and rigid-body queries share the hierarchy. Each traversal uses a local
+cursor with no heap allocations. Construction takes additional time and
+linear storage. Keep the snapshot in a long-lived arena and rebuild it
+when geometry changes. Each query returns `(face_index, SweepHit)` with
 index -1 on a miss. Original input order breaks equal-time ties.
 
 | Query | Behaviour |
@@ -159,3 +166,13 @@ while retaining penetrations. Within the broad-phase candidates a gap of
 conservatively stops, so grazing motion can stop early. Very deep penetration
 can require several corrections. Use [move_capsule](physics.md#character-movement)
 to slide along blocking faces.
+
+The [mesh benchmark](../../examples/physics_mesh_bench.marv) reports build
+time separately from 4,096 segment casts and 4,096 capsule casts over
+32,768 triangles. It verifies the original face IDs and checks allocation
+counts when instrumented.
+
+```sh
+./build/marvin bench examples/physics_mesh_bench.marv --cpu native --runs 5
+./build/marvin run examples/physics_mesh_bench.marv --cpu native --count-memory
+```
