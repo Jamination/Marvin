@@ -134,3 +134,19 @@ test "trigger crossings respect layer vetoes and preserve velocity" {
         return s.event_count == 2 && s.events[0].phase == CollisionBegin && s.events[1].phase == CollisionEnd && s.events[0].trigger
     })
 }
+
+test "compound inertia reproduces impulses in a rotated principal frame" {
+    property("rotated mass", fn(c: *PropertyCase) -> bool {
+        h := vec3(f32(c.integer(1, 10)), f32(c.integer(1, 10)), f32(c.integer(1, 10))) * 0.25
+        axis := vec3(f32(c.integer(-10, 10)), f32(c.integer(1, 10)), f32(c.integer(-10, 10)))
+        q := quat_axis_angle(axis, f32(c.integer(-30, 30)) * 0.1)
+        s := box_solver(1, 0, 1, 0)
+        s.children[0] = Collider{shape: Obb{half: h, rotation: q}}
+        bodies := []BoxBody{BoxBody{shape: Obb{half: vec3(1)}}}
+        if !s.fit_compound([]BallBody{}, bodies, []Joint{}, 0, 1) { return false }
+        mass := 8 * h.x * h.y * h.z
+        impulse := q * vec3(0, 0, mass * (h.y * h.y + h.z * h.z) / 3)
+        bodies[0].apply_impulse(impulse, q * vec3(0, 1, 0))
+        return length(bodies[0].spin - q * vec3(1, 0, 0)) < 0.0001
+    })
+}

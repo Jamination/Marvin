@@ -1,6 +1,6 @@
 # Fixed-step physics
 
-`use std.physics` for experimental 3D sphere and cuboid solvers and
+`use std.physics` for experimental 3D rigid-body solvers and
 kinematic capsule movement against static triangle meshes. The game owns the arrays and decides when to step them.
 For collision tests alone see [std.geometry](geometry.md).
 
@@ -188,16 +188,87 @@ A zeroed slot is inactive. Set it back to `Collider{}` to remove the child.
 |---|---|
 | Sphere | Positive `radius` and local offset in `shape.center` |
 | Box | Zero `radius`, positive `shape.half`, local `shape.center` and `shape.rotation` |
+| Convex hull | `hull` points to a prebuilt convex solid |
+| Static mesh | `mesh` points to an indexed triangle snapshot |
 
 The parent rotates the offsets and orientations. Children on the same
 body never collide with one another. Each child has its own broad-phase
 bounds, contact cache and [swept motion about the body centre](geometry.md#oriented-boxes).
 The solver applies impulses to the parent at the world contact point.
-Children add no mass. The main shape still defines the centre of mass
-and inertia, even when its filter is disabled. For a compound made only
-of children, supply a valid main shape approximating the mass distribution
-and disable its main filter. Editing filters or child definitions resets
-sleep groups and cached impulses.
+By default the main body defines mass and inertia, even if its main
+filter is disabled. Use `fit_compound` to derive both from the child
+solids. Editing filters or child definitions resets sleep groups and
+cached impulses.
+
+## Static meshes and dynamic hulls
+
+Run `./build/marvin run examples/physics_hull.marv` to drop a solid
+[pyramid onto a two-triangle floor](../../examples/physics_hull.marv).
+Use the same mixed solver for spheres, boxes and convex hulls.
+
+```marvin
+s := box_solver(2, 0, 2, 4)
+s.filters[0].disabled = true
+s.children[0] = Collider{body: 0, mesh: &floor_mesh}
+s.children[1] = Collider{body: 1, hull: &pyramid}
+assert s.fit_compound([]BallBody{}, bodies, []Joint{}, 1, 1.0)
+```
+
+- Build `floor_mesh` with [triangle_mesh](geometry.md#capsules-and-triangle-meshes).
+  Its owner must have zero inverse mass. Disable the owner's main filter
+  when the mesh is the entire collision surface. The owner still needs
+  valid primary shape dimensions. Meshes can contain disconnected and
+  concave surfaces. Faces are double-sided. Degenerate faces are skipped.
+- Build `pyramid` with [convex_hull](geometry.md#convex-hulls). Check
+  `len(pyramid.faces) > 0` before attaching it. Several hull children can
+  approximate a concave moving object. Set `shape.center` and
+  `shape.rotation` for each child's local transform. Use zero radius for
+  meshes and hulls. Keep both the referenced values and their underlying
+  storage alive and unchanged while attached. Replace the pointer with
+  a new snapshot when editing geometry.
+- Contacts use the same filters, triggers, warm starts, sleep groups and
+  events as primitive children. Events identify the child as a whole.
+  Nearby coplanar triangles can contribute points to one manifold.
+  At corners a discrete pass resolves one contact normal per collider
+  pair. Use additional passes for complex contact regions. Fast sweeps
+  select the earliest blocking face, so touching the floor does not
+  hide a wall in the same mesh. Mesh-to-mesh contacts are unsupported.
+
+The [hull benchmark](../../examples/physics_hull_bench.marv) drops 32 active
+pyramids onto 512 indexed triangles with sleeping disabled. It checks
+settled heights and contact counts, then reports the last 120 ticks.
+
+```sh
+./build/marvin bench examples/physics_hull_bench.marv --cpu native --runs 5
+./build/marvin run examples/physics_hull_bench.marv --cpu native --count-memory
+```
+
+## Compound mass and inertia
+
+`compound_mass(children, body, density)` returns `MassProperties` with
+mass, local centre of mass and a symmetric inertia tensor about that
+centre. `inertia.diagonal` holds the xx, yy and zz entries.
+`inertia.off` holds yz, zx and xy. A positive uniform density applies
+to every enabled solid child. Triggers, unused slots, disabled children
+and static meshes contribute no mass. Overlapping solids count their
+shared volume twice. An empty result has zero mass.
+
+Call `solver.fit_compound(balls, boxes, joints, body, density)` at setup
+and again after changing the mass distribution. Pass all attached
+joints, using the same body order as the simulation. On success it
+
+- disables the main collider and uses the children as the complete solid,
+- sets inverse mass, stores the full inverse inertia for unit mass and wakes the owner,
+- moves the body origin to the centre of mass and adjusts linear velocity
+  for the existing spin,
+- shifts child offsets and live joint anchors to preserve world positions.
+
+The operation returns false without changing the body if the owner is
+invalid, has an enabled mesh, or lacks usable mass or inertia. Render
+from the adjusted offsets if art uses the old origin. Keep a zero
+`unit_inverse` for the usual sphere or cuboid inertia. The solver scales
+the fitted tensor by `inverse_mass`, so changing mass alone preserves
+the fitted shape. No fitting work occurs during a step.
 
 ## Collision events
 

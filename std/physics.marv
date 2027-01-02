@@ -10,6 +10,7 @@ struct BallBody {
     rotation: quat
     sleeping: bool
     quiet_time: f32
+    unit_inverse: InertiaTensor
 }
 
 // A sphere pair has a single contact point. Keep the accumulated impulse
@@ -69,7 +70,7 @@ fn apply_impulse(body: *BallBody, impulse: vec3, point: vec3) {
     if body.inverse_mass == 0.0 { return }
     body.wake()
     body.velocity += impulse * body.inverse_mass
-    body.spin += cross(point - body.shape.center, impulse) * inverse_inertia(body)
+    body.spin += ball_response(body, cross(point - body.shape.center, impulse))
 }
 
 priv fn surface_speed(body: *BallBody, arm: vec3) -> vec3 {
@@ -85,11 +86,11 @@ fn wake(body: *BallBody) {
 priv fn push_pair(a: *BallBody, b: *BallBody, ra: vec3, rb: vec3, impulse: vec3) {
     if a.inverse_mass > 0.0 {
         a.velocity += impulse * a.inverse_mass
-        a.spin += cross(ra, impulse) * inverse_inertia(a)
+        a.spin += ball_response(a, cross(ra, impulse))
     }
     if b.inverse_mass > 0.0 {
         b.velocity -= impulse * b.inverse_mass
-        b.spin -= cross(rb, impulse) * inverse_inertia(b)
+        b.spin -= ball_response(b, cross(rb, impulse))
     }
 }
 
@@ -144,6 +145,12 @@ priv fn resolve_pair(s: *BallSolver, a: *BallBody, b: *BallBody, c: Contact, slo
     impulse := n * normal
     if s.friction > 0.0 && normal > 0.0 {
         k := mass + length_sq(ra) * inverse_inertia(a) + length_sq(rb) * inverse_inertia(b)
+        if a.unit_inverse.diagonal.x > 0 || b.unit_inverse.diagonal.x > 0 {
+            dir := normalize(rel - n * vn)
+            ta := cross(ra, dir)
+            tb := cross(rb, dir)
+            k = mass + dot(ta, ball_response(a, ta)) + dot(tb, ball_response(b, tb))
+        }
         tangent := slot.impulse - n * old - (rel - n * vn) / k
         limit := s.friction * normal
         if length_sq(tangent) > limit * limit { tangent = normalize(tangent) * limit }
@@ -380,6 +387,7 @@ struct BoxBody {
     spin: vec3
     sleeping: bool
     quiet_time: f32
+    unit_inverse: InertiaTensor
 }
 
 // Transform torque into the principal frame, apply the inverse diagonal
@@ -387,6 +395,7 @@ struct BoxBody {
 priv fn box_inertia(b: *BoxBody, torque: vec3) -> vec3 {
     if b.inverse_mass == 0.0 { return vec3(0) }
     q := normalize(b.shape.rotation)
+    if b.unit_inverse.diagonal.x > 0 { return tensor_response(b.unit_inverse, q, torque, b.inverse_mass) }
     h := b.shape.half * b.shape.half
     diagonal := vec3(h.y + h.z, h.x + h.z, h.x + h.y)
     return q * ((conjugate(q) * torque) * (3.0 * b.inverse_mass) / diagonal)
@@ -444,7 +453,8 @@ priv fn impulse_mass(p: RigidPart, point: vec3, axis: vec3) -> f32 {
     if p.mass_inv == 0.0 { return 0.0 }
     arm := point - *p.center
     if p.box != nil { return effective_mass(p.box, arm, axis) }
-    return p.mass_inv + length_sq(cross(arm, axis)) * inverse_inertia(p.ball)
+    torque := cross(arm, axis)
+    return p.mass_inv + dot(torque, ball_response(p.ball, torque))
 }
 
 priv fn rigid_push(p: RigidPart, impulse: vec3, point: vec3) {
@@ -456,7 +466,7 @@ priv fn rigid_push(p: RigidPart, impulse: vec3, point: vec3) {
 
 priv fn angular_response(p: RigidPart, torque: vec3) -> vec3 {
     if p.mass_inv == 0 { return vec3(0) }
-    return if p.box != nil { box_inertia(p.box, torque) } else { torque * inverse_inertia(p.ball) }
+    return if p.box != nil { box_inertia(p.box, torque) } else { ball_response(p.ball, torque) }
 }
 
 priv fn patch(a: RigidPart, b: RigidPart, margin: f32) -> BoxManifold {
@@ -471,7 +481,7 @@ priv fn patch(a: RigidPart, b: RigidPart, margin: f32) -> BoxManifold {
 }
 
 struct CollisionFilter { layer: i64, ignore: u64, trigger: bool, disabled: bool }
-struct Collider { body: i64, shape: Obb, radius: f32, filter: CollisionFilter }
+struct Collider { body: i64, shape: Obb, radius: f32, filter: CollisionFilter, hull: *ConvexHull, mesh: *TriangleMesh }
 enum CollisionPhase { CollisionBegin, CollisionStay, CollisionEnd }
 struct CollisionEvent {
     phase: CollisionPhase
@@ -538,7 +548,7 @@ priv fn surface(s: *BoxSolver, n: i64, id: i64) -> CollisionFilter {
     if id < n { return s.filters[id] }
     child := s.children[id - n]
     f := child.filter
-    if child.radius == 0 && child.shape.half == vec3(0) { f.disabled = true }
+    if child.hull == nil && child.mesh == nil && child.radius == 0 && child.shape.half == vec3(0) { f.disabled = true }
     return f
 }
 
@@ -552,23 +562,14 @@ priv fn shape_at(s: *BoxSolver, n: i64, id: i64, p: RigidPart, dt: f32) -> Orbit
         q := normalize(*p.rotation)
         o.shape = Obb{*p.center + q * c.shape.center, c.shape.half, q * normalize(c.shape.rotation)}
         o.radius = c.radius
+        o.hull = c.hull
+        o.mesh = c.mesh
     }
     return o
 }
 
 priv fn contact_shapes(a: OrbitShape, b: OrbitShape, margin: f32) -> BoxManifold {
-    if a.radius == 0 {
-        if b.radius == 0 { return box_manifold(a.shape, b.shape, margin) }
-        m := contact_shapes(b, a, margin)
-        m.normal = -m.normal
-        return m
-    }
-    sphere := Sphere{a.shape.center, a.radius + margin}
-    c := if b.radius > 0 { contact(sphere, Sphere{b.shape.center, b.radius}) } else { contact(sphere, b.shape) }
-    if !c.hit { return BoxManifold{} }
-    m := BoxManifold{count: 1, normal: c.normal, depth: fmax(0, c.depth - margin)}
-    m.points[0] = sphere.center - c.normal * (a.radius - m.depth * 0.5)
-    return m
+    return surface_manifold(a, b, margin, vec3(0))
 }
 
 priv fn collider_patch(s: *BoxSolver, n: i64, i: i64, j: i64, a: RigidPart, b: RigidPart, margin: f32) -> BoxManifold {
@@ -579,6 +580,11 @@ priv fn collider_patch(s: *BoxSolver, n: i64, i: i64, j: i64, a: RigidPart, b: R
 priv fn fast_collider(s: *BoxSolver, n: i64, id: i64, p: RigidPart, dt: f32) -> bool {
     if id < n { return needs_cast(p, dt) }
     c := s.children[id - n]
+    if c.mesh != nil { return false }
+    if c.hull != nil {
+        travel := (length(linear(p)) + length(angular(p)) * (length(c.shape.center) + length(orbit_extent(OrbitShape{hull: c.hull})))) * dt
+        return travel >= 0.5 * c.hull.inner_radius
+    }
     radius := length(c.shape.center)
     extent := c.radius
     if extent == 0 { radius += length(c.shape.half); extent = min_component(c.shape.half) }
@@ -598,10 +604,10 @@ priv fn fill_bounds(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f32,
             if dt > 0 && needs_cast(p, dt) { fast_motion = true }
         } else {
             o := shape_at(s, n, id, p, dt)
-            bounds = if o.radius > 0 { sphere_bounds(Sphere{o.shape.center, o.radius}) } else { obb_bounds(o.shape) }
+            bounds = orbit_bounds(o)
             if dt > 0 {
                 reach := length(o.shape.center - o.pivot)
-                if o.radius == 0 { reach += length(o.shape.half) }
+                if o.radius == 0 { reach += length(orbit_extent(o)) }
                 pad := vec3(fmin(2, length(o.turn)) * reach)
                 bounds = aabb_union(Aabb{bounds.min - pad, bounds.max + pad}, Aabb{bounds.min + o.motion - pad, bounds.max + o.motion + pad})
                 if fast_collider(s, n, id, p, dt) { fast_motion = true }
@@ -883,8 +889,12 @@ priv fn begin_groups(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints:
         if c != s.last_children[i] { reset = true; s.last_children[i] = c }
         if surface(s, n, n + i).disabled { continue }
         assert c.body >= 0 && c.body < n && c.filter.layer >= 0 && c.filter.layer < 64, "invalid collider owner or layer"
-        assert c.radius > 0 || (c.radius == 0 && min_component(c.shape.half) > 0), "invalid collider shape"
-        reach := length(c.shape.center) + (if c.radius > 0 { c.radius } else { length(c.shape.half) })
+        if c.mesh != nil {
+            assert c.hull == nil && c.radius == 0 && part(balls, boxes, c.body).mass_inv == 0, "a triangle mesh requires a static owner"
+        } else if c.hull != nil {
+            assert c.radius == 0 && len(c.hull.vertices) >= 4 && len(c.hull.vertices) <= 64 && len(c.hull.faces) <= 128, "invalid convex hull"
+        } else { assert c.radius > 0 || (c.radius == 0 && min_component(c.shape.half) > 0), "invalid collider shape" }
+        reach := length(c.shape.center) + (if c.radius > 0 { c.radius } else { length(orbit_extent(OrbitShape{shape: c.shape, hull: c.hull, mesh: c.mesh})) })
         s.child_reach[c.body] = fmax(s.child_reach[c.body], reach)
         if c.filter.trigger { s.has_triggers = true }
     }
@@ -1100,6 +1110,18 @@ priv fn closing(a: RigidPart, b: RigidPart, m: BoxManifold) -> bool {
     return false
 }
 
+priv fn impact_patch(s: *BoxSolver, n: i64, i: i64, j: i64, a: RigidPart, b: RigidPart, normal: vec3) -> BoxManifold {
+    if j >= n && (s.children[j - n].mesh != nil || (i >= n && s.children[i - n].mesh != nil)) {
+        return surface_manifold(shape_at(s, n, i, a, 0), shape_at(s, n, j, b, 0), 0.00002, normal)
+    }
+    return collider_patch(s, n, i, j, a, b, 0.00002)
+}
+
+priv fn cast_children(u: OrbitShape, v: OrbitShape) -> RotationCast {
+    if u.mesh != nil || v.mesh != nil { return sweep_surface(u, v, true) }
+    return sweep_orbit(u, v)
+}
+
 priv fn advance_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f32) {
     n := len(balls) + len(boxes)
     left := dt
@@ -1128,9 +1150,9 @@ priv fn advance_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f3
             b := part(balls, boxes, y)
             if !fast_collider(s, n, i, a, left) && !fast_collider(s, n, j, b, left) { continue }
             if dormant(a) && dormant(b) { continue }
-            h := if j < n { cast_parts(a, b, left) } else { sweep_orbit(shape_at(s, n, i, a, left), shape_at(s, n, j, b, left)) }
+            h := if j < n { cast_parts(a, b, left) } else { cast_children(shape_at(s, n, i, a, left), shape_at(s, n, j, b, left)) }
             if (!h.hit && !h.limited) || h.fraction > earliest.fraction { continue }
-            if h.hit && h.fraction == 0.0 && !closing(a, b, collider_patch(s, n, i, j, a, b, 0.00002)) {
+            if h.hit && h.fraction == 0.0 && !closing(a, b, impact_patch(s, n, i, j, a, b, h.normal)) {
                 // A separating face can turn back into the same obstacle.
                 turn: f32
                 if a.box != nil || i >= n { turn += length(angular(a)) * left }
@@ -1157,7 +1179,7 @@ priv fn advance_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f3
         }
         a := part(balls, boxes, owner(s, n, first))
         b := part(balls, boxes, owner(s, n, second))
-        m := collider_patch(s, n, first, second, a, b, 0.00002)
+        m := impact_patch(s, n, first, second, a, b, earliest.normal)
         if m.count == 0 { break }
         observe(s, n, first, second, m, false, true, false)
         solve_patch(s, a, b, m, nil)
@@ -1543,4 +1565,134 @@ priv fn solve_joint(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, j: Joint
 
 fn step_boxes(s: *BoxSolver, boxes: []BoxBody, joints: []Joint, dt: f32) {
     s.step_mixed([]BallBody{}, boxes, joints, dt)
+}
+
+// Symmetric matrix. The three off-diagonal entries are yz, zx and xy.
+struct InertiaTensor { diagonal: vec3, off: vec3 }
+struct MassProperties { mass: f32, center: vec3, inertia: InertiaTensor }
+
+priv fn tensor_mul(t: InertiaTensor, v: vec3) -> vec3 {
+    return t.diagonal * v + t.off.zxy * v.yzx + t.off.yzx * v.zxy
+}
+
+priv fn unit_response(m: MassProperties) -> InertiaTensor {
+    d := m.inertia.diagonal / m.mass
+    p := m.inertia.off / m.mass
+    diag := d.yzx * d.zxy - p * p
+    cross_terms := p.yzx * p.zxy - p * d
+    det := d.x * diag.x + p.z * cross_terms.z + p.y * cross_terms.y
+    if !(det > 0 && min_component(diag) > 0) { return InertiaTensor{} }
+    return InertiaTensor{diag / det, cross_terms / det}
+}
+
+priv fn tensor_response(t: InertiaTensor, q: quat, torque: vec3, inv: f32) -> vec3 {
+    return q * (tensor_mul(t, conjugate(q) * torque) * inv)
+}
+
+priv fn ball_response(b: *BallBody, torque: vec3) -> vec3 {
+    if b.unit_inverse.diagonal.x > 0 { return tensor_response(b.unit_inverse, normalize(b.rotation), torque, b.inverse_mass) }
+    return torque * inverse_inertia(b)
+}
+
+// Add weight times (dot(v,v) I - outer(v,v)). This covers both
+// parallel-axis shifts and the second moments of a tetrahedron.
+priv fn add_moment(t: *InertiaTensor, v: vec3, weight: f32) {
+    squares := v * v
+    t.diagonal += (squares.yzx + squares.zxy) * weight
+    t.off -= v.yzx * v.zxy * weight
+}
+
+priv fn child_mass(c: Collider, density: f32) -> MassProperties {
+    q := normalize(c.shape.rotation)
+    result := MassProperties{center: c.shape.center}
+    if c.radius > 0 {
+        r := c.radius
+        result.mass = density * (4.0 / 3.0) * PI * r * r * r
+        result.inertia.diagonal = vec3(0.4 * result.mass * r * r)
+    } else if c.hull != nil {
+        if len(c.hull.vertices) == 0 { return MassProperties{} }
+        origin := c.hull.vertices[0]
+        first: vec3
+        for t in c.hull.faces {
+            a := q * (t.a - origin)
+            b := q * (t.b - origin)
+            v := q * (t.c - origin)
+            mass := density * dot(a, cross(b, v)) / 6
+            result.mass += mass
+            first += (a + b + v) * (mass / 4)
+            add_moment(&result.inertia, a, mass / 20)
+            add_moment(&result.inertia, b, mass / 20)
+            add_moment(&result.inertia, v, mass / 20)
+            add_moment(&result.inertia, a + b + v, mass / 20)
+        }
+        if result.mass <= 0 { return MassProperties{} }
+        center := first / result.mass
+        result.center += q * origin + center
+        add_moment(&result.inertia, center, -result.mass)
+    } else {
+        h := c.shape.half
+        if min_component(h) <= 0 { return MassProperties{} }
+        result.mass = 8 * density * h.x * h.y * h.z
+        for i in 0..3 {
+            arm: vec3
+            arm[i] = h[i]
+            add_moment(&result.inertia, q * arm, result.mass / 3)
+        }
+    }
+    return result
+}
+
+// Merge in centroid coordinates to avoid subtracting two large moments
+// when a compact compound is far from its original local origin.
+fn compound_mass(children: []Collider, body: i64, density: f32) -> MassProperties {
+    out: MassProperties
+    if !(density > 0 && density - density == 0) { return out }
+    for c in children {
+        if c.body != body || c.filter.disabled || c.filter.trigger || c.mesh != nil { continue }
+        m := child_mass(c, density)
+        if m.mass <= 0 { continue }
+        if out.mass == 0 { out = m; continue }
+        delta := m.center - out.center
+        total := out.mass + m.mass
+        add_moment(&out.inertia, delta, out.mass * (m.mass / total))
+        out.inertia.diagonal += m.inertia.diagonal
+        out.inertia.off += m.inertia.off
+        out.center += delta * (m.mass / total)
+        out.mass = total
+    }
+    return out
+}
+
+// Fit an owner to its child solids. The primary shape becomes inactive.
+// Preserve the rigid velocity field and all attached world-space anchors.
+fn fit_compound(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Joint, body: i64, density: f32) -> bool {
+    if body < 0 || body >= len(balls) + len(boxes) || body >= len(s.filters) { return false }
+    for c in s.children { if c.body == body && c.mesh != nil && !c.filter.disabled { return false } }
+    m := compound_mass(s.children, body, density)
+    if !(m.mass > 0) { return false }
+    response := unit_response(m)
+    if !(response.diagonal.x > 0) { return false }
+    p := part(balls, boxes, body)
+    offset := normalize(*p.rotation) * m.center
+    *p.center += offset
+    *p.velocity += cross(*p.spin, offset)
+    if p.ball != nil {
+        p.ball.unit_inverse = response
+        p.ball.inverse_mass = 1 / m.mass
+        p.ball.wake()
+    } else {
+        p.box.unit_inverse = response
+        p.box.inverse_mass = 1 / m.mass
+        p.box.wake()
+    }
+    s.filters[body].disabled = true
+    for i, c in s.children {
+        if c.body == body && (c.hull != nil || c.radius > 0 || c.shape.half != vec3(0)) { s.children[i].shape.center -= m.center }
+    }
+    for i, j in joints {
+        if j.kind == JointOff { continue }
+        if j.a == body { joints[i].anchor_a -= m.center }
+        if j.b == body { joints[i].anchor_b -= m.center }
+    }
+    return true
 }

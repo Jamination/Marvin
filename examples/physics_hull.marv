@@ -1,0 +1,34 @@
+// Drop a solid pyramid onto a floor built from two triangles.
+use std.physics
+
+fn main() {
+    floor_mesh := triangle_mesh([]Triangle{
+        Triangle{vec3(-8, 0, -8), vec3(8, 0, -8), vec3(8, 0, 8)},
+        Triangle{vec3(-8, 0, -8), vec3(8, 0, 8), vec3(-8, 0, 8)},
+    })
+    pyramid := convex_hull([]vec3{
+        vec3(-1, 0, -1), vec3(1, 0, -1), vec3(1, 0, 1), vec3(-1, 0, 1), vec3(0, 2, 0),
+    })
+    assert len(pyramid.faces) > 0
+    bodies := []BoxBody{
+        BoxBody{shape: Obb{half: vec3(1)}},
+        BoxBody{shape: Obb{center: vec3(0, 4, 0), half: vec3(1)}},
+    }
+    s := box_solver(2, 0, 2, 4)
+    s.gravity = vec3(0, -9.81, 0)
+    s.filters[0].disabled = true
+    s.children[0] = Collider{body: 0, mesh: &floor_mesh}
+    s.children[1] = Collider{body: 1, hull: &pyramid}
+    // Use the solid hull for mass, local inertia and collision.
+    assert s.fit_compound([]BallBody{}, bodies, []Joint{}, 1, 1.0)
+    print("mass", 1.0 / bodies[1].inverse_mass)
+    for tick in 0..360 {
+        s.step_boxes(bodies, 1.0 / 120.0)
+        assert s.unspent_time == 0 && !s.event_overflow
+        for event in s.events[..s.event_count] {
+            if event.phase == CollisionBegin { print("floor contact at tick", tick) }
+        }
+    }
+    print("resting centre", bodies[1].shape.center)
+    assert bodies[1].sleeping && abs(bodies[1].shape.center.y - 0.5) < 0.001
+}

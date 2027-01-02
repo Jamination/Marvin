@@ -21,6 +21,10 @@ to the documentation or a runnable example.
 
 ## Completed milestones
 
+- [x] [Rigid bodies against static meshes and convex hulls](docs/std/physics.md#static-meshes-and-dynamic-hulls),
+  [compound mass and inertia fitting](docs/std/physics.md#compound-mass-and-inertia)
+  and a [pyramid drop example](examples/physics_hull.marv).
+
 - [x] [Collision filters and triggers](docs/std/physics.md#collision-filters-and-triggers),
   [compound colliders](docs/std/physics.md#compound-colliders) and
   [contact events](docs/std/physics.md#collision-events) with a [door sensor example](examples/physics_sensor.marv).

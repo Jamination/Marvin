@@ -493,7 +493,7 @@ fn sweep(s: Sphere, motion: vec3, b: Obb) -> SweepHit {
 // Capsule endpoints are the centres of the hemispheres.
 struct Capsule { a: vec3, b: vec3, radius: f32 }
 struct Triangle { a: vec3, b: vec3, c: vec3 }
-struct TriangleMesh { faces: []Triangle, index: BoxIndex }
+struct TriangleMesh { faces: []Triangle, index: BoxIndex, bounds: Aabb }
 
 fn capsule_bounds(c: Capsule) -> Aabb {
     return Aabb{fmin(c.a, c.b) - vec3(c.radius), fmax(c.a, c.b) + vec3(c.radius)}
@@ -642,7 +642,9 @@ fn triangle_mesh(faces: []Triangle) -> TriangleMesh {
         index.boxes[i] = Aabb{fmin(t.a, fmin(t.b, t.c)), fmax(t.a, fmax(t.b, t.c))}
     }
     index.rebuild(index.boxes)
-    return TriangleMesh{clone(faces), index}
+    bounds: Aabb
+    for i, b in index.boxes { bounds = if i == 0 { b } else { aabb_union(bounds, b) } }
+    return TriangleMesh{clone(faces), index, bounds}
 }
 
 // Return the earliest blocking face. Ignore separating or sliding touches.
@@ -760,9 +762,10 @@ fn sweep_rotating(s: Sphere, motion: vec3, b: Obb, box_motion: vec3, turn: vec3)
 
 // World-space sphere or box at the start of a sweep about a moving pivot.
 // Positive radius selects a sphere centred at shape.center.
-struct OrbitShape { shape: Obb, radius: f32, pivot: vec3, motion: vec3, turn: vec3 }
+struct OrbitShape { shape: Obb, radius: f32, pivot: vec3, motion: vec3, turn: vec3, hull: *ConvexHull, mesh: *TriangleMesh }
 
 fn sweep_orbit(a: OrbitShape, b: OrbitShape) -> RotationCast {
+    if a.hull != nil || b.hull != nil || a.mesh != nil || b.mesh != nil { return sweep_surface(a, b, false) }
     if a.radius < 0 || b.radius < 0 { return RotationCast{} }
     if a.radius == 0 && b.radius > 0 {
         h := sweep_orbit(b, a)
@@ -775,4 +778,444 @@ fn sweep_orbit(a: OrbitShape, b: OrbitShape) -> RotationCast {
     if a.radius > 0 { x.half = vec3(0); radius = a.radius + b.radius }
     if b.radius > 0 { y.half = vec3(0) }
     return orbit_cast(x, a.motion, a.turn, x.center - a.pivot, radius, y, b.motion, b.turn, y.center - b.pivot)
+}
+
+// Incremental 3D hull. Orient every new face away from an interior point.
+// The 64-point limit also bounds narrow-phase scratch storage.
+struct ConvexHull { faces: []Triangle, vertices: []vec3, bounds: Aabb, inner_radius: f32 }
+priv struct HullEdge { a: vec3, b: vec3 }
+
+priv fn outward(a: vec3, b: vec3, c: vec3, inside: vec3) -> Triangle {
+    if dot(cross(b - a, c - a), inside - a) > 0 { return Triangle{b, a, c} }
+    return Triangle{a, b, c}
+}
+
+priv fn horizon(edges: []HullEdge, count: i64, a: vec3, b: vec3) -> i64 {
+    for i in 0..count {
+        if edges[i].a == b && edges[i].b == a {
+            edges[i] = edges[count - 1]
+            return count - 1
+        }
+    }
+    edges[count] = HullEdge{a, b}
+    return count + 1
+}
+
+fn convex_hull(points: []vec3) -> ConvexHull {
+    if len(points) < 4 || len(points) > 64 { return ConvexHull{} }
+    a := points[0]
+    b := a
+    for p in points { if length_sq(p - a) > length_sq(b - a) { b = p } }
+    scale0 := length(b - a)
+    if scale0 == 0 { return ConvexHull{} }
+    eps := scale0 * 0.000001
+    c := a
+    for p in points { if length_sq(cross(b - a, p - a)) > length_sq(cross(b - a, c - a)) { c = p } }
+    if length(cross(b - a, c - a)) <= eps * scale0 { return ConvexHull{} }
+    n := normalize(cross(b - a, c - a))
+    d := a
+    for p in points { if abs(dot(n, p - a)) > abs(dot(n, d - a)) { d = p } }
+    if abs(dot(n, d - a)) <= eps { return ConvexHull{} }
+    inside := a + ((b - a) + (c - a) + (d - a)) * 0.25
+    faces := alloc[Triangle](2 * len(points))
+    faces[0] = outward(a, b, c, inside)
+    faces[1] = outward(a, c, d, inside)
+    faces[2] = outward(a, d, b, inside)
+    faces[3] = outward(b, d, c, inside)
+    count := 4
+    edges: [384]HullEdge
+    for p in points {
+        if p == a || p == b || p == c || p == d { continue }
+        keep := 0
+        rim := 0
+        for f in faces[..count] {
+            axis := normalize(cross(f.b - f.a, f.c - f.a))
+            if dot(axis, p - f.a) > eps {
+                rim = horizon(edges[..], rim, f.a, f.b)
+                rim = horizon(edges[..], rim, f.b, f.c)
+                rim = horizon(edges[..], rim, f.c, f.a)
+            } else { faces[keep] = f; keep += 1 }
+        }
+        count = keep
+        for e in edges[..rim] {
+            if count >= len(faces) || length_sq(cross(e.b - e.a, p - e.a)) == 0 { return ConvexHull{} }
+            faces[count] = outward(e.a, e.b, p, inside)
+            count += 1
+        }
+    }
+    vertices := alloc[vec3](len(points))
+    size := 0
+    bounds := Aabb{a, a}
+    for f in faces[..count] {
+        for p in [3]vec3{f.a, f.b, f.c} {
+            found := false
+            for q in vertices[..size] { if p == q { found = true; break } }
+            if !found {
+                vertices[size] = p
+                size += 1
+                bounds = Aabb{fmin(bounds.min, p), fmax(bounds.max, p)}
+            }
+        }
+    }
+    // A world-aligned extent overestimates the thickness of a tilted slab.
+    // Use the inscribed radius at the vertex mean for the sweep threshold.
+    mean := vec3(0)
+    for p in vertices[..size] { mean += p - a }
+    mean = a + mean / f32(size)
+    radius := INF
+    for f in faces[..count] {
+        normal := normalize(cross(f.b - f.a, f.c - f.a))
+        radius = fmin(radius, dot(f.a - mean, normal))
+    }
+    if radius <= 0 { return ConvexHull{} }
+    return ConvexHull{faces[..count], vertices[..size], bounds, radius}
+}
+
+// World-space support vertices and unique edge directions. No allocation
+// while evaluating a contact or advancing along a sweep.
+priv struct Polytope {
+    vertices: [64]vec3, count: i64
+    edges: [192]vec3, edge_count: i64
+    normals: [128]vec3, plane_count: i64
+    offsets: [128]f32
+}
+
+priv fn add_direction(p: *Polytope, dir: vec3) {
+    if length_sq(dir) == 0 { return }
+    unit := normalize(dir)
+    for e in p.edges[..p.edge_count] {
+        if length_sq(cross(e, unit)) < 1e-12 { return }
+    }
+    assert p.edge_count < 192, "invalid hull topology"
+    p.edges[p.edge_count] = unit
+    p.edge_count += 1
+}
+
+priv fn add_plane(p: *Polytope, n: vec3, point: vec3) {
+    p.normals[p.plane_count] = n
+    p.offsets[p.plane_count] = dot(n, point)
+    p.plane_count += 1
+}
+
+priv fn poly_shape(p: *Polytope, o: OrbitShape) {
+    q := normalize(o.shape.rotation)
+    center := o.shape.center
+    if o.hull != nil {
+        p.count = len(o.hull.vertices)
+        for i, v in o.hull.vertices { p.vertices[i] = center + q * v }
+        for t in o.hull.faces {
+            n := q * normalize(cross(t.b - t.a, t.c - t.a))
+            add_plane(p, n, center + q * t.a)
+            add_direction(p, q * (t.b - t.a))
+            add_direction(p, q * (t.c - t.b))
+            add_direction(p, q * (t.a - t.c))
+        }
+        return
+    }
+    p.count = 8
+    axes := box_axes(o.shape)
+    for i in 0..8 {
+        v := center
+        for j in 0..3 {
+            sign: f32 = if (i & (1 << j)) == 0 { -1.0 } else { 1.0 }
+            v += axes[j] * (sign * o.shape.half[j])
+        }
+        p.vertices[i] = v
+    }
+    for j, n in axes {
+        add_direction(p, n)
+        add_plane(p, n, center + n * o.shape.half[j])
+        add_plane(p, -n, center - n * o.shape.half[j])
+    }
+}
+
+priv fn poly_triangle(p: *Polytope, t: Triangle) {
+    p.count = 3
+    p.vertices[0] = t.a
+    p.vertices[1] = t.b
+    p.vertices[2] = t.c
+    n := normalize(cross(t.b - t.a, t.c - t.a))
+    add_plane(p, n, t.a)
+    for i in 0..3 {
+        edge := p.vertices[(i + 1) % 3] - p.vertices[i]
+        add_direction(p, edge)
+        add_plane(p, normalize(cross(edge, n)), p.vertices[i])
+    }
+}
+
+priv fn span_axis(p: *Polytope, n: vec3) -> (f32, f32) {
+    lo := dot(p.vertices[0], n)
+    hi := lo
+    for i in 1..p.count {
+        v := dot(p.vertices[i], n)
+        lo = fmin(lo, v)
+        hi = fmax(hi, v)
+    }
+    return (lo, hi)
+}
+
+priv fn poly_axis(a: *Polytope, b: *Polytope, n: vec3, m: *BoxManifold) {
+    lo, hi := span_axis(a, n)
+    low, high := span_axis(b, n)
+    if high - lo < m.depth { m.depth = high - lo; m.normal = n }
+    if hi - low < m.depth { m.depth = hi - low; m.normal = -n }
+}
+
+priv fn poly_contains(p: *Polytope, x: vec3) -> bool {
+    for i in 0..p.plane_count {
+        if dot(p.normals[i], x) - p.offsets[i] > 0.00004 { return false }
+    }
+    return true
+}
+
+priv fn add_hit_point(m: *BoxManifold, x: vec3) {
+    if m.count == 8 { return }
+    for p in m.points[..m.count] { if length_sq(x - p) < 1e-10 { return } }
+    m.points[m.count] = x
+    m.count += 1
+}
+
+// Translate supports to the common contact plane. Include vertices inside
+// the opposite face and crossing support edges when neither face contains
+// a vertex of the other.
+priv fn poly_patch(a: *Polytope, b: *Polytope, margin: f32) -> BoxManifold {
+    m := BoxManifold{depth: INF}
+    for axis in b.normals[..b.plane_count] { poly_axis(a, b, axis, &m) }
+    for axis in a.normals[..a.plane_count] { poly_axis(a, b, axis, &m) }
+    for x in a.edges[..a.edge_count] {
+        for y in b.edges[..b.edge_count] {
+            axis := cross(x, y)
+            if length_sq(axis) > 1e-12 { poly_axis(a, b, normalize(axis), &m) }
+        }
+    }
+    if m.depth < -margin { return m }
+    n := m.normal
+    low, _ := span_axis(a, n)
+    _, high := span_axis(b, n)
+    shift := m.depth * n
+    left: [64]vec3
+    right: [64]vec3
+    na := 0
+    nb := 0
+    for x in a.vertices[..a.count] {
+        if dot(x, n) > low + 0.00002 { continue }
+        left[na] = x + shift * 0.5
+        if poly_contains(b, x + shift) { add_hit_point(&m, left[na]) }
+        na += 1
+    }
+    for y in b.vertices[..b.count] {
+        if dot(y, n) < high - 0.00002 { continue }
+        right[nb] = y - shift * 0.5
+        if poly_contains(a, y - shift) { add_hit_point(&m, right[nb]) }
+        nb += 1
+    }
+    if m.count < 3 {
+        for i in 0..na {
+            for j in i + 1..na {
+                for k in 0..nb {
+                    for l in k + 1..nb {
+                        x, y := segment_points(left[i], left[j], right[k], right[l])
+                        if length_sq(x - y) < 1e-8 { add_hit_point(&m, (x + y) * 0.5) }
+                        if m.count == 8 { return m }
+                    }
+                }
+            }
+        }
+    }
+    if m.count == 0 { add_hit_point(&m, (left[0] + right[0]) * 0.5) }
+    return m
+}
+
+fn orbit_extent(o: OrbitShape) -> vec3 {
+    if o.hull != nil { return fmax(abs(o.hull.bounds.min), abs(o.hull.bounds.max)) }
+    if o.mesh != nil { return fmax(abs(o.mesh.bounds.min), abs(o.mesh.bounds.max)) }
+    if o.radius > 0 { return vec3(o.radius) }
+    return o.shape.half
+}
+
+fn orbit_bounds(o: OrbitShape) -> Aabb {
+    if o.radius > 0 { return sphere_bounds(Sphere{o.shape.center, o.radius}) }
+    if o.hull == nil && o.mesh == nil { return obb_bounds(o.shape) }
+    bounds := if o.hull != nil { o.hull.bounds } else { o.mesh.bounds }
+    q := normalize(o.shape.rotation)
+    return obb_bounds(Obb{o.shape.center + q * ((bounds.min + bounds.max) * 0.5), (bounds.max - bounds.min) * 0.5, q})
+}
+
+priv fn transformed_face(t: Triangle, q: quat, x: vec3) -> Triangle {
+    return Triangle{x + q * t.a, x + q * t.b, x + q * t.c}
+}
+
+priv fn sphere_poly(s: Sphere, o: OrbitShape, t: *Triangle, margin: f32) -> BoxManifold {
+    closest: vec3
+    normal: vec3
+    inside := false
+    if t != nil {
+        closest = closest_point(*t, s.center)
+        normal = normalize(cross(t.b - t.a, t.c - t.a))
+    } else {
+        q := normalize(o.shape.rotation)
+        x := conjugate(q) * (s.center - o.shape.center)
+        nearest := INF
+        inside = true
+        for f in o.hull.faces {
+            n := normalize(cross(f.b - f.a, f.c - f.a))
+            if dot(n, x - f.a) > 0 { inside = false }
+            p := closest_point(f, x)
+            d := length_sq(x - p)
+            if d < nearest { nearest = d; closest = p; normal = q * n }
+        }
+        closest = o.shape.center + q * closest
+    }
+    delta := s.center - closest
+    distance := length(delta)
+    if distance > 1e-7 { normal = delta / distance; if inside { normal = -normal } }
+    depth := if inside { s.radius + distance } else { s.radius - distance }
+    m := BoxManifold{normal: normal, depth: depth}
+    if depth >= -margin { add_hit_point(&m, closest - normal * (depth * 0.5)) }
+    return m
+}
+
+priv fn convex_pair(a: OrbitShape, b: OrbitShape, t: *Triangle, margin: f32) -> BoxManifold {
+    if a.radius > 0 { return sphere_poly(Sphere{a.shape.center, a.radius}, b, t, margin) }
+    if t == nil && b.radius > 0 {
+        m := sphere_poly(Sphere{b.shape.center, b.radius}, a, nil, margin)
+        m.normal = -m.normal
+        return m
+    }
+    x: Polytope
+    y: Polytope
+    poly_shape(&x, a)
+    if t == nil { poly_shape(&y, b) } else { poly_triangle(&y, *t) }
+    return poly_patch(&x, &y, margin)
+}
+
+priv fn orbit_pose(o: OrbitShape, t: f32) -> OrbitShape {
+    r := o
+    r.shape = moved_box(o.shape, o.motion, o.turn, t)
+    arm := o.shape.center - o.pivot
+    r.shape.center += orbit_offset(arm, o.turn, t) - arm
+    return r
+}
+
+priv fn orbit_reach(o: OrbitShape) -> f32 {
+    arm := length(o.shape.center - o.pivot)
+    return if o.radius > 0 { arm } else { arm + length(orbit_extent(o)) }
+}
+
+priv fn convex_cast(a: OrbitShape, b: OrbitShape, t: *Triangle, blocking: bool) -> RotationCast {
+    time: f32
+    ra := orbit_reach(a)
+    rb := if t == nil { orbit_reach(b) } else { 0.0 }
+    for _i in 0..64 {
+        m := convex_pair(orbit_pose(a, time), orbit_pose(b, time), t, 0.00001)
+        n := m.normal
+        if m.count > 0 {
+            if blocking && time == 0 && t != nil {
+                closing_face := false
+                for p in m.points[..m.count] {
+                    if dot(a.motion + cross(a.turn, p - a.pivot), n) < -1e-8 { closing_face = true }
+                }
+                if !closing_face { return RotationCast{} }
+            }
+            return RotationCast{hit: true, normal: n, fraction: time}
+        }
+        bound := dot(b.motion - a.motion, n) + length(cross(n, a.turn)) * ra + length(cross(n, b.turn)) * rb
+        if bound <= 0 || -m.depth > bound * (1 - time) + 0.00001 { return RotationCast{} }
+        next := fmin(1, time - m.depth / bound)
+        if next <= time { break }
+        time = next
+    }
+    return RotationCast{limited: true, fraction: time}
+}
+
+// Transform the swept query bounds into mesh space, then test only faces
+// overlapping that region. Mesh vertices and the sorted index stay local.
+priv fn mesh_region(a: OrbitShape, b: OrbitShape, margin: f32) -> Aabb {
+    q := conjugate(normalize(b.shape.rotation))
+    bounds := orbit_bounds(a)
+    mid := (bounds.min + bounds.max) * 0.5
+    local := obb_bounds(Obb{q * (mid - b.shape.center), (bounds.max - bounds.min) * 0.5, q})
+    d := q * a.motion
+    pad := vec3(margin + fmin(2, length(a.turn)) * orbit_reach(a))
+    return Aabb{local.min + fmin(d, vec3(0)) - pad, local.max + fmax(d, vec3(0)) + pad}
+}
+
+priv fn mesh_query(a: OrbitShape, b: OrbitShape, margin: f32, preferred: vec3, cast_hit: *RotationCast, blocking: bool) -> BoxManifold {
+    best: BoxManifold
+    if a.mesh != nil { return best }
+    region := mesh_region(a, b, margin)
+    q := normalize(b.shape.rotation)
+    mesh := b.mesh
+    for key in mesh.index.keys[..mesh.index.count] {
+        id := i64(u32(key))
+        bounds := mesh.index.boxes[id]
+        if bounds.min.x > region.max.x { break }
+        if !intersects(bounds, region) { continue }
+        t := transformed_face(mesh.faces[id], q, b.shape.center)
+        if length_sq(cross(t.b - t.a, t.c - t.a)) == 0 { continue }
+        if cast_hit != nil {
+            h := convex_cast(a, b, &t, blocking)
+            if (h.hit || h.limited) && (!(cast_hit.hit || cast_hit.limited) || h.fraction < cast_hit.fraction) { *cast_hit = h }
+            continue
+        }
+        m := convex_pair(a, b, &t, margin)
+        if m.count == 0 || (length_sq(preferred) > 0 && dot(preferred, m.normal) < 0.99) { continue }
+        if best.count > 0 && dot(best.normal, m.normal) > 0.9999 && abs(best.depth - m.depth) < 0.0001 {
+            for x in m.points[..m.count] { add_hit_point(&best, x) }
+            best.depth = fmax(best.depth, m.depth)
+        } else if best.count == 0 || m.depth > best.depth { best = m }
+    }
+    return best
+}
+
+priv fn primitive_patch(a: OrbitShape, b: OrbitShape, margin: f32) -> BoxManifold {
+    if a.radius == 0 {
+        if b.radius == 0 { return box_manifold(a.shape, b.shape, margin) }
+        m := primitive_patch(b, a, margin)
+        m.normal = -m.normal
+        return m
+    }
+    sphere := Sphere{a.shape.center, a.radius + margin}
+    c := if b.radius > 0 { contact(sphere, Sphere{b.shape.center, b.radius}) } else { contact(sphere, b.shape) }
+    if !c.hit { return BoxManifold{} }
+    m := BoxManifold{count: 1, normal: c.normal, depth: fmax(0, c.depth - margin)}
+    m.points[0] = sphere.center - c.normal * (a.radius - m.depth * 0.5)
+    return m
+}
+
+// Preferred normal selects a particular mesh face at a swept impact.
+fn surface_manifold(a: OrbitShape, b: OrbitShape) -> BoxManifold {
+    return surface_manifold(a, b, 0, vec3(0))
+}
+
+priv fn valid_orbit_shape(o: OrbitShape) -> bool {
+    if o.radius < 0 { return false }
+    if o.hull != nil { return o.mesh == nil && o.radius == 0 && len(o.hull.vertices) >= 4 && len(o.hull.vertices) <= 64 && len(o.hull.faces) >= 4 && len(o.hull.faces) <= 128 }
+    if o.mesh != nil { return o.radius == 0 && length_sq(o.turn) == 0 && length_sq(o.motion) == 0 }
+    return o.radius > 0 || min_component(o.shape.half) >= 0
+}
+
+fn surface_manifold(a: OrbitShape, b: OrbitShape, margin: f32, preferred: vec3) -> BoxManifold {
+    if margin < 0 || !valid_orbit_shape(a) || !valid_orbit_shape(b) { return BoxManifold{} }
+    if a.hull == nil && b.hull == nil && a.mesh == nil && b.mesh == nil { return primitive_patch(a, b, margin) }
+    m: BoxManifold
+    if b.mesh != nil { m = mesh_query(a, b, margin, preferred, nil, false) }
+    else if a.mesh != nil {
+        m = mesh_query(b, a, margin, -preferred, nil, false)
+        m.normal = -m.normal
+    } else { m = convex_pair(a, b, nil, margin) }
+    m.depth = fmax(0, m.depth)
+    return m
+}
+
+fn sweep_surface(a: OrbitShape, b: OrbitShape, blocking: bool) -> RotationCast {
+    if !valid_orbit_shape(a) || !valid_orbit_shape(b) { return RotationCast{} }
+    if a.hull == nil && b.hull == nil && a.mesh == nil && b.mesh == nil { return sweep_orbit(a, b) }
+    h: RotationCast
+    if b.mesh != nil { mesh_query(a, b, 0.00001, vec3(0), &h, blocking) }
+    else if a.mesh != nil {
+        mesh_query(b, a, 0.00001, vec3(0), &h, blocking)
+        h.normal = -h.normal
+    } else { h = convex_cast(a, b, nil, blocking) }
+    return h
 }

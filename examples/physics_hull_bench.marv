@@ -1,0 +1,43 @@
+// Benchmark 32 active hulls on a 16 by 16 grid of floor tiles at 120 Hz.
+use std.physics
+
+fn main() {
+    tiles := alloc[Triangle](512)
+    for i in 0..256 {
+        p := vec3(f32(i % 16) * 3, 0, f32(i / 16) * 3)
+        dx := vec3(3, 0, 0)
+        dz := vec3(0, 0, 3)
+        tiles[i * 2] = Triangle{p, p + dx, p + dx + dz}
+        tiles[i * 2 + 1] = Triangle{p, p + dx + dz, p + dz}
+    }
+    mesh := triangle_mesh(tiles)
+    hull := convex_hull([]vec3{vec3(-1, 0, -1), vec3(1, 0, -1), vec3(-1, 0, 1), vec3(1, 0, 1), vec3(0, 2, 0)})
+    bodies := alloc[BoxBody](33)
+    s := box_solver(33, 0, 33, 64)
+    s.filters[0].disabled = true
+    s.children[0] = Collider{mesh: &mesh}
+    bodies[0].shape.half = vec3(1)
+    for i in 1..33 {
+        bodies[i].shape = Obb{center: vec3(f32((i - 1) % 8) * 3 + 1.5, 2, f32((i - 1) / 8) * 3 + 1.5), half: vec3(1)}
+        s.children[i] = Collider{body: i, hull: &hull}
+        assert s.fit_compound([]BallBody{}, bodies, []Joint{}, i, 1)
+    }
+    s.gravity = vec3(0, -9.81, 0)
+    s.sleep_delay = 0
+    budget := frame_budget(8333333, 120)
+    when MEMORY_COUNTING { start := memory_stats() }
+    for _t in 0..240 {
+        before := time_ns()
+        s.step_boxes(bodies, 1.0 / 120.0)
+        budget.record_ns(time_ns() - before)
+        assert !s.event_overflow && s.unspent_time == 0
+    }
+    when MEMORY_COUNTING {
+        work := memory_since(start)
+        assert work.allocations == 0 && work.copies == 0
+    }
+    stats := budget.frame_stats()
+    print("tick ns p50 p95 p99", stats.p50_ns, stats.p95_ns, stats.p99_ns, "missed", stats.missed, "contacts", s.event_count)
+    assert s.event_count == 32
+    for i in 1..33 { assert abs(bodies[i].shape.center.y - 0.5) < 0.001 }
+}

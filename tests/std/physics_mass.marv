@@ -1,0 +1,44 @@
+use std.physics
+fn main() {
+    s := box_solver(2, 1, 4, 0)
+    q := quat_axis_angle(vec3(0, 0, 1), PI / 2)
+    boxes := []BoxBody{BoxBody{shape: Obb{center: vec3(2, 0, 0), half: vec3(1), rotation: q}, spin: vec3(0, 0, 2)}, BoxBody{shape: Obb{half: vec3(0.1)}}}
+    joints := []Joint{Joint{kind: PinJoint, b: 1, anchor_a: vec3(5, 0, 0)}}
+    before := boxes[0]
+    assert !s.fit_compound([]BallBody{}, boxes, joints, 0, 1) && boxes[0] == before
+    // Unit cube and a cube with eight times its mass.
+    s.children[0] = Collider{shape: Obb{half: vec3(0.5)}}
+    s.children[1] = Collider{shape: Obb{center: vec3(2.25, 0, 0), half: vec3(1)}}
+    s.children[2] = Collider{shape: Obb{center: vec3(5, 0, 0)}, radius: 10, filter: CollisionFilter{trigger: true}}
+    s.children[3] = Collider{radius: 10, filter: CollisionFilter{disabled: true}}
+    m := compound_mass(s.children, 0, 1)
+    assert m.mass == 9 && m.center == vec3(2, 0, 0)
+    assert length(m.inertia.diagonal - vec3(5.5, 10, 10)) < 0.0001
+    assert s.fit_compound([]BallBody{}, boxes, joints, 0, 1)
+    assert s.filters[0].disabled && abs(boxes[0].inverse_mass - 1.0 / 9) < 0.00001
+    assert length(boxes[0].shape.center - vec3(2, 2, 0)) < 0.00001
+    assert length(boxes[0].velocity - vec3(-4, 0, 0)) < 0.00001
+    assert s.children[2].shape.center == vec3(3, 0, 0) && joints[0].anchor_a == vec3(3, 0, 0)
+    assert s.fit_compound([]BallBody{}, boxes, joints, 0, 1)
+    assert length(boxes[0].shape.center - vec3(2, 2, 0)) < 0.00001
+    // Integrate a hull with the same dimensions as a 2 x 4 x 6 cuboid.
+    pts := alloc[vec3](8)
+    for i in 0..8 {
+        pts[i] = vec3(if (i & 1) == 0 { -1 } else { 1 }, if (i & 2) == 0 { -2 } else { 2 }, if (i & 4) == 0 { -3 } else { 3 })
+    }
+    hull := convex_hull(pts)
+    r := quat_axis_angle(vec3(0, 0, 1), PI / 4)
+    s.children[0] = Collider{hull: &hull, shape: Obb{rotation: r}}
+    s.children[1] = Collider{}
+    h := compound_mass(s.children, 0, 1)
+    assert abs(h.mass - 48) < 0.001 && length(h.center) < 0.00001
+    assert length(h.inertia.diagonal - vec3(184, 184, 80)) < 0.001 && abs(h.inertia.off.z - 24) < 0.001
+    balls := []BallBody{BallBody{shape: Sphere{vec3(0), 1}}}
+    assert s.fit_compound(balls, []BoxBody{}, []Joint{}, 0, 1)
+    balls[0].apply_impulse(r * vec3(0, 0, 208), balls[0].shape.center + r * vec3(0, 1, 0))
+    assert length(balls[0].spin - r * vec3(1, 0, 0)) < 0.00001
+    s.children[0] = Collider{radius: 1}
+    sphere := compound_mass(s.children, 0, 3)
+    assert abs(sphere.mass - 4 * PI) < 0.0001 && abs(sphere.inertia.diagonal.x - 0.4 * sphere.mass) < 0.0001
+    print("compound mass ok")
+}

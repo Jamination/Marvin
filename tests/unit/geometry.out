@@ -4,3 +4,4 @@ ok   oriented boxes separate along their contact normal
 ok   capsule triangle sweeps catch sampled intersections
 ok   rotating box casts cover sampled overlap and produce contact patches
 ok   orbit sweeps cover sampled sphere and box overlaps
+ok   convex box hulls agree with oriented box contacts

@@ -108,6 +108,30 @@ A positive `radius` selects a sphere at `shape.center`. Zero selects the
 box. Set `pivot` to the initial centre for rotation in place. The result
 uses the same `RotationCast` limits as `sweep_rotating`.
 
+## Convex hulls
+
+`convex_hull(points)` builds an outward-facing triangulated surface from
+4 to 64 local-space points. It allocates its own vertices and faces.
+Duplicate points and interior points are allowed. Empty faces indicate
+invalid input, including collinear or coplanar sets. Keep input near its
+local origin. The builder uses a tolerance of about one millionth of
+the cloud's extent. The result stores local bounds and an inner radius
+for the physics sweep threshold.
+
+Set `OrbitShape.hull` or `OrbitShape.mesh` to a pointer to a built hull
+or triangle mesh. The local origin goes to `shape.center` and
+`shape.rotation` orients the geometry. Leave `radius` zero. A mesh must
+remain stationary. `orbit_bounds(o)` returns a world-space bounding box.
+
+`surface_manifold(a, b)` returns up to eight contact points. An overload
+accepts a gap tolerance and a preferred mesh normal, with zero vector
+selecting the deepest face. Hull tests use face normals and edge cross
+products as separating axes. Sphere tests use the closest surface point.
+`sweep_orbit(a, b)` includes hulls and indexed meshes in its conservative
+advancement. `sweep_surface(a, b, true)` skips initially non-closing mesh
+faces for rigid-body motion. Check `limited` on all sweeps. Detailed
+hull pairs cost more per axis, so use small point sets for moving bodies.
+
 ## Capsules and triangle meshes
 
 `Capsule{a, b, radius}` uses the centres of the two hemispheres. Equal

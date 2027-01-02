@@ -9,6 +9,7 @@ can break a program is listed under **Breaking**. A patch version never breaks o
 ## [Unreleased]
 
 ### Breaking
+- `BallBody`, `BoxBody`, `Collider`, `TriangleMesh` and `OrbitShape` gain fields. Update positional literals and rebuild code relying on their layouts.
 - `Joint` and `BoxSolver` gain fields. Update positional literals and rebuild code that relies on their layout. The new joint controls default to inactive.
 - `BoxBody` gains `sleeping` and `quiet_time`. Update positional literals and rebuild code that depends on the layout. Mixed and box solvers now sleep quiet groups by default. Set `sleep_delay = 0` to keep them active.
 - C `void *` parameters, results and fields now use `*void` across libc, Vulkan, Direct3D, Wayland, Metal,
@@ -25,6 +26,8 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   See the [migration examples](docs/std/sdl3.md#migrating-from-080).
 
 ### Added
+
+- [Convex hulls, static triangle mesh collisions and compound inertia fitting](docs/std/physics.md#static-meshes-and-dynamic-hulls) for the mixed solver.
 
 - [Collision layers, trigger volumes, compound colliders and contact events](docs/std/physics.md#collision-filters-and-triggers) for mixed and box simulations. Extra shapes support swept motion about an offset pivot.
 
