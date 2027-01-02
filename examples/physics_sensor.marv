@@ -1,0 +1,32 @@
+// A solid door and an interaction zone share one body. The projectile
+// ignores the zone. Both the player and the projectile hit the door.
+use std.physics
+
+fn main() {
+    balls := []BallBody{
+        BallBody{shape: Sphere{vec3(-4, 0, 0), 0.25}, velocity: vec3(6, 0, 0), inverse_mass: 1},
+        BallBody{shape: Sphere{vec3(-4, 1, 0), 0.05}, velocity: vec3(600, 0, 0), inverse_mass: 1},
+    }
+    door := []BoxBody{BoxBody{shape: Obb{half: vec3(0.1, 2, 1)}}}
+    solver := box_solver(3, 0, 1, 8)
+    solver.filters[1].layer = 1
+    solver.children[0] = Collider{body: 2, shape: Obb{center: vec3(-1, 0, 0), half: vec3(1, 2, 1)}, filter: CollisionFilter{trigger: true, ignore: u64(1) << 1}}
+    hits := 0
+    entries := 0
+    for _tick in 0..120 {
+        solver.step_mixed(balls, door, 1.0 / 120.0)
+        assert !solver.event_overflow && !solver.trigger_limited
+        for e in solver.events[..solver.event_count] {
+            if e.phase != CollisionBegin { continue }
+            if e.trigger {
+                assert e.a == 0 && e.child_b == 1
+                print("player in reach")
+                entries += 1
+            } else {
+                print("door hit by body", e.a)
+                hits += 1
+            }
+        }
+    }
+    assert entries == 1 && hits == 2
+}

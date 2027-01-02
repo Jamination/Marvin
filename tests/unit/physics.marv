@@ -114,3 +114,23 @@ test "hinge motors respect the per-tick torque budget on arbitrary axes" {
         return length(boxes[1].spin - axis * clamp(speed, -cap, cap)) < 0.00001
     })
 }
+
+test "trigger crossings respect layer vetoes and preserve velocity" {
+    property("trigger crossing", fn(c: *PropertyCase) -> bool {
+        a := c.integer(0, 63)
+        b := c.integer(0, 63)
+        veto := c.integer(0, 2)
+        speed := f32(c.integer(1, 500))
+        balls := []BallBody{BallBody{shape: Sphere{vec3(-2, 0, 0), 0.1}, velocity: vec3(speed, 0, 0), inverse_mass: 1}}
+        boxes := []BoxBody{BoxBody{shape: Obb{half: vec3(0.01, 1, 1)}}}
+        s := box_solver(2, 0, 0, 1)
+        s.filters[0].layer = a
+        s.filters[1] = CollisionFilter{layer: b, trigger: true}
+        if veto == 1 { s.filters[0].ignore = u64(1) << b }
+        if veto == 2 { s.filters[1].ignore = u64(1) << a }
+        s.step_mixed(balls, boxes, 4 / speed)
+        if balls[0].velocity.x != speed || abs(balls[0].shape.center.x - 2) > 0.00001 || s.impacts != 0 || s.event_overflow { return false }
+        if veto != 0 { return s.event_count == 0 }
+        return s.event_count == 2 && s.events[0].phase == CollisionBegin && s.events[1].phase == CollisionEnd && s.events[0].trigger
+    })
+}

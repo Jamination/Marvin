@@ -707,21 +707,34 @@ fn moved_box(b: Obb, motion: vec3, turn: vec3, t: f32) -> Obb {
 // projected speed of every point is bounded by the relative translation
 // and |axis x angular velocity| times the box's circumscribed radius.
 priv fn rotating_cast(a: Obb, da: vec3, turn_a: vec3, radius: f32, b: Obb, db: vec3, turn_b: vec3) -> RotationCast {
+    return orbit_cast(a, da, turn_a, vec3(0), radius, b, db, turn_b, vec3(0))
+}
+
+priv fn orbit_offset(offset: vec3, turn: vec3, t: f32) -> vec3 {
+    if length_sq(offset) == 0 || length_sq(turn) == 0 { return offset }
+    return quat_axis_angle(turn, length(turn) * t) * offset
+}
+
+// Offsets run from the moving pivot to the initial world-space centre.
+priv fn orbit_cast(a: Obb, da: vec3, turn_a: vec3, offset_a: vec3, radius: f32, b: Obb, db: vec3, turn_b: vec3, offset_b: vec3) -> RotationCast {
     if min_component(a.half) < 0.0 || min_component(b.half) < 0.0 { return RotationCast{} }
     time: f32
-    ra := length(a.half)
-    rb := length(b.half)
+    ra := length(a.half) + length(offset_a)
+    rb := length(b.half) + length(offset_b)
     for _iteration in 0..64 {
         y := moved_box(b, db, turn_b, time)
+        y.center += orbit_offset(offset_b, turn_b, time) - offset_b
+        shift := orbit_offset(offset_a, turn_a, time) - offset_a
         n: vec3
         gap: f32
         if radius >= 0.0 {
-            center := a.center + da * time
+            center := a.center + da * time + shift
             delta := center - closest_point(y, center)
             gap = length(delta) - radius
             n = if length_sq(delta) > 0.0 { normalize(delta) } else { contact(Sphere{center, radius}, y).normal }
         } else {
             x := moved_box(a, da, turn_a, time)
+            x.center += shift
             f := box_feature(x, y, false)
             n = f.normal
             gap = -f.depth
@@ -743,4 +756,23 @@ fn sweep_rotating(a: Obb, da: vec3, turn_a: vec3, b: Obb, db: vec3, turn_b: vec3
 fn sweep_rotating(s: Sphere, motion: vec3, b: Obb, box_motion: vec3, turn: vec3) -> RotationCast {
     if s.radius < 0.0 { return RotationCast{} }
     return rotating_cast(Obb{center: s.center}, motion, vec3(0), s.radius, b, box_motion, turn)
+}
+
+// World-space sphere or box at the start of a sweep about a moving pivot.
+// Positive radius selects a sphere centred at shape.center.
+struct OrbitShape { shape: Obb, radius: f32, pivot: vec3, motion: vec3, turn: vec3 }
+
+fn sweep_orbit(a: OrbitShape, b: OrbitShape) -> RotationCast {
+    if a.radius < 0 || b.radius < 0 { return RotationCast{} }
+    if a.radius == 0 && b.radius > 0 {
+        h := sweep_orbit(b, a)
+        h.normal = -h.normal
+        return h
+    }
+    x := a.shape
+    y := b.shape
+    radius: f32 = -1
+    if a.radius > 0 { x.half = vec3(0); radius = a.radius + b.radius }
+    if b.radius > 0 { y.half = vec3(0) }
+    return orbit_cast(x, a.motion, a.turn, x.center - a.pivot, radius, y, b.motion, b.turn, y.center - b.pivot)
 }

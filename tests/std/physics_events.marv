@@ -1,0 +1,64 @@
+use std.physics
+fn main() {
+    s := box_solver(3, 0, 0, 8)
+    dt: f32 = 0.01
+    balls := []BallBody{BallBody{shape: Sphere{vec3(-3, 0, 0), 0.25}, velocity: vec3(600, 0, 0), inverse_mass: 1}}
+    boxes := []BoxBody{BoxBody{shape: Obb{half: vec3(0.01, 1, 1)}}, BoxBody{shape: Obb{center: vec3(1, 0, 0), half: vec3(0.02, 1, 1)}}}
+    s.filters[1].trigger = true
+    s.filters[2].disabled = true
+    when MEMORY_COUNTING { start := memory_stats() }
+    s.step_mixed(balls, boxes, dt)
+    assert s.impacts == 0 && s.event_count == 2 && !s.event_overflow && !s.trigger_limited
+    e := s.events[0]
+    assert e.phase == CollisionBegin && e.a == 0 && e.b == 1 && e.trigger && e.swept
+    assert e.normal.x < -0.99 && abs(e.point.x + 0.01) < 0.001
+    assert s.events[1].phase == CollisionEnd && balls[0].shape.center.x == 3 && balls[0].velocity.x == 600
+    s.step_mixed(balls, boxes, dt)
+    assert s.event_count == 0
+    // A solid wall clips the trigger trace.
+    balls[0].shape.center.x = -3
+    s.filters[1] = CollisionFilter{}
+    s.filters[2] = CollisionFilter{trigger: true}
+    s.step_mixed(balls, boxes, dt)
+    assert s.impacts == 1 && s.event_count == 1 && !s.events[0].trigger && s.events[0].swept
+    assert s.events[0].phase == CollisionBegin && balls[0].velocity.x == 0
+    for _tick in 0..90 {
+        s.step_mixed(balls, boxes, dt)
+        assert s.event_count == 1 && s.events[0].phase == CollisionStay && !s.events[0].swept
+    }
+    assert balls[0].sleeping
+    // Either side can veto a layer, including bit 63.
+    s.filters[1].layer = 63
+    s.filters[0].ignore = u64(1) << 63
+    s.step_mixed(balls, boxes, dt)
+    assert s.event_count == 1 && s.events[0].phase == CollisionEnd
+    assert !can_collide(s.filters[0], s.filters[1]) && !can_collide(s.filters[1], s.filters[0])
+    s.filters[0].ignore = 0
+    s.filters[1].ignore = 1
+    balls[0].shape.center.x = -3
+    balls[0].velocity.x = 600
+    s.step_mixed(balls, boxes, dt)
+    assert s.impacts == 0 && s.event_count == 2 && s.events[0].b == 2 && balls[0].shape.center.x == 3
+    when MEMORY_COUNTING {
+        work := memory_since(start)
+        assert work.allocations == 0 && work.copies == 0
+    }
+    // Persistent trigger, then loss of overlap on a direct edit.
+    balls[0].shape.center.x = 1
+    balls[0].velocity = vec3(0)
+    s.step_mixed(balls, boxes, dt)
+    assert s.event_count == 1 && s.events[0].trigger && s.events[0].phase == CollisionBegin
+    s.step_mixed(balls, boxes, dt)
+    assert s.event_count == 1 && s.events[0].phase == CollisionStay
+    balls[0].shape.center.x = 5
+    s.step_mixed(balls, boxes, dt)
+    assert s.event_count == 1 && s.events[0].phase == CollisionEnd
+    // Capacity exhaustion cannot disable physical contacts.
+    tiny := box_solver(3, 0, 0, 1)
+    tiny.filters[1].trigger = true
+    balls[0].shape.center.x = -3
+    balls[0].velocity.x = 600
+    tiny.step_mixed(balls, boxes, dt)
+    assert tiny.event_overflow && tiny.impacts == 1 && balls[0].velocity.x == 0
+    print("events ok")
+}

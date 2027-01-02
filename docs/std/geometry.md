@@ -101,6 +101,13 @@ before treating a miss as clear. If progress stalls or 64 iterations run
 out, the fraction gives the conservative advance reached so far. Recast
 the remaining motion from that pose.
 
+For a shape mounted away from its rotation centre, use `sweep_orbit(a, b)`.
+Each `OrbitShape` contains an initial world-space `shape: Obb`, a world
+`pivot`, its linear displacement `motion` and a world-axis `turn` vector.
+A positive `radius` selects a sphere at `shape.center`. Zero selects the
+box. Set `pivot` to the initial centre for rotation in place. The result
+uses the same `RotationCast` limits as `sweep_rotating`.
+
 ## Capsules and triangle meshes
 
 `Capsule{a, b, radius}` uses the centres of the two hemispheres. Equal

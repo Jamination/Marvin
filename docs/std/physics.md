@@ -144,14 +144,106 @@ body across the step. On exhaustion or stalled progress, `unspent_time`
 reports seconds of motion left. Gravity has already been applied for the
 whole tick. Reduce the fixed step if this occurs regularly.
 
+## Collision filters and triggers
+
+Use `BoxSolver.step_mixed` or `step_boxes` for collision layers, events
+and compound shapes. A sphere-only game can pass an empty box slice to
+`step_mixed`. The specialised `BallSolver` keeps its existing API.
+
+```marvin
+// Three bodies, no joints, one extra shape and eight tracked pairs.
+solver := box_solver(3, 0, 1, 8)
+solver.filters[1].layer = 1
+solver.children[0] = Collider{
+    body: 2,
+    shape: Obb{center: vec3(-1, 0, 0), half: vec3(1, 2, 1)},
+    filter: CollisionFilter{trigger: true, ignore: u64(1) << 1},
+}
+```
+
+This gives body 2 an interaction zone that ignores projectiles on layer 1.
+Its main shape stays solid. Run the [door sensor example](../../examples/physics_sensor.marv)
+with `./build/marvin run examples/physics_sensor.marv`.
+
+- Body indices start at zero, with the balls first and the boxes next.
+  `solver.filters[i]` controls body i's main shape. Each extra shape
+  has an independent `filter`.
+- A zeroed `CollisionFilter` is solid on layer 0 and accepts all layers.
+  Choose a layer from 0 through 63. Set bits in the 64-bit `ignore` mask
+  to reject layers. Either side can veto a pair. `can_collide(a, b)`
+  tests two filters. Setting `disabled` removes the shape from collisions
+  and events. Filters never disconnect joints.
+- Set `trigger` on either shape to report overlaps without applying
+  impulses, correcting positions, providing support or joining sleep
+  groups. A dynamic trigger still moves under gravity. For a stationary
+  volume, use zero inverse mass.
+
+## Compound colliders
+
+The third constructor argument reserves extra shape slots. Assign each
+`solver.children[i]` a `Collider` with a body index and a local shape.
+A zeroed slot is inactive. Set it back to `Collider{}` to remove the child.
+
+| Shape | Fields |
+|---|---|
+| Sphere | Positive `radius` and local offset in `shape.center` |
+| Box | Zero `radius`, positive `shape.half`, local `shape.center` and `shape.rotation` |
+
+The parent rotates the offsets and orientations. Children on the same
+body never collide with one another. Each child has its own broad-phase
+bounds, contact cache and [swept motion about the body centre](geometry.md#oriented-boxes).
+The solver applies impulses to the parent at the world contact point.
+Children add no mass. The main shape still defines the centre of mass
+and inertia, even when its filter is disabled. For a compound made only
+of children, supply a valid main shape approximating the mass distribution
+and disable its main filter. Editing filters or child definitions resets
+sleep groups and cached impulses.
+
+## Collision events
+
+The fourth constructor argument reserves space for tracked pairs.
+The shorter constructors reserve zero extra shapes and disable reporting.
+Read the events immediately after each tick.
+
+```marvin
+for e in solver.events[..solver.event_count] {
+    if e.phase == CollisionBegin && e.trigger {
+        print("entered", e.a, e.b)
+    }
+}
+```
+
+`CollisionBegin` marks a new pair, `CollisionStay` repeats while it remains
+active, including during sleep, and `CollisionEnd` marks separation.
+The solver coalesces repeated hits on the same pair in one tick. Solid
+contacts solved during a tick remain active through position corrections.
+A swept crossing that leaves no lasting contact can emit both begin and
+end in one tick. Trigger sweeps follow the motion actually travelled up to
+each solid hit. Teleports and joint position corrections only contribute
+through overlap checks.
+
+- `a` and `b` are body indices in ascending order. `child_a` and `child_b`
+  are 0 for a main shape or the child array index plus one. Keep slots
+  stable, since reusing an index also reuses its event identity.
+- `point` is a representative world contact point. `normal` points in
+  the separation direction for A. End events retain the last known
+  contact geometry. `trigger` distinguishes sensors from solid contacts.
+  `swept` indicates a sweep detected the pair during this tick.
+- Budget for the union of previous and current collider pairs, including
+  transient hits. Storage holds up to two events per reserved pair.
+  `event_overflow` means some pairs could not be recorded. Collision
+  response continues. Increase capacity if the flag appears.
+  `trigger_limited` means a trigger sweep was inconclusive. Shorter ticks
+  can help with fast rotations and grazing contacts.
+
 ## Mixed contacts and sleeping
 
 Keep the body slices in a stable order and reuse the same solver. Both
 `step_mixed` and `step_boxes` match nearby points on consecutive contact
 manifolds and apply the saved normal and friction impulses before the
 first pass. `warm_contacts` counts reused points in the last tick. Fast
-impacts skip this step. Each body has eight cache slots for pairs of
-bodies, each with up to eight points. Extra contacts still get solved.
+impacts skip this step. Each shape has eight cache slots for pairs of
+shapes, each with up to eight points. Extra contacts still get solved.
 The constructor reserves this storage along with body and joint snapshots.
 Stepping performs no allocations or slice copies.
 
@@ -173,11 +265,13 @@ gravity, material, sleep settings or step length reset all groups.
 
 The [mixed example](../../examples/physics_mixed.marv) drops 32 ball and
 cube stacks at 120 Hz. Compare the final 120 ticks with sleeping enabled
-and disabled. The reported whole-program time also includes the drop.
+and disabled. Add `--events` to check that all 64 settled contacts are
+reported on every measured tick. Whole-program time includes the drop.
 
 ```sh
 ./build/marvin bench examples/physics_mixed.marv --cpu native --runs 5
 ./build/marvin bench examples/physics_mixed.marv --cpu native --runs 5 -- --active
+./build/marvin bench examples/physics_mixed.marv --cpu native --runs 5 -- --active --events
 ./build/marvin run examples/physics_mixed.marv --cpu native --count-memory
 ```
 

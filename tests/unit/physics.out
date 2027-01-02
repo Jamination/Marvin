@@ -4,3 +4,4 @@ ok   mixed impacts conserve linear momentum without adding kinetic energy
 ok   mixed distance constraints preserve momentum and enforce length
 ok   spring impulses conserve momentum and dissipate mechanical energy
 ok   hinge motors respect the per-tick torque budget on arbitrary axes
+ok   trigger crossings respect layer vetoes and preserve velocity

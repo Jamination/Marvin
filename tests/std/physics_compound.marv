@@ -1,0 +1,61 @@
+use std.physics
+fn main() {
+    s := box_solver(2, 0, 3, 8)
+    s.filters[0].disabled = true
+    s.children[0] = Collider{body: 0, shape: Obb{center: vec3(2, 0, 0)}, radius: 0.25}
+    s.children[1] = Collider{body: 0, shape: Obb{center: vec3(-2, 0, 0), half: vec3(0.25)}}
+    // A rotating child strikes the peg midway through a half turn.
+    boxes := []BoxBody{BoxBody{shape: Obb{half: vec3(1)}, inverse_mass: 1, spin: vec3(0, 0, PI)}, BoxBody{shape: Obb{center: vec3(0, 2, 0), half: vec3(0.1)}}}
+    s.step_boxes(boxes, 1.0)
+    assert s.impacts > 0 && s.unspent_time == 0 && boxes[0].spin.z < PI && length(boxes[0].velocity) > 0
+    assert s.event_count >= 1 && s.events[0].a == 0 && s.events[0].child_a == 1 && s.events[0].child_b == 0
+    // A projectile can pass through the empty space between children.
+    balls := []BallBody{BallBody{shape: Sphere{vec3(0, -3, 0), 0.2}, velocity: vec3(0, 600, 0), inverse_mass: 1}}
+    boxes[0] = BoxBody{shape: Obb{half: vec3(1)}}
+    s.filters[0] = CollisionFilter{}
+    s.filters[1].disabled = true
+    s.children[0].body = 1
+    s.children[1].body = 1
+    s.step_mixed(balls, boxes[..1], 0.01)
+    assert balls[0].shape.center.y == 3 && s.impacts == 0
+    // A trigger and a solid on one owner have separate IDs and never
+    // interact with each other.
+    s.children[2] = Collider{body: 1, shape: Obb{center: vec3(-2, 0, 0)}, radius: 1, filter: CollisionFilter{trigger: true}}
+    balls[0].shape.center = vec3(-2, -3, 0)
+    s.step_mixed(balls, boxes[..1], 0.01)
+    assert s.impacts == 1 && s.event_count == 2 && s.unspent_time == 0
+    for e in s.events[..s.event_count] {
+        assert e.a == 0 && e.b == 1 && e.child_a == 0 && e.phase == CollisionBegin
+        if e.trigger { assert e.child_b == 3 }
+        else { assert e.child_b == 2 }
+    }
+    assert abs(balls[0].shape.center.y + 0.45) < 0.001
+    // Rotate the local box into world space.
+    boxes[0].shape.rotation = quat_axis_angle(vec3(0, 0, 1), PI / 2)
+    balls[0].shape.center = vec3(-3, -2, 0)
+    balls[0].velocity = vec3(600, 0, 0)
+    s.children[2] = Collider{}
+    s.step_mixed(balls, boxes[..1], 0.01)
+    assert abs(balls[0].shape.center.x + 0.45) < 0.001 && s.impacts == 1
+    // A two-footed body keeps separate warm contacts without repeated
+    // start/end events from position corrections.
+    s.children[0] = Collider{body: 1, shape: Obb{center: vec3(-1, 0, 0), half: vec3(0.5)}}
+    s.children[1] = Collider{body: 1, shape: Obb{center: vec3(1, 0, 0), half: vec3(0.5)}}
+    s.gravity = vec3(0, -9.81, 0)
+    boxes[0] = BoxBody{shape: Obb{center: vec3(0, -1, 0), half: vec3(10, 1, 10)}}
+    boxes[1] = BoxBody{shape: Obb{center: vec3(0, 1, 0), half: vec3(1, 0.5, 0.5)}, inverse_mass: 1}
+    warmed := 0
+    for i in 0..180 {
+        s.step_boxes(boxes, 1.0 / 120.0)
+        warmed += s.warm_contacts
+        if i > 60 {
+            assert s.event_count == 2 && s.events[0].phase == CollisionStay && s.events[1].phase == CollisionStay
+        }
+    }
+    assert warmed > 0 && boxes[1].sleeping
+    s.children[0] = Collider{}
+    s.children[1] = Collider{}
+    s.step_boxes(boxes, 1.0 / 120.0)
+    assert !boxes[1].sleeping && s.event_count == 2 && s.events[0].phase == CollisionEnd && s.events[1].phase == CollisionEnd
+    print("compound ok")
+}

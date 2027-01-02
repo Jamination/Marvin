@@ -3,3 +3,4 @@ ok   sphere casts agree with sampled overlaps
 ok   oriented boxes separate along their contact normal
 ok   capsule triangle sweeps catch sampled intersections
 ok   rotating box casts cover sampled overlap and produce contact patches
+ok   orbit sweeps cover sampled sphere and box overlaps

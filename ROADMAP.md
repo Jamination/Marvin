@@ -21,6 +21,10 @@ to the documentation or a runnable example.
 
 ## Completed milestones
 
+- [x] [Collision filters and triggers](docs/std/physics.md#collision-filters-and-triggers),
+  [compound colliders](docs/std/physics.md#compound-colliders) and
+  [contact events](docs/std/physics.md#collision-events) with a [door sensor example](examples/physics_sensor.marv).
+
 - [x] [Hinge limits and motors](docs/std/physics.md#powered-hinges-and-angle-limits),
   [damped springs](docs/std/physics.md#damped-springs) and
   [breakable constraints](docs/std/physics.md#breakable-constraints)

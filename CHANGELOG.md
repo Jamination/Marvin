@@ -26,6 +26,8 @@ can break a program is listed under **Breaking**. A patch version never breaks o
 
 ### Added
 
+- [Collision layers, trigger volumes, compound colliders and contact events](docs/std/physics.md#collision-filters-and-triggers) for mixed and box simulations. Extra shapes support swept motion about an offset pivot.
+
 - [Hinge limits, torque-limited motors, damped springs and breakable constraints](docs/std/physics.md#powered-hinges-and-angle-limits) with per-step break events.
 
 - [Mixed-body contact caching and group sleeping](docs/std/physics.md#mixed-contacts-and-sleeping)

@@ -108,3 +108,26 @@ test "rotating box casts cover sampled overlap and produce contact patches" {
         return true
     })
 }
+
+test "orbit sweeps cover sampled sphere and box overlaps" {
+    property("offset sweep", fn(c: *PropertyCase) -> bool {
+        a := OrbitShape{shape: Obb{center: point(c) * 0.25}, radius: 0.5, pivot: point(c) * 0.25, turn: point(c) * 0.5, motion: point(c) * 0.5}
+        b := OrbitShape{shape: Obb{center: point(c) * 0.25, half: vec3(1, 0.25, 0.5)}, pivot: point(c) * 0.25, turn: point(c) * 0.5, motion: point(c) * 0.25}
+        if c.integer(0, 1) == 1 { b.radius = 0.35 }
+        h := sweep_orbit(a, b)
+        r := sweep_orbit(b, a)
+        if h.hit != r.hit || h.limited != r.limited || abs(h.fraction - r.fraction) > 0.0001 { return false }
+        for i in 0..=16 {
+            t := f32(i) / 16
+            if (h.hit || h.limited) && t >= h.fraction - 0.00001 { break }
+            qa := quat_axis_angle(a.turn, length(a.turn) * t)
+            qb := quat_axis_angle(b.turn, length(b.turn) * t)
+            x := Sphere{a.pivot + a.motion * t + qa * (a.shape.center - a.pivot), a.radius}
+            y := Obb{b.pivot + b.motion * t + qb * (b.shape.center - b.pivot), b.shape.half, qb}
+            if b.radius > 0 {
+                if contact(x, Sphere{y.center, b.radius}).hit { return false }
+            } else if contact(x, y).hit { return false }
+        }
+        return true
+    })
+}

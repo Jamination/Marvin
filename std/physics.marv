@@ -470,7 +470,25 @@ priv fn patch(a: RigidPart, b: RigidPart, margin: f32) -> BoxManifold {
     return m
 }
 
+struct CollisionFilter { layer: i64, ignore: u64, trigger: bool, disabled: bool }
+struct Collider { body: i64, shape: Obb, radius: f32, filter: CollisionFilter }
+enum CollisionPhase { CollisionBegin, CollisionStay, CollisionEnd }
+struct CollisionEvent {
+    phase: CollisionPhase
+    a: i64, b: i64, child_a: i64, child_b: i64
+    trigger: bool, swept: bool, point: vec3, normal: vec3
+}
+
+priv struct Touch {
+    event: CollisionEvent, seen: bool, active: bool, previous: bool
+}
+
 struct BoxSolver {
+    filters: []CollisionFilter, children: []Collider
+    events: []CollisionEvent, event_count: i64, event_overflow: bool, trigger_limited: bool
+    last_filters: []CollisionFilter, last_children: []Collider
+    touches: []Touch, touch_count: i64, lookup: []i64
+    has_disabled: bool, has_triggers: bool, child_reach: []f32
     gravity: vec3
     friction: f32
     restitution: f32
@@ -492,10 +510,252 @@ fn box_solver(capacity: i64) -> BoxSolver {
 }
 
 fn box_solver(capacity: i64, joint_capacity: i64) -> BoxSolver {
-    return BoxSolver{iterations: 6, index: box_index(capacity), sleep_speed: 0.05, sleep_delay: 0.5,
+    return box_solver(capacity, joint_capacity, 0, 0)
+}
+
+fn box_solver(capacity: i64, joint_capacity: i64, child_capacity: i64, pair_capacity: i64) -> BoxSolver {
+    assert child_capacity >= 0 && pair_capacity >= 0 && joint_capacity >= 0 && capacity >= 0, "invalid solver capacity"
+    total := capacity + child_capacity
+    return BoxSolver{iterations: 6, index: box_index(total),
+        child_reach: alloc[f32](capacity), filters: alloc[CollisionFilter](capacity), last_filters: alloc[CollisionFilter](capacity),
+        children: alloc[Collider](child_capacity), last_children: alloc[Collider](child_capacity),
+        events: alloc[CollisionEvent](2 * pair_capacity), touches: alloc[Touch](pair_capacity), lookup: alloc[i64](pair_capacity * 2), sleep_speed: 0.05, sleep_delay: 0.5,
         broken_joints: alloc[i64](joint_capacity), joint_steps: alloc[JointStep](joint_capacity),
         last_balls: alloc[BallBody](capacity), last_boxes: alloc[BoxBody](capacity), last_joints: alloc[Joint](joint_capacity),
-        patches: alloc[SavedPatch](capacity * 8), parent: alloc[i64](capacity), dirty: alloc[bool](capacity), supported: alloc[bool](capacity), quiet: alloc[f32](capacity)}
+        patches: alloc[SavedPatch](total * 8), parent: alloc[i64](capacity), dirty: alloc[bool](capacity), supported: alloc[bool](capacity), quiet: alloc[f32](capacity)}
+}
+
+fn can_collide(a: CollisionFilter, b: CollisionFilter) -> bool {
+    if a.disabled || b.disabled { return false }
+    return (a.ignore & (u64(1) << b.layer)) == 0 && (b.ignore & (u64(1) << a.layer)) == 0
+}
+
+priv fn owner(s: *BoxSolver, n: i64, id: i64) -> i64 {
+    return if id < n { id } else { s.children[id - n].body }
+}
+
+priv fn surface(s: *BoxSolver, n: i64, id: i64) -> CollisionFilter {
+    if id < n { return s.filters[id] }
+    child := s.children[id - n]
+    f := child.filter
+    if child.radius == 0 && child.shape.half == vec3(0) { f.disabled = true }
+    return f
+}
+
+priv fn shape_at(s: *BoxSolver, n: i64, id: i64, p: RigidPart, dt: f32) -> OrbitShape {
+    o := OrbitShape{pivot: *p.center, motion: linear(p) * dt, turn: angular(p) * dt}
+    if id < n {
+        if p.ball != nil { o.shape.center = *p.center; o.radius = p.ball.shape.radius }
+        else { o.shape = p.box.shape }
+    } else {
+        c := s.children[id - n]
+        q := normalize(*p.rotation)
+        o.shape = Obb{*p.center + q * c.shape.center, c.shape.half, q * normalize(c.shape.rotation)}
+        o.radius = c.radius
+    }
+    return o
+}
+
+priv fn contact_shapes(a: OrbitShape, b: OrbitShape, margin: f32) -> BoxManifold {
+    if a.radius == 0 {
+        if b.radius == 0 { return box_manifold(a.shape, b.shape, margin) }
+        m := contact_shapes(b, a, margin)
+        m.normal = -m.normal
+        return m
+    }
+    sphere := Sphere{a.shape.center, a.radius + margin}
+    c := if b.radius > 0 { contact(sphere, Sphere{b.shape.center, b.radius}) } else { contact(sphere, b.shape) }
+    if !c.hit { return BoxManifold{} }
+    m := BoxManifold{count: 1, normal: c.normal, depth: fmax(0, c.depth - margin)}
+    m.points[0] = sphere.center - c.normal * (a.radius - m.depth * 0.5)
+    return m
+}
+
+priv fn collider_patch(s: *BoxSolver, n: i64, i: i64, j: i64, a: RigidPart, b: RigidPart, margin: f32) -> BoxManifold {
+    if j < n { return patch(a, b, margin) }
+    return contact_shapes(shape_at(s, n, i, a, 0), shape_at(s, n, j, b, 0), margin)
+}
+
+priv fn fast_collider(s: *BoxSolver, n: i64, id: i64, p: RigidPart, dt: f32) -> bool {
+    if id < n { return needs_cast(p, dt) }
+    c := s.children[id - n]
+    radius := length(c.shape.center)
+    extent := c.radius
+    if extent == 0 { radius += length(c.shape.half); extent = min_component(c.shape.half) }
+    return (length(linear(p)) + length(angular(p)) * radius) * dt >= 0.5 * extent
+}
+
+priv fn fill_bounds(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f32, margin: f32) -> bool {
+    n := len(balls) + len(boxes)
+    fast_motion := false
+    s.has_disabled = false
+    for id in 0..n + len(s.children) {
+        if surface(s, n, id).disabled { s.has_disabled = true; s.index.boxes[id] = Aabb{}; continue }
+        p := part(balls, boxes, owner(s, n, id))
+        bounds: Aabb
+        if id < n {
+            bounds = path_bounds(p, dt)
+            if dt > 0 && needs_cast(p, dt) { fast_motion = true }
+        } else {
+            o := shape_at(s, n, id, p, dt)
+            bounds = if o.radius > 0 { sphere_bounds(Sphere{o.shape.center, o.radius}) } else { obb_bounds(o.shape) }
+            if dt > 0 {
+                reach := length(o.shape.center - o.pivot)
+                if o.radius == 0 { reach += length(o.shape.half) }
+                pad := vec3(fmin(2, length(o.turn)) * reach)
+                bounds = aabb_union(Aabb{bounds.min - pad, bounds.max + pad}, Aabb{bounds.min + o.motion - pad, bounds.max + o.motion + pad})
+                if fast_collider(s, n, id, p, dt) { fast_motion = true }
+            }
+        }
+        s.index.boxes[id] = Aabb{bounds.min - vec3(margin), bounds.max + vec3(margin)}
+    }
+    return fast_motion
+}
+
+// Keep proxy IDs stable. Remove unused slots from the sorted list before
+// the pair scan so reserved children at the origin never form a dense set.
+priv fn rebuild_colliders(s: *BoxSolver, n: i64) {
+    s.index.rebuild(s.index.boxes[..n + len(s.children)])
+    if !s.has_disabled { return }
+    count := 0
+    for key in s.index.keys[..s.index.count] {
+        if surface(s, n, i64(u32(key))).disabled { continue }
+        s.index.keys[count] = key
+        count += 1
+    }
+    s.index.count = count
+}
+
+priv fn event_bucket(s: *BoxSolver, e: CollisionEvent) -> i64 {
+    k := (e.a * 73856093 + e.b * 19349663 + e.child_a * 83492791 + e.child_b * 15485863) % len(s.lookup)
+    while s.lookup[k] != 0 {
+        old := s.touches[s.lookup[k] - 1].event
+        if old.a == e.a && old.b == e.b && old.child_a == e.child_a && old.child_b == e.child_b && old.trigger == e.trigger { break }
+        k = (k + 1) % len(s.lookup)
+    }
+    return k
+}
+
+priv fn start_events(s: *BoxSolver) {
+    s.event_count = 0
+    s.event_overflow = false
+    s.trigger_limited = false
+    for i in 0..len(s.lookup) { s.lookup[i] = 0 }
+    for i in 0..s.touch_count {
+        t := &s.touches[i]
+        t.previous = true
+        t.seen = false
+        t.active = false
+        t.event.swept = false
+        s.lookup[event_bucket(s, t.event)] = i + 1
+    }
+}
+
+// One record per unordered collider pair. Keep solved solid contacts
+// through position corrections. A crossing can begin and end in one tick.
+priv fn observe(s: *BoxSolver, n: i64, i: i64, j: i64, m: BoxManifold, trigger: bool, swept: bool, active: bool) {
+    if len(s.touches) == 0 { return }
+    e := CollisionEvent{a: owner(s, n, i), b: owner(s, n, j), child_a: max(0, i - n + 1), child_b: max(0, j - n + 1), trigger: trigger, swept: swept, point: m.points[0], normal: m.normal}
+    if e.a > e.b {
+        tmp := e.a; e.a = e.b; e.b = tmp
+        child := e.child_a; e.child_a = e.child_b; e.child_b = child
+        e.normal = -e.normal
+    }
+    slot := event_bucket(s, e)
+    if s.lookup[slot] == 0 {
+        if s.touch_count == len(s.touches) { s.event_overflow = true; return }
+        s.touch_count += 1
+        s.lookup[slot] = s.touch_count
+        s.touches[s.touch_count - 1] = Touch{}
+    }
+    t := &s.touches[s.lookup[slot] - 1]
+    if !t.seen { t.event = e }
+    t.event.swept = t.event.swept || swept
+    t.seen = true
+    t.active = t.active || active
+}
+
+priv fn finish_events(s: *BoxSolver, idle: bool) {
+    keep := 0
+    for i in 0..s.touch_count {
+        t := s.touches[i]
+        if idle { t.active = true; t.seen = true }
+        if t.seen && (!t.previous || t.active) {
+            t.event.phase = if t.previous { CollisionStay } else { CollisionBegin }
+            s.events[s.event_count] = t.event
+            s.event_count += 1
+        }
+        if !t.active {
+            t.event.phase = CollisionEnd
+            s.events[s.event_count] = t.event
+            s.event_count += 1
+        } else {
+            s.touches[keep] = t
+            keep += 1
+        }
+    }
+    s.touch_count = keep
+}
+
+priv fn collect_overlaps(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody) {
+    if len(s.touches) == 0 { return }
+    n := len(balls) + len(boxes)
+    fill_bounds(s, balls, boxes, 0, 0.00002)
+    rebuild_colliders(s, n)
+    pairs := s.index.box_pairs()
+    loop {
+        i, j, ok := pairs.next_pair()
+        if !ok { break }
+        x := owner(s, n, i)
+        y := owner(s, n, j)
+        if x == y { continue }
+        f := surface(s, n, i)
+        g := surface(s, n, j)
+        if !can_collide(f, g) { continue }
+        trigger := f.trigger || g.trigger
+        margin := if trigger { 0.0 } else { 0.00002 }
+        m := collider_patch(s, n, i, j, part(balls, boxes, x), part(balls, boxes, y), margin)
+        if m.count > 0 { observe(s, n, i, j, m, trigger, false, true) }
+    }
+    finish_events(s, false)
+}
+
+priv fn pose_at(o: OrbitShape, t: f32) -> OrbitShape {
+    result := o
+    result.shape = moved_box(o.shape, o.motion, o.turn, t)
+    if length_sq(o.turn) > 0 {
+        arm := o.shape.center - o.pivot
+        result.shape.center += quat_axis_angle(o.turn, length(o.turn) * t) * arm - arm
+    }
+    return result
+}
+
+// Trace only the segment actually travelled before the next solid hit.
+priv fn trace_triggers(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f32) {
+    if !s.has_triggers || len(s.touches) == 0 || dt <= 0 { return }
+    n := len(balls) + len(boxes)
+    pairs := s.index.box_pairs()
+    loop {
+        i, j, ok := pairs.next_pair()
+        if !ok { break }
+        f := surface(s, n, i)
+        g := surface(s, n, j)
+        if !(f.trigger || g.trigger) || !can_collide(f, g) { continue }
+        x := owner(s, n, i)
+        y := owner(s, n, j)
+        if x == y { continue }
+        a := part(balls, boxes, x)
+        b := part(balls, boxes, y)
+        if dormant(a) && dormant(b) { continue }
+        u := shape_at(s, n, i, a, dt)
+        v := shape_at(s, n, j, b, dt)
+        h := if j < n { cast_parts(a, b, dt) } else { sweep_orbit(u, v) }
+        if h.limited { s.trigger_limited = true }
+        if !h.hit { continue }
+        m := contact_shapes(pose_at(u, h.fraction), pose_at(v, h.fraction), 0.00002)
+        if m.count > 0 { observe(s, n, i, j, m, true, h.fraction > 0, false) }
+        else { s.trigger_limited = true }
+    }
 }
 
 priv struct SavedPatch {
@@ -559,16 +819,17 @@ priv fn save_patch(entry: *SavedPatch, m: BoxManifold, rows: []PatchImpulse, tic
 // impulse can propagate across a whole stack in one pass.
 priv fn warm_patches(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody) {
     if s.tick < 2 || s.impacts > 0 { return }
-    for i in 0..len(balls) + len(boxes) {
+    n := len(balls) + len(boxes)
+    for i in 0..n + len(s.children) {
         for k in i * 8..i * 8 + 8 {
             old := &s.patches[k]
-            if old.tick != s.tick - 1 || s.dirty[i] || s.dirty[old.other] { continue }
+            if old.tick != s.tick - 1 || s.dirty[owner(s, n, i)] || s.dirty[owner(s, n, old.other)] { continue }
             first := if i < old.other { i } else { old.other }
             second := if i < old.other { old.other } else { i }
-            a := part(balls, boxes, first)
-            b := part(balls, boxes, second)
+            a := part(balls, boxes, owner(s, n, first))
+            b := part(balls, boxes, owner(s, n, second))
             if *a.sleeping || *b.sleeping { continue }
-            m := patch(a, b, 0.00001)
+            m := collider_patch(s, n, first, second, a, b, 0.00001)
             if m.count == 0 || dot(m.normal, old.normal) < 0.99 { continue }
             // Never replay a high-speed collision as a resting force.
             total: f32
@@ -609,7 +870,24 @@ priv fn dormant(p: RigidPart) -> bool { return p.mass_inv == 0 || *p.sleeping }
 priv fn begin_groups(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Joint, dt: f32) -> bool {
     n := len(balls) + len(boxes)
     reset := s.last_friction != s.friction || s.last_restitution != s.restitution || s.ball_count != len(balls) || s.box_count != len(boxes) || s.last_dt != dt || s.last_gravity != s.gravity || s.joint_count != len(joints) || s.last_speed != s.sleep_speed || s.last_delay != s.sleep_delay
-    for i in 0..n { s.dirty[i] = false }
+    s.has_triggers = false
+    for i in 0..n {
+        s.child_reach[i] = 0
+        f := s.filters[i]
+        assert f.layer >= 0 && f.layer < 64, "invalid collision layer"
+        if f != s.last_filters[i] { reset = true; s.last_filters[i] = f }
+        if f.trigger && !f.disabled { s.has_triggers = true }
+        s.dirty[i] = false
+    }
+    for i, c in s.children {
+        if c != s.last_children[i] { reset = true; s.last_children[i] = c }
+        if surface(s, n, n + i).disabled { continue }
+        assert c.body >= 0 && c.body < n && c.filter.layer >= 0 && c.filter.layer < 64, "invalid collider owner or layer"
+        assert c.radius > 0 || (c.radius == 0 && min_component(c.shape.half) > 0), "invalid collider shape"
+        reach := length(c.shape.center) + (if c.radius > 0 { c.radius } else { length(c.shape.half) })
+        s.child_reach[c.body] = fmax(s.child_reach[c.body], reach)
+        if c.filter.trigger { s.has_triggers = true }
+    }
     for i, j in joints {
         old := s.last_joints[i]
         if !reset && j != old {
@@ -684,7 +962,7 @@ priv fn finish_groups(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f3
         root := group_root(s, i)
         if s.supported[i] { s.supported[root] = true }
         radius := if p.ball != nil { p.ball.shape.radius } else { length(p.box.shape.half) }
-        speed := length(*p.velocity) + radius * length(*p.spin)
+        speed := length(*p.velocity) + fmax(radius, s.child_reach[i]) * length(*p.spin)
         quiet := if !s.dirty[i] && speed <= s.sleep_speed && s.unspent_time == 0 { *p.quiet + dt } else { 0.0 }
         s.quiet[root] = fmin(s.quiet[root], quiet)
     }
@@ -829,14 +1107,9 @@ priv fn advance_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f3
     s.unspent_time = 0.0
     for _event in 0..64 + 4 * n {
         if left <= 0.0 { return }
-        any_fast := false
-        for i in 0..n {
-            p := part(balls, boxes, i)
-            if needs_cast(p, left) { any_fast = true }
-            s.index.boxes[i] = path_bounds(p, left)
-        }
-        if !any_fast { advance_parts(balls, boxes, left); return }
-        s.index.rebuild(s.index.boxes[..n])
+        any_fast := fill_bounds(s, balls, boxes, left, 0)
+        if !any_fast && (!s.has_triggers || len(s.touches) == 0) { advance_parts(balls, boxes, left); return }
+        rebuild_colliders(s, n)
         pairs := s.index.box_pairs()
         earliest := RotationCast{fraction: 1.0}
         recheck: f32 = 1.0
@@ -845,16 +1118,23 @@ priv fn advance_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f3
         loop {
             i, j, ok := pairs.next_pair()
             if !ok { break }
-            a := part(balls, boxes, i)
-            b := part(balls, boxes, j)
-            if !needs_cast(a, left) && !needs_cast(b, left) { continue }
-            h := cast_parts(a, b, left)
+            f := surface(s, n, i)
+            g := surface(s, n, j)
+            if f.trigger || g.trigger || !can_collide(f, g) { continue }
+            x := owner(s, n, i)
+            y := owner(s, n, j)
+            if x == y { continue }
+            a := part(balls, boxes, x)
+            b := part(balls, boxes, y)
+            if !fast_collider(s, n, i, a, left) && !fast_collider(s, n, j, b, left) { continue }
+            if dormant(a) && dormant(b) { continue }
+            h := if j < n { cast_parts(a, b, left) } else { sweep_orbit(shape_at(s, n, i, a, left), shape_at(s, n, j, b, left)) }
             if (!h.hit && !h.limited) || h.fraction > earliest.fraction { continue }
-            if h.hit && h.fraction == 0.0 && !closing(a, b, patch(a, b, 0.00002)) {
+            if h.hit && h.fraction == 0.0 && !closing(a, b, collider_patch(s, n, i, j, a, b, 0.00002)) {
                 // A separating face can turn back into the same obstacle.
                 turn: f32
-                if a.box != nil { turn += length(angular(a)) * left }
-                if b.box != nil { turn += length(angular(b)) * left }
+                if a.box != nil || i >= n { turn += length(angular(a)) * left }
+                if b.box != nil || j >= n { turn += length(angular(b)) * left }
                 if turn > 0.1 { recheck = fmin(recheck, 0.1 / turn) }
                 continue
             }
@@ -862,6 +1142,7 @@ priv fn advance_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f3
             first = i
             second = j
         }
+        trace_triggers(s, balls, boxes, left * fmin(recheck, earliest.fraction))
         if recheck < earliest.fraction {
             advance_parts(balls, boxes, left * recheck)
             left *= 1.0 - recheck
@@ -874,10 +1155,11 @@ priv fn advance_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f3
             if earliest.fraction == 0.0 { break }
             continue
         }
-        a := part(balls, boxes, first)
-        b := part(balls, boxes, second)
-        m := patch(a, b, 0.00002)
+        a := part(balls, boxes, owner(s, n, first))
+        b := part(balls, boxes, owner(s, n, second))
+        m := collider_patch(s, n, first, second, a, b, 0.00002)
         if m.count == 0 { break }
+        observe(s, n, first, second, m, false, true, false)
         solve_patch(s, a, b, m, nil)
         s.impacts += 1
     }
@@ -892,7 +1174,7 @@ fn step_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f32) {
 fn step_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Joint, dt: f32) {
     assert s.sleep_speed >= 0 && s.sleep_delay >= 0 && len(joints) <= len(s.last_joints), "invalid sleeping thresholds or joint capacity"
     n := len(balls) + len(boxes)
-    assert dt > 0.0 && dt - dt == 0.0 && s.iterations > 0 && n <= len(s.index.boxes), "invalid mixed step or capacity"
+    assert dt > 0.0 && dt - dt == 0.0 && s.iterations > 0 && n <= len(s.filters), "invalid mixed step or capacity"
     assert s.friction >= 0.0 && s.restitution >= 0.0 && s.restitution <= 1.0, "invalid material"
     for i in 0..len(balls) {
         b := &balls[i]
@@ -915,7 +1197,13 @@ fn step_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Join
             if j.limits { assert j.min_angle >= -PI && j.min_angle <= j.max_angle && j.max_angle <= PI, "invalid hinge limits" }
         }
     }
-    if !begin_groups(s, balls, boxes, joints, dt) { return }
+    retry_events := s.event_overflow
+    start_events(s)
+    if !begin_groups(s, balls, boxes, joints, dt) {
+        if retry_events { collect_overlaps(s, balls, boxes) }
+        else { finish_events(s, true) }
+        return
+    }
     for i in 0..len(balls) {
         b := &balls[i]
         if !b.sleeping && b.inverse_mass > 0 { b.rotation = normalize(b.rotation) }
@@ -924,22 +1212,26 @@ fn step_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Join
     advance_mixed(s, balls, boxes, dt)
     warm_patches(s, balls, boxes)
     for _pass in 0..s.iterations {
-        for i in 0..n {
-            bounds := path_bounds(part(balls, boxes, i), 0.0)
-            s.index.boxes[i] = Aabb{bounds.min - vec3(0.00001), bounds.max + vec3(0.00001)}
-        }
-        s.index.rebuild(s.index.boxes[..n])
+        fill_bounds(s, balls, boxes, 0, 0.00001)
+        rebuild_colliders(s, n)
         pairs := s.index.box_pairs()
         loop {
             i, j, ok := pairs.next_pair()
             if !ok { break }
-            a := part(balls, boxes, i)
-            b := part(balls, boxes, j)
+            f := surface(s, n, i)
+            g := surface(s, n, j)
+            if f.trigger || g.trigger || !can_collide(f, g) { continue }
+            x := owner(s, n, i)
+            y := owner(s, n, j)
+            if x == y { continue }
+            a := part(balls, boxes, x)
+            b := part(balls, boxes, y)
             if a.mass_inv + b.mass_inv == 0 { continue }
             if dormant(a) && dormant(b) && _pass > 0 { continue }
-            m := patch(a, b, 0.00001)
+            m := collider_patch(s, n, i, j, a, b, 0.00001)
             if m.count == 0 { continue }
-            connect_parts(s, i, j, a, b)
+            if len(s.touches) > 0 { observe(s, n, i, j, m, false, false, true) }
+            connect_parts(s, x, y, a, b)
             if dormant(a) && dormant(b) { continue }
             // A shared floor should not consume every slot in one bucket.
             slot := if a.mass_inv == 0 { patch_slot(s, j, i) } else { patch_slot(s, i, j) }
@@ -953,6 +1245,7 @@ fn step_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Join
             } else { solve_joint(s, balls, boxes, j, state) }
         }
     }
+    collect_overlaps(s, balls, boxes)
     finish_groups(s, balls, boxes, dt)
 }
 
