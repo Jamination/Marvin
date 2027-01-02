@@ -1,0 +1,39 @@
+use std.physics
+fn main() {
+    dt: f32 = 1.0 / 120.0
+    s := box_solver(3, 0, 1, 8)
+    balls := []BallBody{BallBody{shape: Sphere{vec3(0), 0.25}, inverse_mass: 1}}
+    boxes := []BoxBody{BoxBody{shape: Obb{center: vec3(2, 0, 0), half: vec3(0.05, 3, 3)}}, BoxBody{shape: Obb{center: vec3(8, 0, 0), half: vec3(1)}, inverse_mass: 1}}
+    w := physics_world(&s, balls, boxes)
+    g: GrabConstraint
+    when MEMORY_COUNTING { start := memory_stats() }
+    assert !w.pull(&g, vec3(1), dt)
+    assert !w.grab(WorldHit{hit: true, body: 1}).active
+    g = w.grab(WorldHit{hit: true, body: 0})
+    assert g.active
+    g.max_force = 12
+    w.pull(&g, vec3(100, 0, 0), dt)
+    assert abs(balls[0].velocity.x - 0.1) < 0.0001
+    for _i in 0..240 {
+        w.pull(&g, vec3(5, 0, 0), dt)
+        s.step_mixed(balls, boxes, dt)
+        assert balls[0].shape.center.x < 1.701
+    }
+    w.release_grab(&g, vec3(-3, 0, 0))
+    assert !g.active && balls[0].velocity.x < -2.99
+    g = w.grab(WorldHit{hit: true, body: 2, point: vec3(8, 1, 0)})
+    w.pull(&g, vec3(9, 1, 0), dt)
+    assert boxes[1].spin.z < 0
+    w.turn_grab(g, vec3(0, 3, 0), 20, dt)
+    assert boxes[1].spin.y > 0
+    w.release_grab(&g, vec3(0))
+    // A finite mass character pushes an equal mass sphere and slows down.
+    c := Capsule{vec3(0, 0.3, 0), vec3(0, 1.3, 0), 0.3}
+    balls[0] = BallBody{shape: Sphere{vec3(0.56, 0.8, 0), 0.25}, inverse_mass: 1}
+    w.drive_character(2, 0, c, vec3(4, 0, 0), 1, dt)
+    s.step_mixed(balls, boxes, dt)
+    assert abs(balls[0].velocity.x - 2) < 0.001 && abs(boxes[1].velocity.x - 2) < 0.001
+    assert boxes[1].spin == vec3(0) && w.character_motion(2, c).x > 0
+    when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 && work.copies == 0 }
+    print("grab ok")
+}

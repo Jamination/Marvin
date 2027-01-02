@@ -1,0 +1,46 @@
+use std.physics
+fn main() {
+    balls := []BallBody{BallBody{shape: Sphere{vec3(2, 0, 0), 0.5}}}
+    boxes := []BoxBody{BoxBody{shape: Obb{center: vec3(4, 0, 0), half: vec3(0.5)}}, BoxBody{shape: Obb{center: vec3(6, 0, 0), half: vec3(1)}}}
+    s := box_solver(3, 0, 3, 4)
+    s.filters[0] = CollisionFilter{trigger: true, layer: 3}
+    s.filters[2].disabled = true
+    s.children[0] = Collider{body: 2, radius: 0.2, half_segment: 1}
+    w := physics_world(&s, balls, boxes)
+    mesh := triangle_mesh([]Triangle{Triangle{vec3(2, -2, -2), vec3(2, 2, 0), vec3(2, -2, 2)}})
+    hull := convex_hull([]vec3{vec3(-1, -1, -1), vec3(1, -1, -1), vec3(-1, -1, 1), vec3(1, -1, 1), vec3(0, 1, 0)})
+    x := vec3(10, 0, 0)
+    f: QueryFilter
+    empty: PhysicsWorld
+    out: [1]WorldHit
+    when MEMORY_COUNTING { start := memory_stats() }
+    assert !empty.cast_segment(vec3(0), x, f).hit
+    hit := w.cast_segment(vec3(0), x, f)
+    assert hit.hit && hit.body == 1 && hit.child == 0 && abs(hit.point.x - 3.5) < 0.0001 && hit.normal.x < -0.99
+    f.include_triggers = true
+    hit = w.cast_sphere(Sphere{vec3(0), 0.25}, x, f)
+    assert hit.trigger && hit.body == 0 && abs(hit.fraction - 0.125) < 0.0001
+    f.filter.ignore = 8
+    f.skip_body_plus_one = 2
+    hit = w.cast_segment(vec3(0), x, f)
+    assert hit.hit && hit.body == 2 && hit.child == 1 && abs(hit.point.x - 5.8) < 0.0001
+    hit = w.cast_capsule(Capsule{vec3(-0.3, 0, 0), vec3(0.3, 0, 0), 0.25}, x, f)
+    assert hit.hit && abs(hit.fraction - 0.525) < 0.0001
+    assert w.overlap_sphere(Sphere{vec3(4, 0, 0), 3}, QueryFilter{}, out[..]) == 2 && out[0].body == 1
+    assert w.overlap_capsule(Capsule{vec3(6, 2, 0), vec3(6, 1, 0), 0.1}, f, []WorldHit{}) == 1
+    assert w.overlap_box(Obb{center: vec3(4, 0, 0), half: vec3(0.1)}, QueryFilter{}, out[..]) == 1
+    s.children[0].filter.disabled = true
+    s.children[1] = Collider{body: 2, mesh: &mesh}
+    hit = w.cast_segment(vec3(0), x, f)
+    assert hit.hit && hit.child == 2 && abs(hit.fraction - 0.8) < 0.0001
+    hit = w.cast_capsule(Capsule{vec3(0, -0.5, 0), vec3(0, 0.5, 0), 0.5}, x, f)
+    assert hit.hit && abs(hit.fraction - 0.75) < 0.0001
+    s.children[2] = Collider{body: 2, hull: &hull}
+    hit = w.cast_segment(vec3(0), x, f)
+    assert hit.hit && hit.child == 3 && abs(hit.fraction - 0.55) < 0.0001
+    boxes[1].shape.center.x = 16
+    assert !w.cast_segment(vec3(0), x, f).hit
+    assert s.tick == 0 && s.event_count == 0
+    when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 && work.copies == 0 }
+    print("world ok")
+}

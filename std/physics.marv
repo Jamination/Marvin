@@ -78,6 +78,7 @@ struct BallBody {
     sleeping: bool
     quiet_time: f32
     unit_inverse: InertiaTensor
+    kinematic: bool
 }
 
 // A sphere pair has a single contact point. Keep the accumulated impulse
@@ -369,6 +370,7 @@ fn step_balls(s: *BallSolver, bodies: []BallBody, walls: []Aabb, dt: f32) {
     active := false
     for i in 0..n {
         b := &bodies[i]
+        assert !b.kinematic, "use step_mixed for kinematic bodies"
         assert b.inverse_mass >= 0.0 && b.shape.radius > 0.0, "expected positive radius and nonnegative inverse mass"
         s.parent[i] = i
         s.quiet[i] = s.sleep_delay
@@ -470,12 +472,14 @@ struct BoxBody {
     sleeping: bool
     quiet_time: f32
     unit_inverse: InertiaTensor
+    kinematic: bool
+    lock_rotation: bool
 }
 
 // Transform torque into the principal frame, apply the inverse diagonal
 // inertia tensor of a solid cuboid, then transform back.
 priv fn box_inertia(b: *BoxBody, torque: vec3) -> vec3 {
-    if b.inverse_mass == 0.0 { return vec3(0) }
+    if b.inverse_mass == 0.0 || b.lock_rotation { return vec3(0) }
     q := normalize(b.shape.rotation)
     if b.unit_inverse.diagonal.x > 0 { return tensor_response(b.unit_inverse, q, torque, b.inverse_mass) }
     h := b.shape.half * b.shape.half
@@ -508,23 +512,24 @@ priv struct RigidPart {
     sleeping: *bool
     quiet: *f32
     rotation: *quat
+    kinematic: bool
 }
 
 priv fn part(balls: []BallBody, boxes: []BoxBody, id: i64) -> RigidPart {
     if id < len(balls) {
         a := &balls[id]
-        return RigidPart{a, nil, &a.shape.center, a.inverse_mass, &a.velocity, &a.spin, &a.sleeping, &a.quiet_time, &a.rotation}
+        return RigidPart{a, nil, &a.shape.center, a.inverse_mass, &a.velocity, &a.spin, &a.sleeping, &a.quiet_time, &a.rotation, a.kinematic}
     }
     b := &boxes[id - len(balls)]
-    return RigidPart{nil, b, &b.shape.center, b.inverse_mass, &b.velocity, &b.spin, &b.sleeping, &b.quiet_time, &b.shape.rotation}
+    return RigidPart{nil, b, &b.shape.center, b.inverse_mass, &b.velocity, &b.spin, &b.sleeping, &b.quiet_time, &b.shape.rotation, b.kinematic}
 }
 
 priv fn linear(p: RigidPart) -> vec3 {
-    return if p.mass_inv > 0.0 { *p.velocity } else { vec3(0) }
+    return if p.mass_inv > 0.0 || p.kinematic { *p.velocity } else { vec3(0) }
 }
 
 priv fn angular(p: RigidPart) -> vec3 {
-    return if p.mass_inv > 0.0 { *p.spin } else { vec3(0) }
+    return if p.mass_inv > 0.0 || p.kinematic { *p.spin } else { vec3(0) }
 }
 
 priv fn velocity_at(p: RigidPart, point: vec3) -> vec3 {
@@ -985,7 +990,13 @@ priv fn connect_parts(s: *BoxSolver, i: i64, j: i64, a: RigidPart, b: RigidPart)
     }
 }
 
-priv fn dormant(p: RigidPart) -> bool { return p.mass_inv == 0 || *p.sleeping }
+priv fn driven(p: RigidPart) -> bool {
+    return p.kinematic && (*p.velocity != vec3(0) || *p.spin != vec3(0))
+}
+
+priv fn dormant(p: RigidPart) -> bool {
+    return if p.mass_inv == 0 { !driven(p) } else { *p.sleeping }
+}
 
 priv fn begin_groups(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Joint, dt: f32) -> bool {
     n := len(balls) + len(boxes)
@@ -1008,7 +1019,7 @@ priv fn begin_groups(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints:
         assert c.body >= 0 && c.body < n && c.filter.layer >= 0 && c.filter.layer < 64, "invalid collider owner or layer"
         assert c.half_segment >= 0 && (c.half_segment == 0 || c.radius > 0), "invalid capsule segment"
         if c.mesh != nil {
-            assert c.hull == nil && c.radius == 0 && part(balls, boxes, c.body).mass_inv == 0, "a triangle mesh requires a static owner"
+            assert c.hull == nil && c.radius == 0 && part(balls, boxes, c.body).mass_inv == 0 && !part(balls, boxes, c.body).kinematic, "a triangle mesh requires a static owner"
         } else if c.hull != nil {
             assert c.radius == 0 && len(c.hull.vertices) >= 4 && len(c.hull.vertices) <= 64 && len(c.hull.faces) <= 128, "invalid convex hull"
         } else { assert c.radius > 0 || (c.radius == 0 && min_component(c.shape.half) > 0), "invalid collider shape" }
@@ -1060,7 +1071,10 @@ priv fn begin_groups(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints:
     active := false
     for i in 0..n {
         p := part(balls, boxes, i)
-        if p.mass_inv == 0 { continue }
+        if p.mass_inv == 0 {
+            if driven(p) { active = true }
+            continue
+        }
         if s.dirty[i] || s.sleep_delay == 0 {
             *p.sleeping = false
             *p.quiet = 0
@@ -1190,7 +1204,7 @@ priv fn solve_patch(s: *BoxSolver, a: RigidPart, b: RigidPart, m: BoxManifold, s
 
 priv fn path_bounds(p: RigidPart, dt: f32) -> Aabb {
     b := if p.ball != nil { sphere_bounds(p.ball.shape) } else { obb_bounds(p.box.shape) }
-    if dt == 0.0 || p.mass_inv == 0.0 { return b }
+    if dt == 0.0 || (p.mass_inv == 0.0 && !p.kinematic) { return b }
     d := linear(p) * dt
     if p.box != nil {
         r := length(p.box.shape.half)
@@ -1201,7 +1215,7 @@ priv fn path_bounds(p: RigidPart, dt: f32) -> Aabb {
 }
 
 priv fn needs_cast(p: RigidPart, dt: f32) -> bool {
-    if p.mass_inv == 0.0 { return false }
+    if p.mass_inv == 0.0 && !p.kinematic { return false }
     if p.ball != nil { return fast(p.ball, linear(p) * dt) }
     half := p.box.shape.half
     return (length(linear(p)) + length(angular(p)) * length(half)) * dt >= 0.5 * min_component(half)
@@ -1219,14 +1233,14 @@ priv fn cast_parts(a: RigidPart, b: RigidPart, dt: f32) -> RotationCast {
 priv fn advance_parts(balls: []BallBody, boxes: []BoxBody, dt: f32) {
     for i in 0..len(balls) {
         b := &balls[i]
-        if b.inverse_mass == 0.0 || b.sleeping { continue }
+        if !b.kinematic && (b.inverse_mass == 0.0 || b.sleeping) { continue }
         b.shape.center += b.velocity * dt
         w := length(b.spin)
         if w > 0.0 { b.rotation = normalize(quat_axis_angle(b.spin, w * dt) * b.rotation) }
     }
     for i in 0..len(boxes) {
         b := &boxes[i]
-        if b.inverse_mass > 0.0 && !b.sleeping { b.shape = moved_box(b.shape, b.velocity * dt, b.spin * dt, 1.0) }
+        if b.kinematic || (b.inverse_mass > 0.0 && !b.sleeping) { b.shape = moved_box(b.shape, b.velocity * dt, b.spin * dt, 1.0) }
     }
 }
 
@@ -1270,7 +1284,7 @@ priv fn solve_cluster(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, left: 
             if x == y { continue }
             a := part(balls, boxes, x)
             b := part(balls, boxes, y)
-            if dormant(a) && dormant(b) { continue }
+            if a.mass_inv + b.mass_inv == 0 || (dormant(a) && dormant(b)) { continue }
             if !fast_collider(s, n, i, a, left) && !fast_collider(s, n, j, b, left) { continue }
             m := collider_patch(s, n, i, j, a, b, 0.00002)
             if !closing(a, b, m, 0.00001) { continue }
@@ -1319,7 +1333,7 @@ priv fn advance_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f3
             a := part(balls, boxes, x)
             b := part(balls, boxes, y)
             if !fast_collider(s, n, i, a, left) && !fast_collider(s, n, j, b, left) { continue }
-            if dormant(a) && dormant(b) { continue }
+            if a.mass_inv + b.mass_inv == 0 || (dormant(a) && dormant(b)) { continue }
             h := if j < n { cast_parts(a, b, left) } else { cast_children(shape_at(s, n, i, a, left), shape_at(s, n, j, b, left)) }
             if (!h.hit && !h.limited) || h.fraction > earliest.fraction { continue }
             if h.hit && h.fraction == 0.0 && !closing(a, b, impact_patch(s, n, i, j, a, b, h.normal), tolerance) {
@@ -1372,11 +1386,12 @@ fn step_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Join
     assert valid_material(s.friction, s.restitution, s.rolling_resistance), "invalid material"
     for i in 0..len(balls) {
         b := &balls[i]
-        assert b.shape.radius > 0.0 && b.inverse_mass >= 0.0, "invalid sphere"
+        assert b.shape.radius > 0.0 && b.inverse_mass >= 0.0 && (!b.kinematic || b.inverse_mass == 0), "invalid sphere"
     }
     for i in 0..len(boxes) {
         b := &boxes[i]
-        assert min_component(b.shape.half) > 0.0 && b.inverse_mass >= 0.0, "invalid cuboid"
+        if b.lock_rotation { b.spin = vec3(0) }
+        assert min_component(b.shape.half) > 0.0 && b.inverse_mass >= 0.0 && (!b.kinematic || b.inverse_mass == 0), "invalid cuboid"
     }
     s.broken_count = 0
     for j in joints {
@@ -1584,7 +1599,7 @@ priv fn prepare_joints(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joint
         *state = JointStep{}
         a := part(balls, boxes, j.a)
         b := part(balls, boxes, j.b)
-        if dormant(a) && dormant(b) { continue }
+        if a.mass_inv + b.mass_inv == 0 || (dormant(a) && dormant(b)) { continue }
         if j.kind == SpringJoint {
             spring_step(a, b, j, state, dt)
             if state.broken { detach(s, joints, id) }
@@ -1601,6 +1616,7 @@ priv fn drive_hinge(s: *BoxSolver, a: RigidPart, b: RigidPart, j: Joint, state: 
     da := angular_response(a, n)
     db := angular_response(b, n)
     k := dot(n, da + db)
+    if k <= 0 { return }
     speed := dot(angular(b) - angular(a), n)
     target := j.motor_speed
     error: f32
@@ -1692,6 +1708,7 @@ priv fn solve_hinge(a: RigidPart, b: RigidPart, j: Joint, state: *JointStep, dt:
         da := angular_response(a, n)
         db := angular_response(b, n)
         k := dot(n, da + db)
+        if k <= 0 { continue }
         impulse := dot(angular(b) - angular(a), n) / k
         if !accepts_load(j, state, vec3(0), n * impulse, dt) { return }
         if a.mass_inv > 0 { *a.spin += da * impulse }
@@ -1852,6 +1869,7 @@ fn fit_compound(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Jo
     response := unit_response(m)
     if !(response.diagonal.x > 0) { return false }
     p := part(balls, boxes, body)
+    if p.kinematic { return false }
     offset := normalize(*p.rotation) * m.center
     *p.center += offset
     *p.velocity += cross(*p.spin, offset)
@@ -2053,4 +2071,196 @@ fn walk_capsule(mesh: *TriangleMesh, c: *Capsule, motion: vec3, settings: WalkSe
     }
     result.moved = c.a - start
     return result
+}
+
+// A borrowed view of current poses. Queries never reuse the solver's swept
+// broad phase, which can still describe an earlier instant in the tick.
+struct PhysicsWorld { solver: *BoxSolver, balls: []BallBody, boxes: []BoxBody }
+struct QueryFilter { filter: CollisionFilter, include_triggers: bool, skip_body_plus_one: i64 }
+struct WorldHit {
+    hit: bool, limited: bool, body: i64, child: i64, trigger: bool
+    fraction: f32, point: vec3, normal: vec3, depth: f32
+}
+
+fn physics_world(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody) -> PhysicsWorld {
+    assert len(balls) + len(boxes) <= len(s.filters), "physics world exceeds solver capacity"
+    return PhysicsWorld{s, balls, boxes}
+}
+
+priv fn query_shape(c: Capsule, motion: vec3) -> OrbitShape {
+    axis := c.b - c.a
+    half := length(axis) * 0.5
+    q := quat_identity()
+    if half > 0 {
+        up := vec3(0, 1, 0)
+        side := cross(up, axis)
+        if length_sq(side) > 0 { q = quat_axis_angle(side, atan2(length(side), axis.y)) }
+        else if axis.y < 0 { q = quat_axis_angle(vec3(1, 0, 0), PI) }
+    }
+    center := (c.a + c.b) * 0.5
+    return OrbitShape{shape: Obb{center: center, rotation: q}, pivot: center, motion: motion, radius: c.radius, half_segment: half}
+}
+
+priv fn query_accept(s: *BoxSolver, n: i64, id: i64, f: QueryFilter) -> bool {
+    layer := surface(s, n, id)
+    if layer.disabled || (layer.trigger && !f.include_triggers) || !can_collide(f.filter, layer) { return false }
+    body := owner(s, n, id)
+    return body >= 0 && body < n && body + 1 != f.skip_body_plus_one
+}
+
+priv fn query_cast(q: OrbitShape, target: OrbitShape) -> WorldHit {
+    if q.radius == 0 && target.mesh != nil {
+        rot := normalize(target.shape.rotation)
+        inv := conjugate(rot)
+        _, hit := target.mesh.cast_segment(inv * (q.pivot - target.shape.center), inv * q.motion)
+        return WorldHit{hit: hit.hit, fraction: hit.fraction, normal: rot * hit.normal, point: q.pivot + q.motion * hit.fraction}
+    }
+    if q.half_segment == 0 && target.hull == nil && target.mesh == nil && target.half_segment == 0 {
+        ball := Sphere{q.pivot, q.radius}
+        h := if target.radius > 0 { sweep(ball, q.motion, Sphere{target.shape.center, target.radius}) } else { sweep(ball, q.motion, target.shape) }
+        return WorldHit{hit: h.hit, fraction: h.fraction, normal: h.normal, depth: h.depth, point: q.pivot + q.motion * h.fraction - h.normal * q.radius}
+    }
+    // Use the rounded convex path for a point against a hull or capsule.
+    if q.radius == 0 { q.radius = 0.0000001 }
+    cast := sweep_surface(q, target, false)
+    if !cast.hit { return WorldHit{limited: cast.limited} }
+    m := surface_manifold(pose_at(q, cast.fraction), target, 0.00002, cast.normal)
+    if m.count == 0 { return WorldHit{limited: true} }
+    return WorldHit{hit: true, fraction: cast.fraction, point: m.points[0], normal: m.normal, depth: m.depth}
+}
+
+priv fn query_world(w: PhysicsWorld, q: OrbitShape, f: QueryFilter, out: []WorldHit, overlap: bool) -> (WorldHit, i64) {
+    s := w.solver
+    n := len(w.balls) + len(w.boxes)
+    best: WorldHit
+    count := 0
+    if s == nil { return (best, 0) }
+    bounds := orbit_bounds(q)
+    path := aabb_union(bounds, Aabb{bounds.min + q.motion, bounds.max + q.motion})
+    for id in 0..n + len(s.children) {
+        if !query_accept(s, n, id, f) { continue }
+        body := owner(s, n, id)
+        target := shape_at(s, n, id, part(w.balls, w.boxes, body), 0)
+        if !intersects(path, orbit_bounds(target)) { continue }
+        h: WorldHit
+        if overlap {
+            m := contact_shapes(q, target, 0)
+            if m.count == 0 { continue }
+            h = WorldHit{hit: true, point: m.points[0], normal: m.normal, depth: m.depth}
+        } else {
+            h = query_cast(q, target)
+            if h.limited { best.limited = true }
+            if !h.hit || (best.hit && h.fraction >= best.fraction) { continue }
+        }
+        h.body = body
+        h.child = max(0, id - n + 1)
+        h.trigger = surface(s, n, id).trigger
+        if !overlap { h.limited = best.limited; best = h }
+        else {
+            if count < len(out) { out[count] = h }
+            count += 1
+        }
+    }
+    return (best, count)
+}
+
+fn cast_segment(w: PhysicsWorld, origin: vec3, motion: vec3, f: QueryFilter) -> WorldHit {
+    h, _ := query_world(w, query_shape(Capsule{origin, origin, 0}, motion), f, []WorldHit{}, false)
+    return h
+}
+fn cast_capsule(w: PhysicsWorld, c: Capsule, motion: vec3, f: QueryFilter) -> WorldHit {
+    assert c.radius > 0, "expected positive query radius"
+    h, _ := query_world(w, query_shape(c, motion), f, []WorldHit{}, false)
+    return h
+}
+fn cast_sphere(w: PhysicsWorld, b: Sphere, motion: vec3, f: QueryFilter) -> WorldHit {
+    return w.cast_capsule(Capsule{b.center, b.center, b.radius}, motion, f)
+}
+fn overlap_capsule(w: PhysicsWorld, c: Capsule, f: QueryFilter, out: []WorldHit) -> i64 {
+    assert c.radius > 0, "expected positive query radius"
+    _, count := query_world(w, query_shape(c, vec3(0)), f, out, true)
+    return count
+}
+fn overlap_sphere(w: PhysicsWorld, b: Sphere, f: QueryFilter, out: []WorldHit) -> i64 {
+    return w.overlap_capsule(Capsule{b.center, b.center, b.radius}, f, out)
+}
+fn overlap_box(w: PhysicsWorld, b: Obb, f: QueryFilter, out: []WorldHit) -> i64 {
+    _, count := query_world(w, OrbitShape{shape: b, pivot: b.center}, f, out, true)
+    return count
+}
+
+// A finite-mass upright capsule for use alongside walk_capsule. The caller
+// reserves a box and a child slot and selects the child's layers. Drive
+// before step_mixed, then clip the resulting displacement against scenery.
+fn drive_character(w: PhysicsWorld, body: i64, child: i64, c: Capsule, velocity: vec3, mass: f32, dt: f32) {
+    assert body >= len(w.balls) && body < len(w.balls) + len(w.boxes) && child >= 0 && child < len(w.solver.children), "invalid character slots"
+    assert mass > 0 && dt > 0 && c.radius > 0 && c.b.y >= c.a.y && c.a.x == c.b.x && c.a.z == c.b.z, "expected an upright capsule"
+    r := c.radius
+    half := (c.b.y - c.a.y) * 0.5
+    w.solver.filters[body].disabled = true
+    w.solver.children[child] = Collider{body: body, radius: r, half_segment: half, filter: w.solver.children[child].filter}
+    w.boxes[body - len(w.balls)] = BoxBody{shape: Obb{center: (c.a + c.b) * 0.5, half: vec3(r, r + half, r)}, inverse_mass: 1 / mass, lock_rotation: true, velocity: velocity - w.solver.gravity * dt}
+}
+
+fn character_motion(w: PhysicsWorld, body: i64, c: Capsule) -> vec3 {
+    return w.boxes[body - len(w.balls)].shape.center - (c.a + c.b) * 0.5
+}
+
+// A point spring with an implicit damping term. The anchor stays attached
+// to the picked surface. No pose writes, so contacts still oppose the grab.
+struct GrabConstraint {
+    active: bool, body: i64, local_anchor: vec3
+    stiffness: f32, damping: f32, max_force: f32
+}
+
+fn grab(w: PhysicsWorld, h: WorldHit) -> GrabConstraint {
+    if !h.hit || h.limited || h.trigger || h.body < 0 || h.body >= len(w.balls) + len(w.boxes) { return GrabConstraint{} }
+    p := part(w.balls, w.boxes, h.body)
+    if p.mass_inv == 0 { return GrabConstraint{} }
+    local := conjugate(normalize(*p.rotation)) * (h.point - *p.center)
+    return GrabConstraint{active: true, body: h.body, local_anchor: local, stiffness: 180, damping: 26, max_force: 100}
+}
+
+fn pull(w: PhysicsWorld, g: *GrabConstraint, target: vec3, dt: f32) -> bool {
+    if !g.active { return false }
+    if g.body < 0 || g.body >= len(w.balls) + len(w.boxes) { g.active = false; return false }
+    p := part(w.balls, w.boxes, g.body)
+    if p.mass_inv == 0 { g.active = false; return false }
+    assert dt > 0 && g.stiffness >= 0 && g.damping >= 0 && g.max_force >= 0, "invalid grab settings"
+    x := anchor(p, g.local_anchor)
+    drag := g.damping + dt * g.stiffness
+    force := (target - x) * g.stiffness - velocity_at(p, x) * drag
+    magnitude := length(force)
+    if magnitude > 0 {
+        n := force / magnitude
+        k := impulse_mass(p, x, n)
+        amount := dt * fmin(g.max_force, magnitude / (1 + dt * drag * k))
+        rigid_push(p, n * amount, x)
+    }
+    return true
+}
+
+// Request a world angular velocity with a bounded torque.
+fn turn_grab(w: PhysicsWorld, g: GrabConstraint, spin: vec3, max_torque: f32, dt: f32) {
+    if !g.active || g.body < 0 || g.body >= len(w.balls) + len(w.boxes) { return }
+    assert dt > 0 && max_torque >= 0, "invalid grab torque"
+    p := part(w.balls, w.boxes, g.body)
+    delta := spin - angular(p)
+    speed := length(delta)
+    if speed <= 0 { return }
+    axis := delta / speed
+    response := angular_response(p, axis)
+    k := dot(response, axis)
+    if k <= 0 || max_torque == 0 { return }
+    *p.sleeping = false
+    *p.quiet = 0
+    *p.spin += response * fmin(speed / k, max_torque * dt)
+}
+
+fn release_grab(w: PhysicsWorld, g: *GrabConstraint, impulse: vec3) {
+    if g.active && g.body >= 0 && g.body < len(w.balls) + len(w.boxes) && length_sq(impulse) > 0 {
+        p := part(w.balls, w.boxes, g.body)
+        rigid_push(p, impulse, anchor(p, g.local_anchor))
+    }
+    *g = GrabConstraint{}
 }

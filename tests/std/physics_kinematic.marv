@@ -1,0 +1,37 @@
+use std.physics
+fn main() {
+    dt: f32 = 1.0 / 120.0
+    s := box_solver(3, 0, 0, 8)
+    balls := []BallBody{BallBody{shape: Sphere{vec3(0, 0.5, 0), 0.5}, inverse_mass: 1}}
+    boxes := []BoxBody{BoxBody{shape: Obb{center: vec3(0, -0.25, 0), half: vec3(4, 0.25, 4)}, kinematic: true}, BoxBody{shape: Obb{center: vec3(0, -1, 0), half: vec3(1)}, velocity: vec3(1)}}
+    s.gravity = vec3(0, -10, 0)
+    s.friction = 0.6
+    sensor := box_solver(2, 0, 0, 4)
+    when MEMORY_COUNTING { start := memory_stats() }
+    for _i in 0..120 { s.step_mixed(balls, boxes, dt) }
+    assert balls[0].sleeping
+    boxes[0].velocity = vec3(0, 2, 0)
+    for _i in 0..120 { s.step_mixed(balls, boxes, dt) }
+    assert abs(balls[0].shape.center.y - 2.5) < 0.001 && !balls[0].sleeping
+    assert boxes[0].velocity.y == 2 && boxes[1].shape.center.y == -1
+    boxes[0].apply_impulse(vec3(200), vec3(0))
+    assert boxes[0].velocity == vec3(0, 2, 0)
+    // Motion continues even with no dynamic participants. A fast
+    // kinematic sphere can cross a sensor and ignore a fixed wall.
+    s = sensor
+    boxes[0] = BoxBody{shape: Obb{half: vec3(0.1, 1, 1)}}
+    s.filters[1].trigger = true
+    balls[0] = BallBody{shape: Sphere{vec3(-3, 0, 0), 0.25}, kinematic: true, velocity: vec3(600, 0, 0)}
+    s.step_mixed(balls, boxes[..1], 0.01)
+    assert balls[0].shape.center.x == 3 && s.event_count == 2 && s.events[0].swept
+    s.filters[1].trigger = false
+    balls[0].shape.center.x = -3
+    boxes[0].inverse_mass = 1
+    s.step_mixed(balls, boxes[..1], 0.01)
+    assert balls[0].velocity.x == 600 && boxes[0].velocity.x > 599 && s.unspent_time == 0
+    boxes[0] = BoxBody{shape: Obb{half: vec3(1)}, kinematic: true, spin: vec3(0, 1, 0)}
+    for _i in 0..120 { s.step_boxes(boxes[..1], dt) }
+    assert abs((boxes[0].shape.rotation * vec3(1, 0, 0)).x - cos(1.0)) < 0.001
+    when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 && work.copies == 0 }
+    print("kinematic ok")
+}

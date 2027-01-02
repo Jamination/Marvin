@@ -25,6 +25,9 @@ struct Hall {
     floor: TriangleMesh, meshes: []TriangleMesh, platforms: []CharacterPlatform
     lift: i64, door: i64, racks: i64, shot: i64, ticks: i64
     ride: i64
+    player: i64, cargo: i64
+    held: GrabConstraint, reach: f32, twist: f32
+    recoil: vec3
 }
 
 fn corners(b: Obb) -> [8]vec3 {
@@ -89,19 +92,30 @@ fn setup(h: *Hall) {
         }
     }
     for i in 0..8 { block(&v, vec3(3 + 0.72 * f32(i), 0.91, 13), vec3(0.13, 0.9, 0.5), 1) }
+    h.cargo = len(v.items())
+    block(&v, vec3(-7.95, 2.39, 10.55), vec3(0.38), 1)
+    block(&v, vec3(1.8, 0.51, -0.8), vec3(0.5), 1)
+    h.player = len(v.items())
+    block(&v, vec3(0, 0.875, -3), vec3(0.3), 4)
     h.boxes = v.items()
     h.balls = alloc[BallBody](BALLS)
     for i in 0..BALLS { h.balls[i] = BallBody{shape: Sphere{vec3(2 + f32(i) * 0.6, 0.23, -4.5), 0.22}, inverse_mass: 1} }
-    h.solver = box_solver(len(h.boxes) + BALLS, len(h.joints), 0, 192)
+    h.solver = box_solver(len(h.boxes) + BALLS, len(h.joints), 1, 192)
+    h.boxes[h.lift].kinematic = true
+    // The walker handles stairs, walls and lift carry. The upright body
+    // exchanges impulses with loose props and the swinging door.
+    for i in 0..h.door { h.solver.filters[BALLS + i].layer = 1 }
+    h.solver.children[0].filter.ignore = 2
+    h.world().drive_character(BALLS + h.player, 0, h.actor, vec3(0), 4, DT)
     h.solver.gravity = vec3(0, -9.81, 0)
     h.solver.friction = 0.55
     h.solver.iterations = 10
     fixed := vec[Triangle]()
     for b in h.boxes[..h.lift] { faces(&fixed, b.shape) }
     h.floor = triangle_mesh(fixed.items())
-    h.platforms = alloc[CharacterPlatform](len(h.boxes) - h.lift)
+    h.platforms = alloc[CharacterPlatform](h.player - h.lift)
     h.meshes = alloc[TriangleMesh](len(h.platforms))
-    for i, b in h.boxes[h.lift..] {
+    for i, b in h.boxes[h.lift..h.player] {
         local := vec[Triangle]()
         faces(&local, Obb{half: b.shape.half})
         h.meshes[i] = triangle_mesh(local.items())
@@ -128,6 +142,11 @@ fn lane(kind: i64) -> f32 { return 1.0 + (f32(kind) - 1.5) * 1.2 }
 fn compare_balls(h: *Hall) {
     h.actor.a.x = 1
     h.actor.b.x = 1
+    // Park the practice crate beside the lanes so every ball stays visible.
+    h.boxes[h.cargo + 1].shape.center.x = 5
+    practice := &h.platforms[h.cargo + 1 - h.lift]
+    practice.current.position.x = 5
+    practice.previous = practice.current
     h.comparing = true
     h.pitch = -0.18
     for kind in 0..FINISHES {
@@ -149,48 +168,84 @@ fn impacts(h: *Hall) {
     }
 }
 
+fn world(h: *Hall) -> PhysicsWorld {
+    return physics_world(&h.solver, h.balls, h.boxes)
+}
+
+fn sight(h: *Hall) -> QueryFilter {
+    return QueryFilter{skip_body_plus_one: BALLS + h.player + 1}
+}
+
+fn aim_hit(h: *Hall) -> WorldHit {
+    return h.world().cast_segment(h.eye(), h.aim() * 4.5, h.sight())
+}
+
+fn toggle_grab(h: *Hall) {
+    w := h.world()
+    if h.held.active { w.release_grab(&h.held, vec3(0)); return }
+    hit := h.aim_hit()
+    h.held = w.grab(hit)
+    h.reach = clamp(hit.fraction * 4.5, 1.35, 3.5)
+}
+
 fn launch(h: *Hall) {
-    p := h.eye()
-    for b in h.boxes {
-        if sweep(Sphere{p, 0.22}, vec3(0), b.shape).hit { return }
+    w := h.world()
+    if h.held.active {
+        w.release_grab(&h.held, h.aim() * 14)
+        return
     }
-    h.shoot(h.selected, p, h.aim() * 34.0)
+    // Start outside the player. Check the entire path from the eye so a
+    // throw against a thin wall cannot appear on its far side.
+    offset := h.heading() * 0.56 + vec3(0, h.aim().y * 0.56, 0)
+    block := w.cast_sphere(Sphere{h.eye(), 0.22}, offset, h.sight())
+    if block.hit || block.limited { return }
+    h.shoot(h.selected, h.eye() + offset, h.aim() * 34)
 }
 
 fn shove(h: *Hall) {
-    motion := h.aim() * 3.5
-    closest: f32 = 1
-    id := -1
-    for i, b in h.boxes {
-        hit := sweep(Sphere{h.eye(), 0.04}, motion, b.shape)
-        if hit.hit && hit.fraction < closest { closest = hit.fraction; id = i }
-    }
-    if id >= h.door { h.boxes[id].apply_impulse(h.aim() * 7.0, h.eye() + motion * closest) }
+    hit := h.aim_hit()
+    if !hit.hit || hit.limited { return }
+    if hit.body < BALLS { h.balls[hit.body].apply_impulse(h.aim() * 7, hit.point) }
+    else { h.boxes[hit.body - BALLS].apply_impulse(h.aim() * 7, hit.point) }
 }
 
 fn tick(h: *Hall, input: vec2, jump: bool) {
     h.ticks += 1
+    w := h.world()
     lift := &h.boxes[h.lift]
-    lift.shape.center.y = 2.85 - clamp(1.5 * cos(f32(h.ticks) * DT * 0.9), -1.0, 1.0)
+    target := 2.85 - clamp(1.5 * cos(f32(h.ticks) * DT * 0.9), -1.0, 1.0)
+    lift.velocity.y = (target - lift.shape.center.y) / DT
+    if h.held.active {
+        point := h.eye() + h.aim() * h.reach
+        w.pull(&h.held, point, DT)
+        w.turn_grab(h.held, vec3(0, h.twist * 3, 0), if h.twist != 0 { 18.0 } else { 2.0 }, DT)
+    }
+    if jump && h.grounded { h.vertical = 5.5 }
+    h.vertical -= 14 * DT
+    dir := h.heading()
+    move := (dir * input.y + vec3(dir.z, 0, -dir.x) * input.x) * 4.5 + h.recoil
+    move.y = h.vertical
+    w.drive_character(BALLS + h.player, 0, h.actor, move, 4, DT)
     h.solver.step_mixed(h.balls, h.boxes, h.joints, DT)
     h.impacts()
-    for i, b in h.boxes[h.lift..] {
+    for i, b in h.boxes[h.lift..h.player] {
         p := &h.platforms[i]
         p.previous = p.current
         p.current = PlatformPose{b.shape.center, b.shape.rotation}
     }
-    if jump && h.grounded { h.vertical = 5.5 }
-    h.vertical -= 14.0 * DT
-    dir := h.heading()
-    move := (dir * input.y + vec3(dir.z, 0, -dir.x) * input.x) * 4.5
-    move.y = h.vertical
+    delta := w.character_motion(BALLS + h.player, h.actor)
+    response := h.boxes[h.player].velocity - move
+    h.recoil = (h.recoil + vec3(response.x, 0, response.z)) * 0.93
+    h.vertical += response.y
     settings := WalkSettings{min_ground_y: 0.7, step_height: 0.31, snap_down: if h.grounded { 0.32 } else { 0.01 }}
-    walk := h.floor.walk_capsule(&h.actor, move * DT, settings, h.platforms)
+    walk := h.floor.walk_capsule(&h.actor, delta, settings, h.platforms)
     h.grounded = walk.grounded
     h.ride = walk.platform
     if walk.grounded { h.vertical = 0 }
     if walk.crushed || h.actor.a.y < -3 {
         h.actor = Capsule{vec3(0, 0.3, -3), vec3(0, 1.45, -3), 0.3}
         h.vertical = 0
+        h.recoil = vec3(0)
+        h.held = GrabConstraint{}
     }
 }

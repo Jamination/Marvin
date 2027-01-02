@@ -21,6 +21,11 @@ to the documentation or a runnable example.
 
 ## Completed milestones
 
+- [x] [World queries](docs/std/physics.md#world-queries),
+  [kinematic bodies](docs/std/physics.md#kinematic-bodies),
+  [two-way character contacts](docs/std/physics.md#two-way-character-contacts)
+  and [physical grabs](docs/std/physics.md#physical-grabs) in [Impact Hall](examples/playground/).
+
 - [x] [Surface materials](docs/std/physics.md#surface-materials),
   [impact velocities and impulses](docs/std/physics.md#collision-events),
   simultaneous contact recovery and [Impact Hall replay budgets](examples/playground/stress.marv).

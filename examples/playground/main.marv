@@ -69,8 +69,13 @@ fn main() -> i64 {
             if key_pressed(input, KEY_2) { h.selected = 1 }
             if key_pressed(input, KEY_3) { h.selected = 2 }
             if key_pressed(input, KEY_4) { h.selected = 3 }
+            if mouse_pressed(input, MOUSE_RIGHT) { h.toggle_grab() }
+            h.twist = 0
+            if key_down(input, KEY_Q) { h.twist -= 1 }
+            if key_down(input, KEY_E) && h.held.active { h.twist += 1 }
+            if h.held.active { h.reach = clamp(h.reach + input.wheel_y * 0.22, 1.35, 4.0) }
             if mouse_pressed(input, MOUSE_LEFT) { h.launch() }
-            if key_pressed(input, KEY_E) { h.shove() }
+            if !h.held.active && key_pressed(input, KEY_E) { h.shove() }
             if key_pressed(input, KEY_SPACE) { jump = true }
             movement: vec2
             if key_down(input, KEY_W) { movement.y += 1 }

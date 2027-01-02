@@ -186,6 +186,78 @@ The extra contact solves count towards `impacts`. On exhaustion or stalled progr
 reports seconds of motion left. Gravity has already been applied for the
 whole tick. Reduce the fixed step if this occurs regularly.
 
+## World queries
+
+Borrow the solver and game-owned slices with `physics_world(&s, balls, boxes)`.
+Rebuild this small view when either slice moves or changes length. It sees
+current poses, including edits made since the last step, and allocates no
+storage. A zeroed view returns misses and zero overlaps.
+
+```marvin
+world := physics_world(&solver, balls, boxes)
+filter := QueryFilter{skip_body_plus_one: player_id + 1}
+hit := world.cast_segment(eye, forward * 4.5, filter)
+if hit.hit && !hit.limited { print(hit.body, hit.child, hit.point) }
+nearby: [16]WorldHit
+count := world.overlap_sphere(Sphere{eye, 2}, filter, nearby[..])
+for contact in nearby[..min(count, len(nearby))] { print(contact.body) }
+```
+
+- `cast_segment(origin, motion, filter)`, `cast_sphere(sphere, motion, filter)`
+  and `cast_capsule(capsule, motion, filter)` use a finite displacement.
+  Targets stay at their current pose. The closest `WorldHit` includes the
+  travel fraction, world contact point, separating normal and initial depth.
+  Check `limited` for an inconclusive convex sweep even when another hit
+  exists. Point casts against hulls and capsules use a 1e-7 radius and
+  the solver's convex contact tolerance.
+- `overlap_box(obb, filter, out)`, `overlap_sphere(sphere, filter, out)` and
+  `overlap_capsule(capsule, filter, out)` return the total matching collider
+  count. Supply a slice of `WorldHit` records. A count above its length
+  indicates truncation. Each collider can contribute one record.
+- A zeroed `QueryFilter` uses layer zero and excludes triggers. Set
+  `include_triggers` to include sensors. The nested `filter` follows the
+  same two-way layer rules as contacts. Disabled colliders stay excluded.
+  `skip_body_plus_one` skips the owner and all its children, including
+  body zero when set to one.
+- IDs match collision events. Primaries come first, then children in slot
+  order. The first wins equal fractions. Queries scan the collider arrays,
+  reject disjoint bounds and use each triangle mesh's spatial index.
+  Keep the view and all borrowed geometry stable during a query.
+
+## Kinematic bodies
+
+Set `kinematic: true` with zero inverse mass in `step_boxes` or `step_mixed`.
+Set world `velocity` and `spin` before stepping. For example, to reach a
+lift height in one tick use `lift.velocity.y = (height - lift.shape.center.y) / dt`.
+Clear the velocity to stop. The solver integrates prescribed motion, including
+swept contacts, trigger crossings and surface velocity at joint anchors.
+Dynamic objects respond to the motion. Gravity and impulses leave the
+kinematic trajectory unchanged, so the game must choose a safe path through
+fixed scenery. Zero inverse mass without the flag still means fixed.
+Triangle mesh owners must remain fixed. For moving shapes use primitives,
+capsules, hulls or compound colliders. The specialised `step_balls` solver
+accepts fixed and dynamic bodies only.
+
+## Physical grabs
+
+```marvin
+// On pickup, keep the result across frames.
+held := world.grab(hit)
+// Before each fixed step, pull the picked point toward the hand.
+world.pull(&held, eye + forward * reach, dt)
+world.turn_grab(held, vec3(0, turn_speed, 0), 18, dt)
+// On release, pass zero for a drop or an impulse for a throw.
+world.release_grab(&held, forward * 14)
+```
+
+A zeroed `GrabConstraint` is inactive. Misses, triggers, inconclusive hits
+and immovable bodies produce an inactive grab. The spring attaches in body
+space at the hit point. Its defaults are stiffness 180, damping 26 and
+maximum force 100. Tune these fields for the body's mass and world scale.
+The optional angular drive targets world spin with a torque cap. A throw
+acts at the anchor, so an off-centre grip can spin the object. Release
+before reusing body slots. Walls and other contacts remain active.
+
 ## Collision filters and triggers
 
 Use `BoxSolver.step_mixed` or `step_boxes` for collision layers, events
@@ -642,16 +714,43 @@ against non-riders use translation only. Substep fast rotation, and
 handle interactions between multiple moving platforms in game code.
 These kinematic queries do not transfer impulses to dynamic bodies.
 
+### Two-way character contacts
+
+Reserve one box body and one child collider for an upright character.
+`drive_character` replaces that box with a finite-mass, rotation-locked body,
+disables its primary collider and uses the child for the capsule. It preserves
+the child's collision filter. Each tick the caller supplies the intended
+velocity including jump and gravity. The drive compensates for the mixed
+solver's gravity so the player receives it once.
+
+```marvin
+// player_id is a combined body ID. child is a zero-based collider slot.
+world.drive_character(player_id, child, player, velocity, 4, dt)
+solver.step_mixed(balls, boxes, joints, dt)
+motion := world.character_motion(player_id, player)
+walk := level.walk_capsule(&player, motion, settings, platforms)
+```
+
+Read the solved box velocity before the next drive to retain knockback.
+`BoxBody.lock_rotation` keeps its initial orientation and ignores torque.
+Keep stairs and fixed level geometry on a layer ignored by the character
+child when the walker handles them. Supply moving platforms for support
+and carry. [Impact Hall](../../examples/playground/hall.marv) uses this
+split so the player can walk through a swinging door, stand on a crate
+and be knocked back by loose balls. The game reconciles the walker and
+the rigid body each tick. The controller still decides how to handle a crush.
+
 ## Repeatable measurement
 
 The [Impact Hall replays](../../examples/playground/stress.marv) check
-two previously stalled impact sequences. Run them with
+two previously stalled impact sequences and the current interactive hall. Run them with
 `./build/marvin run examples/playground/stress.marv --count-memory`.
 [Verification](../../verify.sh) requires no incomplete steps, event
 overflow, tick allocations or slice copies. Each 240-tick window must
 keep its 95th percentile within 8.33 ms. The test reports individual
-misses separately. Timings cover the simulation, character and impact
-readout updates, excluding drawing and presentation.
+misses separately. Timings cover simulation and impact
+readout updates, plus character movement in the interactive replay. They
+exclude drawing and presentation.
 
 The [example](../../examples/physics.marv) drops 512 balls in 128 stacks
 for 480 ticks at 120 Hz with eight solver passes. It checks the final height

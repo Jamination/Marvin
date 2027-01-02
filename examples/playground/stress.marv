@@ -5,14 +5,22 @@ use "hall.marv"
 use std.time
 
 fn main() {
-    replay(42, 4800)
+    replay(42, 4800, true)
     // Repeated sliding contacts with a thin panel on the floor at tick 797.
-    replay(190, 960)
+    replay(190, 960, true)
+    replay(42, 4800, false)
 }
 
-fn replay(seed: u64, ticks: i64) {
+fn replay(seed: u64, ticks: i64, original: bool) {
     h: Hall
     h.setup()
+    // Keep the original fixtures and throw origins so changes to the
+    // interactive player do not quietly replace the two failing sequences.
+    if original {
+        h.boxes = h.boxes[..h.cargo]
+        h.boxes[h.lift].kinematic = false
+        h.solver.children[0] = Collider{}
+    }
     rand_seed(seed)
     budget := frame_budget(8333333, 240)
     peak_p95 := 0
@@ -24,9 +32,14 @@ fn replay(seed: u64, ticks: i64) {
         if i % 16 == 0 {
             h.yaw = (rand_f32() - 0.5) * 1.8
             h.pitch = rand_f32() * 0.4 - 0.18
-            h.launch()
+            if original { h.shoot(0, h.eye(), h.aim() * 34) } else { h.launch() }
         }
-        h.tick(vec2(0), false)
+        if original {
+            h.boxes[h.lift].shape.center.y = 2.85 - clamp(1.5 * cos(f32(i + 1) * DT * 0.9), -1.0, 1.0)
+            h.solver.step_mixed(h.balls, h.boxes, h.joints, DT)
+            h.impacts()
+            h.actor.a.y = 0.30002 // resting capsule clearance after the first tick
+        } else { h.tick(vec2(0), false) }
         budget.record_ns(time_ns() - before)
         assert h.solver.unspent_time == 0 && !h.solver.event_overflow, fmt("incomplete tick ", i, " seed ", seed)
         hits += h.solver.impacts
@@ -43,6 +56,6 @@ fn replay(seed: u64, ticks: i64) {
         assert work.allocations == 0 && work.copies == 0
     }
     assert h.shot == ticks / 16 && hits >= h.shot
-    print("seed", seed, "throws", h.shot, "swept impacts", hits, "worst window p95 ns", peak_p95, "ticks over budget", missed)
+    print(if original { "original" } else { "interactive" }, "seed", seed, "throws", h.shot, "swept impacts", hits, "worst window p95 ns", peak_p95, "ticks over budget", missed)
     assert peak_p95 <= budget.limit_ns, "Impact Hall exceeded its 120 Hz physics budget"
 }

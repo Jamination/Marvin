@@ -9,6 +9,7 @@ fn main() {
     for _i in 0..400 {
         h.tick(if h.actor.a.z < 10.4 { vec2(0, 1) } else { vec2(0) }, false)
     }
+    assert abs(h.boxes[h.cargo].shape.center.y - 4.38) < 0.001
     assert h.ride == 1 && abs(h.actor.a.y - 4.3) < 0.001
     for _i in 0..90 { h.tick(vec2(0, 1), false) }
     assert h.ride == 0 && h.actor.a.z > 13 && abs(h.actor.a.y - 4.3) < 0.001
@@ -40,7 +41,36 @@ fn main() {
     for _i in 0..120 { h.tick(vec2(0), false) }
     assert h.balls[2].shape.center.z > 6 && h.balls[0].shape.center.z > 5
     assert h.balls[3].shape.center.z < 3 && length(h.balls[3].velocity) < 0.01
-    for _i in 0..BALLS { h.launch(); h.tick(vec2(0), false) }
+    h.launch()
+    h.launch()
+    assert h.shot == 5
+    for _i in 0..BALLS - 1 {
+        for _j in 0..4 { h.tick(vec2(0), false) }
+        h.launch()
+    }
+    assert h.shot == 12
     assert h.solver.materials[1] == PhysicsMaterial{}
+    h.setup()
+    h.yaw = 0.685
+    h.pitch = -0.34
+    h.toggle_grab()
+    assert h.held.active && h.held.body == BALLS + h.cargo + 1
+    h.pitch = 0
+    h.yaw = 0
+    h.twist = 1
+    for _i in 0..120 { h.tick(vec2(0), false) }
+    assert h.boxes[h.cargo + 1].shape.center.y > 0.7
+    h.launch()
+    for _i in 0..60 { h.tick(vec2(0), false) }
+    assert !h.held.active && h.boxes[h.cargo + 1].shape.center.z > 3
+    h.setup()
+    h.actor.a.x = 6.7
+    h.actor.b.x = 6.7
+    for _i in 0..300 { h.tick(vec2(0, 1), false) }
+    assert h.actor.a.z > 7 && h.boxes[h.door].shape.center.z > 5.5
+    h.setup()
+    h.shoot(0, vec3(0, 1, 0), vec3(0, 0, -14))
+    for _i in 0..60 { h.tick(vec2(0), false) }
+    assert h.actor.a.z < -3.2
     print("Impact Hall checks passed")
 }
