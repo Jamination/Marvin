@@ -223,6 +223,20 @@ event capacity passed to `box_solver`. A full cache falls back to a serial
 scan of all pairs in the same order. A dense scene can make that expensive.
 Allocate the tree once per solver. Repeated setup consumes more arena space.
 
+### Contact solver cost
+
+`BoxSolver.iterations` controls passes over the whole world.
+`BoxSolver.patch_iterations` caps the local impulse passes on each face
+with multiple contact points. Zero keeps the default of 12. Single-point
+contacts use one pass. Lower values trade convergence for speed, so
+check stack stability, sliding and sleep before changing them. Impact Hall
+uses four local passes for loose warehouse crates at 120 Hz.
+
+A change to a child collider invalidates cached contacts and wakes sleeping
+groups. For a fixed-height character, preserve the original `half_segment`
+when driving the capsule. Subtracting two translated endpoints can introduce
+small rounding differences even when the character has not changed height.
+
 ### Contact islands and workers
 
 Each solver iteration tests current bounds against cached candidates,

@@ -114,6 +114,13 @@ cached candidates and capacity fallbacks. The recorded blast can be
 replayed with a different worker count. The example test checks the
 resulting bodies and collision events against a serial replay.
 
+The dynamic AABB tree tracks moving crates. The player capsule pushes them
+directly and uses upward contacts for jumping. Only the static room needs
+a triangle mesh. The renderer skips crates outside the view and draws the
+bands and labels on visible faces. After a hitch the warehouse runs at most
+four 120 Hz ticks before polling input and drawing again. If the machine
+stays below 30 FPS, simulation time slows down.
+
 Start in the full warehouse with the following command.
 
 ```sh
@@ -176,6 +183,12 @@ The window check fires a scripted shot and requires the centre pin to break.
 Add `--compare` to run the four-ball trial instead. The stress test checks
 the 120 Hz simulation budget across two original replays, a trial with
 the player, a recording trial, a drive over the jump and a ragdoll recovery trial.
+
+The warehouse test crosses the front row of all three stacks. It budgets
+16.67 ms for two simulation ticks, recording and software drawing per frame,
+excluding window presentation. Each 60-frame window must meet that budget
+at the 95th percentile. It also checks for solver resets, candidate overflow,
+unexpected respawns and allocations during the run.
 
 ```sh
 ./build/marvin run examples/playground/test.marv

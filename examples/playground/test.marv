@@ -124,6 +124,13 @@ fn timeline_checks() {
 // Replay the same blast without workers against the threaded result.
 fn warehouse_checks() {
     h: Hall
+    // Stand and jump on loose crates using the capsule contacts alone.
+    h.warehouse(80)
+    h.actor = Capsule{vec3(0, 4, 5), vec3(0, 5.15, 5), 0.3}
+    for _i in 0..100 { h.tick(vec2(0), false) }
+    assert h.grounded && abs(h.actor.a.y - 3.5) < 0.02
+    h.tick(vec2(0), true)
+    assert !h.grounded && h.vertical > 5
     h.warehouse(240)
     t := timeline(&h)
     pool := jobs_open[*PhysicsBatch](4)
@@ -140,7 +147,9 @@ fn warehouse_checks() {
     }
     assert end.capture(h.world(), h.joints)
     h.solver.physics_workers(nil)
+    h.solver.patch_iterations = 0
     t.seek(&h, 55)
+    assert h.solver.patch_iterations == 4
     while h.ticks < t.latest { t.playback(&h) }
     for i, b in h.boxes { assert b == end.boxes[i] }
     for i, b in h.balls { assert b == end.balls[i] }

@@ -199,6 +199,9 @@ fn main() -> i64 {
             }
             if !t.frozen || t.playing {
                 lag += elapsed * if slow { 0.2 } else { 1.0 }
+                // A long warehouse frame must not queue another dozen costly
+                // solves before the next input poll and presentation.
+                if h.crates > 0 { lag = min(lag, 4 * DT) }
                 while lag >= DT {
                     lag -= DT
                     if t.playing {

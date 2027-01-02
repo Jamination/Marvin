@@ -10,6 +10,7 @@ const DARK = 0x182936
 const GOLD = 0xffc14a
 
 struct View {
+    warehouse: bool
     hood: bool
     inspecting: bool
     image: Image, atlas: Image, pixels: []u32, depth: []f32
@@ -81,8 +82,31 @@ fn quad(v: *View, a: vec3, b: vec3, c: vec3, d: vec3, col: i64) {
         if start >= end { continue }
         dz := (r.z - l.z) / (r.x - l.x)
         depth := l.z + (f32(start) - l.x) * dz
-        for j in y * W + start..y * W + end {
-            if depth > v.depth[j] { v.depth[j] = depth; v.pixels[j] = colour }
+        j := y * W + start
+        stop := y * W + end
+        if v.warehouse && stop - j >= 8 {
+            // Compare whole spans against the depth buffer. A mixed block
+            // still needs individual tests along silhouettes.
+            step := dz * 4
+            depths := vec4(depth) + vec4(0, 1, 2, 3) * dz
+            while j + 4 <= stop {
+                old := cast[*vec4](&v.depth[j])
+                diff := depths - *old
+                if min_component(diff) > 0 {
+                    *old = depths
+                    v.pixels[j] = colour; v.pixels[j + 1] = colour; v.pixels[j + 2] = colour; v.pixels[j + 3] = colour
+                } else if max_component(diff) > 0 {
+                    for k in 0..4 {
+                        if diff[k] > 0 { v.depth[j + k] = depths[k]; v.pixels[j + k] = colour }
+                    }
+                }
+                depths += vec4(step)
+                j += 4
+            }
+            depth = depths.x
+        }
+        for pixel in j..stop {
+            if depth > v.depth[pixel] { v.depth[pixel] = depth; v.pixels[pixel] = colour }
             depth += dz
         }
     }
@@ -280,6 +304,7 @@ fn instruments(v: *View, h: *Hall) {
 }
 
 fn render(v: *View, h: *Hall, help: bool, slow: bool, paused: bool) {
+    v.warehouse = h.crates > 0
     if h.car.chassis_plus_one > 0 { v.render_drive(h, help, slow, paused); return }
     v.pos = h.eye()
     v.forward = h.aim()
@@ -297,12 +322,7 @@ fn render(v: *View, h: *Hall, help: bool, slow: bool, paused: bool) {
                 if i < h.racks { v.solid(shape, if i == 0 { DARK } else { 0x526978 }); continue }
                 bay := (i - h.racks) / 80
                 tone := if bay == 0 { 0xd85823 } else if bay == 1 { 0x119d99 } else { 0xe7a72d }
-                v.solid(shape, tone)
-                for side in [2]f32{-1, 1} {
-                    v.trim_box(shape, vec3(side * 0.26, 0, 0), vec3(0.03, 0.402, 0.402), DARK)
-                }
-                v.trim_box(shape, vec3(0, -0.365, 0), vec3(0.401, 0.025, 0.401), shade(tone, 0.48))
-                v.trim_box(shape, vec3(0, 0.1, -0.403), vec3(0.115, 0.06, 0.006), 0xfff1ce)
+                v.crate(shape, tone)
                 continue
             }
             if i == h.door {
@@ -465,5 +485,34 @@ fn studio_view(v: *View, h: *Hall) {
         } else if i >= 3 {
             v.trim_box(shape, vec3(0, -shape.half.y * 0.64, 0), vec3(shape.half.x + 0.004, 0.016, shape.half.z + 0.004), if boot || glove { GOLD } else { DARK })
         }
+    }
+}
+
+// Cull against the four side planes and the near plane using the crate's
+// bounding sphere, including its bands and label. Draw trim on visible faces.
+fn crate(v: *View, b: Obb, tone: i64) {
+    d := b.center - v.pos
+    z := dot(d, v.forward)
+    // 0.705 m bounds the 0.8 m cube and trim. Scale that radius by
+    // each unnormalised plane length (near 1, horizontal 644, vertical 508).
+    if z < -0.66 || abs(dot(d, v.right)) * 430 > 480 * z + 455 || abs(dot(d, v.up)) * 430 > 270 * z + 360 { return }
+    q := normalize(b.rotation)
+    local := conjugate(q) * (-d)
+    axes := [3]vec3{q * vec3(1, 0, 0), q * vec3(0, 1, 0), q * vec3(0, 0, 1)}
+    for i in 0..3 {
+        if abs(local[i]) <= 0.4 { continue }
+        normal := axes[i] * if local[i] > 0 { 1.0 } else { -1.0 }
+        p := b.center + normal * 0.4
+        x := if i == 0 { axes[2] } else { axes[0] }
+        y := if i == 1 { axes[2] } else { axes[1] }
+        light := 0.65 + dot(normal, vec3(-0.25, 0.35, -0.17))
+        v.panel(p, x * 0.4, y * 0.4, shade(tone, light))
+        if i != 0 {
+            for side in [2]f32{-1, 1} {
+                v.panel(p + normal * 0.002 + x * (side * 0.26), x * 0.03, y * 0.4, shade(DARK, light))
+            }
+        }
+        if i != 1 { v.panel(p + normal * 0.001 - y * 0.365, x * 0.4, y * 0.025, shade(tone, light * 0.48)) }
+        if i == 2 && local.z < 0 { v.panel(p + normal * 0.009 + y * 0.1, x * 0.115, y * 0.06, shade(0xfff1ce, light)) }
     }
 }

@@ -124,6 +124,8 @@ fn warehouse(h: *Hall, count: i64) {
         block(&v, vec3(x, y, z), vec3(0.4), 0.65)
     }
     h.finish_room(&v)
+    // Keep all six world passes, with fewer local iterations per contact face.
+    h.solver.patch_iterations = 4
     h.solver.accelerate(count * 20, 0.08)
 }
 
@@ -161,6 +163,9 @@ fn finish_room(h: *Hall, v: *Vec[BoxBody]) {
     fixed := vec[Triangle]()
     for b in h.boxes[..h.lift] { faces(&fixed, b.shape) }
     h.floor = triangle_mesh(fixed.items())
+    // Loose crates already push the capsule through the mixed solver.
+    // Treating them as lifts as well can report a false crush and respawn.
+    if h.crates > 0 { return }
     h.platforms = alloc[CharacterPlatform](h.player - h.lift)
     h.meshes = alloc[TriangleMesh](len(h.platforms))
     for i, b in h.boxes[h.lift..h.player] {
@@ -277,23 +282,33 @@ fn tick(h: *Hall, input: vec2, jump: bool) {
     dir := h.heading()
     move := (dir * input.y + vec3(dir.z, 0, -dir.x) * input.x) * 4.5 + h.recoil
     move.y = h.vertical
+    segment := h.solver.children[0].half_segment
     w.drive_character(BALLS + h.player, 0, h.actor, move, 4, DT)
+    // Keep the original standing height. Translating endpoints separately
+    // can round their difference and invalidate sleeping groups worldwide.
+    if h.crates > 0 { h.solver.children[0].half_segment = segment }
     h.solver.step_mixed(h.balls, h.boxes, h.joints, DT)
     h.impacts()
-    for i, b in h.boxes[h.lift..h.player] {
+    for i in 0..len(h.platforms) {
+        b := h.boxes[h.lift + i]
         p := &h.platforms[i]
         p.previous = p.current
         p.current = PlatformPose{b.shape.center, b.shape.rotation}
     }
     delta := w.character_motion(BALLS + h.player, h.actor)
     response := h.boxes[h.player].velocity - move
-    h.recoil = (h.recoil + vec3(response.x, 0, response.z)) * 0.93
+    h.recoil = (h.recoil + vec3(response.x, 0, response.z)) * if h.crates > 0 { 0.55 } else { 0.93 }
     h.vertical += response.y
     settings := WalkSettings{min_ground_y: 0.7, step_height: 0.31, snap_down: if h.grounded { 0.32 } else { 0.01 }}
     walk := h.floor.walk_capsule(&h.actor, delta, settings, h.platforms)
     h.grounded = walk.grounded
+    if h.crates > 0 && !h.grounded && move.y <= 0 {
+        for e in h.solver.events[..h.solver.event_count] {
+            if e.b == BALLS + h.player && e.a >= BALLS + h.racks && e.phase != CollisionEnd && e.normal.y < -settings.min_ground_y { h.grounded = true; break }
+        }
+    }
     h.ride = walk.platform
-    if walk.grounded { h.vertical = 0 }
+    if h.grounded { h.vertical = 0 }
     if walk.crushed || h.actor.a.y < -3 {
         h.actor = Capsule{vec3(0, 0.3, -3), vec3(0, 1.45, -3), 0.3}
         h.vertical = 0

@@ -625,6 +625,7 @@ struct BoxSolver {
     friction: f32
     restitution: f32
     iterations: i64
+    patch_iterations: i64 // Zero preserves the default of twelve local passes.
     index: BoxIndex
     impacts: i64
     unspent_time: f32
@@ -1203,7 +1204,7 @@ priv fn solve_patch(s: *BoxSolver, a: RigidPart, b: RigidPart, m: BoxManifold, s
     // Rows already applied by the warm start or an earlier pass count once.
     previous: f32
     if event != nil { for i in 0..m.count { previous += impulses[i].normal } }
-    passes := if m.count == 1 { 1 } else { 12 }
+    passes := if m.count == 1 { 1 } else if s.patch_iterations > 0 { s.patch_iterations } else { 12 }
     for _pass in 0..passes {
         changed := false
         for i in 0..m.count {
@@ -1433,7 +1434,7 @@ fn step_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Join
     started := profile_start(s.profiling, &s.profile)
     assert s.sleep_speed >= 0 && s.sleep_delay >= 0 && len(joints) <= len(s.last_joints), "invalid sleeping thresholds or joint capacity"
     n := len(balls) + len(boxes)
-    assert dt > 0.0 && dt - dt == 0.0 && s.iterations > 0 && n <= len(s.filters), "invalid mixed step or capacity"
+    assert dt > 0.0 && dt - dt == 0.0 && s.iterations > 0 && s.patch_iterations >= 0 && n <= len(s.filters), "invalid mixed step or capacity"
     assert valid_material(s.friction, s.restitution, s.rolling_resistance), "invalid material"
     for i in 0..len(balls) {
         b := &balls[i]

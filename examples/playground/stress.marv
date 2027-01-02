@@ -1,7 +1,8 @@
 // Seed 42 previously lost 8.1 ms at tick 4184 when a chain of impacts
 // pinned two targets against the back wall. Exercise every tick, not just
 // the final poses. The time budget covers simulation and event collection.
-use "replay.marv"
+use "draw.marv"
+use std.physics_jobs
 use std.time
 
 fn main() {
@@ -12,6 +13,7 @@ fn main() {
     recording_budget()
     driving_budget()
     dummy_budget()
+    warehouse_budget()
 }
 
 fn replay(seed: u64, ticks: i64, original: bool) {
@@ -147,4 +149,46 @@ fn dummy_budget() {
     when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 }
     print("ragdoll ticks", h.ticks, "max gap mm", gap * 1000, "worst window p95 ns", peak, "ticks over budget", missed)
     assert gap < 0.05 && peak <= budget.limit_ns
+}
+
+// Cross the front row of all three stacks, with recording and the software
+// renderer enabled. Each 60 Hz frame contains two fixed simulation ticks.
+fn warehouse_budget() {
+    pool := jobs_open[*PhysicsBatch](4)
+    defer { jobs_close(pool) }
+    h: Hall
+    h.warehouse(240)
+    h.actor = Capsule{vec3(-8.6, 0.3, 5), vec3(-8.6, 1.45, 5), 0.3}
+    h.yaw = PI / 2
+    h.solver.physics_workers(pool)
+    t := timeline(&h)
+    v := view()
+    budget := frame_budget(16666667, 60)
+    peak := 0
+    missed := 0
+    when MEMORY_COUNTING { start := memory_stats() }
+    for frame in 0..420 {
+        c := command(&h)
+        if frame >= 60 { c.movement.y = 1 }
+        now := time_ns()
+        for _tick in 0..2 {
+            old := h.solver.tick
+            t.record(&h, c)
+            // A global reset skips a tick to invalidate every cached contact.
+            assert old == 0 || h.solver.tick == old + 1
+            assert !h.solver.event_overflow && h.solver.unspent_time == 0 && h.solver.stats.fallbacks == 0
+            assert h.actor.a.z > 3
+        }
+        v.render(&h, true, false, false)
+        budget.record_ns(time_ns() - now)
+        if frame == 59 { assert h.solver.sleeping_count >= 240 }
+        if frame % 60 == 59 {
+            stats := budget.frame_stats()
+            peak = max(peak, stats.p95_ns)
+            missed += stats.missed
+        }
+    }
+    when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 }
+    print("warehouse frames", h.ticks / 2, "worst window p95 ns", peak, "frames over budget", missed)
+    assert h.actor.a.x > 5 && peak <= budget.limit_ns
 }

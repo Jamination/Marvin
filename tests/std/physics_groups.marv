@@ -1,5 +1,10 @@
 use std.physics
 fn main() {
+    // One face with four contact points. Local iterations should converge
+    // even with a single world pass, and zero retains the prior default.
+    assert face_landing(0) == face_landing(12)
+    assert length(face_landing(4).spin) < 0.001
+    assert length(face_landing(1).spin) > 0.01
     s := box_solver(5)
     s.gravity = vec3(0, -9.81, 0)
     s.friction = 0.5
@@ -60,4 +65,13 @@ fn main() {
     for _i in 0..4 { many.step_boxes(row, dt) }
     assert many.warm_contacts == 48
     print("groups ok")
+}
+
+fn face_landing(passes: i64) -> BoxBody {
+    s := box_solver(2, 0)
+    s.iterations = 1
+    s.patch_iterations = passes
+    boxes := [2]BoxBody{BoxBody{shape: Obb{center: vec3(0, 0.5, 0), half: vec3(0.5)}, inverse_mass: 1, velocity: vec3(0, -1, 0)}, BoxBody{shape: Obb{center: vec3(0, -1, 0), half: vec3(5, 1, 5)}}}
+    s.step_boxes(boxes[..], 1.0 / 120.0)
+    return boxes[0]
 }
