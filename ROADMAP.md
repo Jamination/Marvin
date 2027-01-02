@@ -21,6 +21,8 @@ to the documentation or a runnable example.
 
 ## Completed milestones
 
+- [x] [Impact Hall](examples/playground/), an interactive first-person physics showcase.
+
 - [x] [Mesh BVH acceleration](docs/std/geometry.md#capsules-and-triangle-meshes),
   [dynamic capsules](docs/std/physics.md#dynamic-capsules) and
   [walking on stairs, slopes and moving platforms](docs/std/physics.md#walking-on-stairs-and-slopes).

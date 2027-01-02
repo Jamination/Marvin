@@ -4,6 +4,8 @@
 kinematic capsule movement on static meshes and moving platforms. The game owns the arrays and decides when to step them.
 For collision tests alone see [std.geometry](geometry.md).
 
+Try [Impact Hall](../../examples/playground/) to walk, ride a lift, push a hinged door and break hanging targets.
+
 ```marvin
 use std.physics
 

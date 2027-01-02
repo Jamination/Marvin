@@ -1,0 +1,148 @@
+use std.physics
+
+const DT: f32 = 1.0 / 120.0
+const BALLS = 8
+const FACE_IDS = [24]i64{0, 3, 2, 1, 4, 5, 6, 7, 0, 4, 7, 3, 1, 2, 6, 5, 3, 7, 6, 2, 0, 1, 5, 4}
+
+struct Hall {
+    actor: Capsule
+    yaw: f32, pitch: f32, vertical: f32, grounded: bool
+    boxes: []BoxBody, balls: []BallBody, joints: []Joint
+    solver: BoxSolver
+    floor: TriangleMesh, meshes: []TriangleMesh, platforms: []CharacterPlatform
+    lift: i64, door: i64, racks: i64, shot: i64, ticks: i64
+    ride: i64
+}
+
+fn corners(b: Obb) -> [8]vec3 {
+    q := normalize(b.rotation)
+    x := q * vec3(b.half.x, 0, 0)
+    y := q * vec3(0, b.half.y, 0)
+    z := q * vec3(0, 0, b.half.z)
+    p := b.center
+    return [8]vec3{p - x - y - z, p + x - y - z, p + x + y - z, p - x + y - z, p - x - y + z, p + x - y + z, p + x + y + z, p - x + y + z}
+}
+
+fn faces(out: *Vec[Triangle], b: Obb) {
+    v := corners(b)
+    ids := FACE_IDS
+    for i in 0..6 {
+        k := i * 4
+        a := v[ids[k]]
+        c := v[ids[k + 2]]
+        out.push(Triangle{a, v[ids[k + 1]], c})
+        out.push(Triangle{a, c, v[ids[k + 3]]})
+    }
+}
+
+fn block(v: *Vec[BoxBody], p: vec3, half: vec3, mass: f32) {
+    v.push(BoxBody{shape: Obb{center: p, half: half}, inverse_mass: if mass > 0 { 1.0 / mass } else { 0.0 }})
+}
+
+fn setup(h: *Hall) {
+    *h = Hall{actor: Capsule{vec3(0, 0.3, -3), vec3(0, 1.45, -3), 0.3}, pitch: 0.016}
+    v := vec[BoxBody]()
+    block(&v, vec3(0, -0.5, 6.5), vec3(10, 0.5, 12.5), 0)
+    for side in -1..2 {
+        if side == 0 { continue }
+        block(&v, vec3(10.3 * f32(side), 4, 6.5), vec3(0.3, 4, 13), 0)
+        block(&v, vec3(0, 4, 6.5 + 12.8 * f32(side)), vec3(10, 4, 0.3), 0)
+    }
+    for i in 0..8 {
+        y := f32(i + 1) * 0.125
+        block(&v, vec3(-7, y, 5.25 + 0.5 * f32(i)), vec3(1.5, y, 0.25), 0)
+    }
+    block(&v, vec3(-7, 2, 15), vec3(1.5, 2, 3), 0)
+    block(&v, vec3(4.6, 1.6, 5), vec3(0.14, 1.6, 0.22), 0)
+    block(&v, vec3(7.4, 1.6, 5), vec3(0.14, 1.6, 0.22), 0)
+    block(&v, vec3(6, 3.35, 5), vec3(1.54, 0.15, 0.22), 0)
+    block(&v, vec3(0, 3.55, 10), vec3(2.7, 0.15, 0.2), 0)
+    h.lift = len(v.items())
+    block(&v, vec3(-7, 1.85, 10.5), vec3(1.49, 0.15, 1.49), 0)
+    h.door = h.lift + 1
+    block(&v, vec3(6, 1.57, 5), vec3(1.20, 1.5, 0.085), 3)
+    h.joints = alloc[Joint](4)
+    up := vec3(0, 1, 0)
+    h.joints[0] = Joint{kind: HingeJoint, a: BALLS, b: BALLS + h.door, anchor_a: vec3(4.8, 2.07, -1.5), anchor_b: vec3(-1.2, 0, 0), axis_a: up, axis_b: up, limits: true, min_angle: -1.45, max_angle: 1.45}
+    for i in 0..3 {
+        x := f32(i - 1) * 1.65
+        h.joints[i + 1] = Joint{kind: PinJoint, a: BALLS, b: BALLS + len(v.items()), anchor_a: vec3(x, 3.8, 3.5), anchor_b: vec3(0, 1.5, 0), break_force: 95}
+        block(&v, vec3(x, 1.8, 10), vec3(0.65, 0.86, 0.12), 1)
+    }
+    h.racks = len(v.items())
+    for row in 0..3 {
+        for col in 0..4 - row {
+            block(&v, vec3(-4.8 + 1.06 * f32(col) + 0.53 * f32(row), 0.51 + 1.01 * f32(row), 4.6), vec3(0.5), 1)
+        }
+    }
+    for i in 0..8 { block(&v, vec3(3 + 0.72 * f32(i), 0.91, 13), vec3(0.13, 0.9, 0.5), 1) }
+    h.boxes = v.items()
+    h.balls = alloc[BallBody](BALLS)
+    for i in 0..BALLS { h.balls[i] = BallBody{shape: Sphere{vec3(2 + f32(i) * 0.6, 0.23, -4.5), 0.22}, inverse_mass: 1} }
+    h.solver = box_solver(len(h.boxes) + BALLS, len(h.joints))
+    h.solver.gravity = vec3(0, -9.81, 0)
+    h.solver.friction = 0.55
+    h.solver.iterations = 10
+    fixed := vec[Triangle]()
+    for b in h.boxes[..h.lift] { faces(&fixed, b.shape) }
+    h.floor = triangle_mesh(fixed.items())
+    h.platforms = alloc[CharacterPlatform](len(h.boxes) - h.lift)
+    h.meshes = alloc[TriangleMesh](len(h.platforms))
+    for i, b in h.boxes[h.lift..] {
+        local := vec[Triangle]()
+        faces(&local, Obb{half: b.shape.half})
+        h.meshes[i] = triangle_mesh(local.items())
+        pose := PlatformPose{b.shape.center, b.shape.rotation}
+        h.platforms[i] = CharacterPlatform{&h.meshes[i], pose, pose}
+    }
+}
+
+fn eye(h: *Hall) -> vec3 { return h.actor.a + vec3(0, 1.29, 0) }
+fn heading(h: *Hall) -> vec3 { return vec3(sin(h.yaw), 0, cos(h.yaw)) }
+fn aim(h: *Hall) -> vec3 { return h.heading() * cos(h.pitch) + vec3(0, sin(h.pitch), 0) }
+
+fn launch(h: *Hall) {
+    p := h.eye()
+    for b in h.boxes {
+        if sweep(Sphere{p, 0.22}, vec3(0), b.shape).hit { return }
+    }
+    h.balls[h.shot % BALLS] = BallBody{shape: Sphere{p, 0.22}, inverse_mass: 1, velocity: h.aim() * 34.0}
+    h.shot += 1
+}
+
+fn shove(h: *Hall) {
+    motion := h.aim() * 3.5
+    closest: f32 = 1
+    id := -1
+    for i, b in h.boxes {
+        hit := sweep(Sphere{h.eye(), 0.04}, motion, b.shape)
+        if hit.hit && hit.fraction < closest { closest = hit.fraction; id = i }
+    }
+    if id >= h.door { h.boxes[id].apply_impulse(h.aim() * 7.0, h.eye() + motion * closest) }
+}
+
+fn tick(h: *Hall, input: vec2, jump: bool) {
+    h.ticks += 1
+    lift := &h.boxes[h.lift]
+    lift.shape.center.y = 2.85 - clamp(1.5 * cos(f32(h.ticks) * DT * 0.9), -1.0, 1.0)
+    h.solver.step_mixed(h.balls, h.boxes, h.joints, DT)
+    for i, b in h.boxes[h.lift..] {
+        p := &h.platforms[i]
+        p.previous = p.current
+        p.current = PlatformPose{b.shape.center, b.shape.rotation}
+    }
+    if jump && h.grounded { h.vertical = 5.5 }
+    h.vertical -= 14.0 * DT
+    dir := h.heading()
+    move := (dir * input.y + vec3(dir.z, 0, -dir.x) * input.x) * 4.5
+    move.y = h.vertical
+    settings := WalkSettings{min_ground_y: 0.7, step_height: 0.31, snap_down: if h.grounded { 0.32 } else { 0.01 }}
+    walk := h.floor.walk_capsule(&h.actor, move * DT, settings, h.platforms)
+    h.grounded = walk.grounded
+    h.ride = walk.platform
+    if walk.grounded { h.vertical = 0 }
+    if walk.crushed || h.actor.a.y < -3 {
+        h.actor = Capsule{vec3(0, 0.3, -3), vec3(0, 1.45, -3), 0.3}
+        h.vertical = 0
+    }
+}

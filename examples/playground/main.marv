@@ -1,0 +1,86 @@
+use "draw.marv"
+use std.window
+use std.time
+
+fn main() -> i64 {
+    snapshot := false
+    smoke := false
+    for arg in args() {
+        if arg == "--snapshot" { snapshot = true }
+        if arg == "--smoke" { smoke = true }
+    }
+    v := view()
+    h: Hall
+    if snapshot {
+        h.setup()
+        for _i in 0..120 { h.tick(vec2(0), false) }
+        v.render(&h, true, false, false)
+        assert png_save("playground.png", v.image)
+        return 0
+    }
+    w, ok := window_open(WindowDesc{title: "Marvin / Impact Hall", width: W, height: H, resizable: true})
+    if !ok { print("Could not open window"); return 1 }
+    defer { w.close() }
+    base := mark()
+    h.setup()
+    slow := false
+    help := true
+    paused := false
+    jump := false
+    lag: f32
+    last := time_ns()
+    frames := 0
+    w.set_cursor_locked(true)
+    while !w.closing {
+        w.poll()
+        input := &w.input
+        if w.closing || key_pressed(input, KEY_ESCAPE) { break }
+        now := time_ns()
+        elapsed := clamp(f32(now - last) * 0.000000001, 0.0, 0.1)
+        last = now
+        if key_pressed(input, KEY_F11) { w.set_fullscreen(!w.fullscreen) }
+        if !paused && !smoke && (!input.focused || key_pressed(input, KEY_TAB)) { paused = true; w.set_cursor_locked(false) }
+        if smoke {
+            if frames == 0 { h.launch() }
+            h.tick(vec2(0), false)
+            h.tick(vec2(0), false)
+        } else if paused {
+            if input.focused && mouse_pressed(input, MOUSE_LEFT) { paused = false; w.set_cursor_locked(true) }
+        } else {
+            if key_pressed(input, KEY_H) { help = !help }
+            if key_pressed(input, KEY_T) { slow = !slow }
+            delta := mouse_delta(input)
+            h.yaw += delta.x * 0.0025
+            h.pitch = clamp(h.pitch - delta.y * 0.0025, -1.48, 1.48)
+            if key_pressed(input, KEY_R) {
+                release(base)
+                base = mark()
+                h.setup()
+                lag = 0
+                jump = false
+            }
+            if mouse_pressed(input, MOUSE_LEFT) { h.launch() }
+            if key_pressed(input, KEY_E) { h.shove() }
+            if key_pressed(input, KEY_SPACE) { jump = true }
+            movement: vec2
+            if key_down(input, KEY_W) { movement.y += 1 }
+            if key_down(input, KEY_S) { movement.y -= 1 }
+            if key_down(input, KEY_D) { movement.x += 1 }
+            if key_down(input, KEY_A) { movement.x -= 1 }
+            if length(movement) > 1 { movement = normalize(movement) }
+            lag += elapsed * if slow { 0.2 } else { 1.0 }
+            while lag >= DT {
+                h.tick(movement, jump)
+                jump = false
+                lag -= DT
+            }
+        }
+        v.render(&h, help, slow, paused)
+        w.present(v.image.pix, W, H)
+        frames += 1
+        if smoke && frames == 60 { assert h.joints[2].kind == JointOff && h.ticks == 120; print("60 frames", h.ticks, "ticks"); break }
+        remaining := 16666667 - (time_ns() - now)
+        if remaining > 0 { sleep_ns(remaining) }
+    }
+    return 0
+}

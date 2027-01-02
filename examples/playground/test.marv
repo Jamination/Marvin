@@ -1,0 +1,36 @@
+// Exercise the same fixed-step simulation as the interactive example.
+use "hall.marv"
+
+fn main() {
+    h: Hall
+    h.setup()
+    h.actor.a += vec3(-7, 0, 6.5)
+    h.actor.b += vec3(-7, 0, 6.5)
+    for _i in 0..400 {
+        h.tick(if h.actor.a.z < 10.4 { vec2(0, 1) } else { vec2(0) }, false)
+    }
+    assert h.ride == 1 && abs(h.actor.a.y - 4.3) < 0.001
+    for _i in 0..90 { h.tick(vec2(0, 1), false) }
+    assert h.ride == 0 && h.actor.a.z > 13 && abs(h.actor.a.y - 4.3) < 0.001
+    h.tick(vec2(0), true)
+    assert !h.grounded && h.actor.a.y > 4.3
+    h.setup()
+    h.actor.a += vec3(6.7, 0, 6)
+    h.actor.b += vec3(6.7, 0, 6)
+    h.shove()
+    for _i in 0..120 { h.tick(vec2(0), false) }
+    assert h.boxes[h.door].shape.center.z > 5.5
+    h.setup()
+    h.launch()
+    for _i in 0..120 { h.tick(vec2(0), false) }
+    assert h.joints[2].kind == JointOff && h.joints[1].kind == PinJoint && h.joints[3].kind == PinJoint
+    h.setup()
+    assert h.shot == 0 && h.joints[2].kind == PinJoint
+    h.yaw = -0.4
+    for _i in 0..BALLS + 1 {
+        h.launch()
+        for _j in 0..45 { h.tick(vec2(0), false) }
+    }
+    assert h.shot == BALLS + 1 && h.boxes[h.racks + 5].shape.center.z > 5
+    print("Impact Hall checks passed")
+}
