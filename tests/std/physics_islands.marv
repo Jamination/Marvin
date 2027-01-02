@@ -1,0 +1,54 @@
+use std.physics_jobs
+
+fn main() {
+    pool := jobs_open[*PhysicsBatch](4)
+    defer { jobs_close(pool) }
+    n := 64
+    s := box_solver(n * 2 + 1, 1, 2, n * 5)
+    s.gravity.y = -10
+    s.friction = 0.35
+    balls := alloc[BallBody](n)
+    boxes := alloc[BoxBody](n + 1)
+    boxes[n] = BoxBody{shape: Obb{center: vec3(0, -1, 0), half: vec3(50, 1, 50)}}
+    for i in 0..n {
+        p := vec3(f32(i % 8) * 3, 0.5, f32(i / 8) * 3)
+        balls[i] = BallBody{shape: Sphere{p + vec3(0, 1, 0), 0.5}, inverse_mass: 1}
+        boxes[i] = BoxBody{shape: Obb{center: p, half: vec3(0.5)}, inverse_mass: 1}
+    }
+    s.children[0] = Collider{body: n * 2, radius: 3, filter: CollisionFilter{trigger: true}}
+    s.children[1] = Collider{body: n + 4, radius: 0.3, shape: Obb{center: vec3(0.6, 0, 0)}}
+    joints := []Joint{Joint{kind: DistanceJoint, a: 2, b: 3, distance: 3}}
+    w := physics_world(&s, balls, boxes)
+    s.accelerate(1024, 0.1)
+    s.physics_workers(pool)
+    dt: f32 = 1.0 / 120.0
+    for _i in 0..4 { s.step_mixed(balls, boxes, joints, dt) }
+    assert s.stats.dispatches > 0 && s.stats.islands > 30 && s.stats.fallbacks == 0
+    snap := physics_snapshot(w, joints)
+    assert snap.capture(w, joints)
+    for capacity in [2]i64{1024, 1} {
+        other := box_solver(n * 2 + 1, 1, 2, n * 5)
+        other.accelerate(capacity, 0.2)
+        x := alloc[BallBody](n)
+        y := alloc[BoxBody](n + 1)
+        j := alloc[Joint](1)
+        twin := physics_world(&other, x, y)
+        assert snap.restore(twin, j) && snap.restore(w, joints)
+        when MEMORY_COUNTING { start := memory_stats() }
+        for tick in 0..95 {
+            if tick == 12 { balls[4].velocity = vec3(100, 0, 0); x[4] = balls[4] }
+            if tick == 20 { boxes[20].shape.center.x += 1; y[20] = boxes[20] }
+            if tick == 25 { s.filters[0].disabled = true; other.filters[0].disabled = true }
+            s.step_mixed(balls, boxes, joints, dt)
+            other.step_mixed(x, y, j, dt)
+            if tick == 0 { assert (other.stats.fallbacks > 0) == (capacity == 1) }
+            assert s.broken_count == other.broken_count && s.sleeping_count == other.sleeping_count && s.event_count == other.event_count && !s.event_overflow
+            for i, b in balls { assert b == x[i] }
+            for i, b in boxes { assert b == y[i] }
+            for i in 0..s.event_count { assert s.events[i] == other.events[i] }
+        }
+        when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 && work.copies == 0 }
+    }
+    s.physics_workers(nil)
+    print("islands ok")
+}

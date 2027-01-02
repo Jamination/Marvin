@@ -1,0 +1,19 @@
+// Native worker adapter. The single-threaded physics module stays portable.
+use std.physics
+use std.jobs
+
+priv fn run_islands(batch: *PhysicsBatch, lane: i64, start: i64, end: i64) {
+    solve_physics_range(batch, start, end)
+}
+
+priv fn dispatch_islands(context: *void, batch: *PhysicsBatch, count: i64) {
+    pool := cast[*ThreadPool[*PhysicsBatch]](context)
+    parallel_for(pool, count, max(1, min(32, count / (pool.lanes * 4))), batch, run_islands)
+}
+
+// Borrow an existing pool. Detach before closing it or releasing its arena.
+fn physics_workers(s: *BoxSolver, pool: *ThreadPool[*PhysicsBatch]) {
+    assert s.acceleration != nil, "call accelerate before attaching physics workers"
+    s.acceleration.context = pool
+    s.acceleration.dispatch = dispatch_islands
+}

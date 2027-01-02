@@ -21,6 +21,11 @@ to the documentation or a runnable example.
 
 ## Completed milestones
 
+- [x] [Dynamic AABB tree and persistent pairs](docs/std/geometry.md#dynamic-aabb-tree),
+  SIMD box projections, [parallel contact islands](docs/std/physics.md#scaling-mixed-worlds),
+  [large-world benchmarks](examples/physics_scale.marv) and the
+  [Impact Hall warehouse](examples/playground/#warehouse).
+
 - [x] [Physics snapshots and replay](docs/std/physics.md#snapshots-and-replay),
   [debug drawing](docs/std/physics.md#debug-drawing) and
   [solver phase timings](docs/std/physics.md#solver-profiling) in the

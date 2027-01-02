@@ -15,6 +15,7 @@ fn coating(kind: i64) -> PhysicsMaterial {
 }
 
 struct Hall {
+    crates: i64, lanes: i64
     selected: i64, finish: [BALLS]i64, comparing: bool
     hit_speed: f32, hit_impulse: f32, hit_age: i64, hit_kind: i64, hit_point: vec3
 
@@ -95,13 +96,56 @@ fn setup(h: *Hall) {
     h.cargo = len(v.items())
     block(&v, vec3(-7.95, 2.39, 10.55), vec3(0.38), 1)
     block(&v, vec3(1.8, 0.51, -0.8), vec3(0.5), 1)
+    h.finish_room(&v)
+}
+
+fn warehouse(h: *Hall, count: i64) {
+    assert count == 80 || count == 160 || count == 240
+    *h = Hall{crates: count, actor: Capsule{vec3(0, 0.3, -3), vec3(0, 1.45, -3), 0.3}, pitch: 0.035}
+    v := vec[BoxBody]()
+    block(&v, vec3(0, -0.5, 6.5), vec3(10, 0.5, 12.5), 0)
+    block(&v, vec3(0, 8.2, 6.5), vec3(10, 0.2, 12.5), 0)
+    for side in [2]f32{-1, 1} {
+        block(&v, vec3(side * 10.3, 4, 6.5), vec3(0.3, 4, 13), 0)
+        block(&v, vec3(0, 4, 6.5 + side * 12.8), vec3(10, 4, 0.3), 0)
+    }
+    h.lift = len(v.items())
+    h.door = h.lift
+    h.racks = h.lift
+    for i in 0..count {
+        bay := i / 80
+        x := f32(bay) * 5.6 - 2.8 * f32(count / 80 - 1) + f32(i % 5 - 2) * 0.94
+        y := 0.4 + f32(i / 5 % 4) * 0.8
+        z := 5.0 + f32(i / 20 % 4) * 1.4
+        block(&v, vec3(x, y, z), vec3(0.4), 0.65)
+    }
+    h.finish_room(&v)
+    h.solver.accelerate(count * 20, 0.08)
+}
+
+fn blast(h: *Hall) {
+    if h.crates == 0 { return }
+    for i in h.racks..h.player {
+        b := &h.boxes[i]
+        p := b.shape.center
+        // A small off-centre kick gives each column a different spin.
+        dir := normalize(p - vec3(0, 0, 7) + vec3(0, 1, 0))
+        b.apply_impulse(dir * 5 + vec3(0, 2, 0), p + vec3(0.12, 0, f32(i % 5 - 2) * 0.05))
+    }
+}
+
+fn finish_room(h: *Hall, v: *Vec[BoxBody]) {
     h.player = len(v.items())
-    block(&v, vec3(0, 0.875, -3), vec3(0.3), 4)
+    block(v, vec3(0, 0.875, -3), vec3(0.3), 4)
     h.boxes = v.items()
     h.balls = alloc[BallBody](BALLS)
     for i in 0..BALLS { h.balls[i] = BallBody{shape: Sphere{vec3(2 + f32(i) * 0.6, 0.23, -4.5), 0.22}, inverse_mass: 1} }
-    h.solver = box_solver(len(h.boxes) + BALLS, len(h.joints), 1, 192)
-    h.boxes[h.lift].kinematic = true
+    if h.crates > 0 {
+        h.solver = box_solver(len(h.boxes) + BALLS, 0, 1, h.crates * 6)
+    } else {
+        h.solver = box_solver(len(h.boxes) + BALLS, len(h.joints), 1, 192)
+        h.boxes[h.lift].kinematic = true
+    }
     // The walker handles stairs, walls and lift carry. The upright body
     // exchanges impulses with loose props and the swinging door.
     for i in 0..h.door { h.solver.filters[BALLS + i].layer = 1 }
@@ -109,7 +153,7 @@ fn setup(h: *Hall) {
     h.world().drive_character(BALLS + h.player, 0, h.actor, vec3(0), 4, DT)
     h.solver.gravity = vec3(0, -9.81, 0)
     h.solver.friction = 0.55
-    h.solver.iterations = 10
+    h.solver.iterations = if h.crates > 0 { 6 } else { 10 }
     fixed := vec[Triangle]()
     for b in h.boxes[..h.lift] { faces(&fixed, b.shape) }
     h.floor = triangle_mesh(fixed.items())
@@ -212,9 +256,11 @@ fn shove(h: *Hall) {
 fn tick(h: *Hall, input: vec2, jump: bool) {
     h.ticks += 1
     w := h.world()
-    lift := &h.boxes[h.lift]
-    target := 2.85 - clamp(1.5 * cos(f32(h.ticks) * DT * 0.9), -1.0, 1.0)
-    lift.velocity.y = (target - lift.shape.center.y) / DT
+    if h.crates == 0 {
+        lift := &h.boxes[h.lift]
+        target := 2.85 - clamp(1.5 * cos(f32(h.ticks) * DT * 0.9), -1.0, 1.0)
+        lift.velocity.y = (target - lift.shape.center.y) / DT
+    }
     if h.held.active {
         point := h.eye() + h.aim() * h.reach
         w.pull(&h.held, point, DT)

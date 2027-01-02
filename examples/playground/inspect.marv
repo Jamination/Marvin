@@ -66,17 +66,6 @@ fn trace_line(v: *View, line: PhysicsLine) {
     }
 }
 
-fn number(v: *View, x: i64, y: i64, n: i64) {
-    digits := "0123456789"
-    k := n
-    for i in 0..9 {
-        d := k % 10
-        v.label(x - 12 * i, y, digits[d..d + 1], 2, 0xffffff)
-        k /= 10
-        if k == 0 { break }
-    }
-}
-
 fn inspect(v: *View, h: *Hall, t: *Timeline, d: *PhysicsDebug, mode: i64, paused: bool, slow: bool) {
     v.inspecting = true
     v.render(h, false, false, false)
@@ -131,6 +120,16 @@ fn inspect(v: *View, h: *Hall, t: *Timeline, d: *PhysicsDebug, mode: i64, paused
         v.meter(916, 105, h.hit_impulse)
         v.label(763, 135, "SPEED / M/S", 1, ICE)
         v.meter(916, 129, h.hit_speed)
+    }
+    if h.crates > 0 {
+        v.rect(20, 263, 184, 133, DARK)
+        stats := h.solver.stats
+        labels := [5]str{"CRATES", "LANES", "ISLANDS", "CANDIDATES", "FALLBACKS"}
+        values := [5]i64{h.crates, h.lanes, stats.islands, stats.candidates, stats.fallbacks}
+        for i, value in values {
+            v.label(33, 279 + i * 24, labels[i], 1, if i == 4 && value > 0 { PINK } else { ICE })
+            v.number(180, 275 + i * 24, value)
+        }
     }
     v.rect(20, 443, 920, 80, DARK)
     v.label(35, 455, if d.overflow || h.solver.event_overflow { "OVERFLOW" } else if mode == 0 { "F4 SHAPES" } else if mode == 1 { "F4 BOUNDS" } else { "F4 CONTACTS" }, 2, MINT)

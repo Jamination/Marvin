@@ -329,6 +329,7 @@ priv fn box_axes(b: Obb) -> [3]vec3 {
 }
 
 fn obb_bounds(b: Obb) -> Aabb {
+    if vec4(b.rotation).xyz == vec3(0) { return Aabb{b.center - b.half, b.center + b.half} }
     axes := box_axes(b)
     e := abs(axes[0]) * b.half.x + abs(axes[1]) * b.half.y + abs(axes[2]) * b.half.z
     return Aabb{b.center - e, b.center + e}
@@ -352,26 +353,55 @@ fn contact(b: Obb, s: Sphere) -> Contact {
     return c
 }
 
-priv fn projected_radius(axes: [3]vec3, half: vec3, n: vec3) -> f32 {
-    return abs(dot(axes[0], n)) * half.x + abs(dot(axes[1], n)) * half.y + abs(dot(axes[2], n)) * half.z
+// Three separating axes at a time, one per SIMD lane. Keep dot
+// product evaluation and feature tie-breaking in scalar reference order.
+priv struct AxisPacket { x: vec3, y: vec3, z: vec3 }
+priv fn project_axes(n: AxisPacket, v: vec3) -> vec3 {
+    return n.x * v.x + n.y * v.y + n.z * v.z
+}
+priv fn projected_radii(axes: [3]vec3, half: vec3, n: AxisPacket) -> vec3 {
+    return abs(project_axes(n, axes[0])) * half.x + abs(project_axes(n, axes[1])) * half.y + abs(project_axes(n, axes[2])) * half.z
 }
 
 // Signed SAT depth. A negative result is a separating gap along a fixed
 // world axis, a lower bound on distance for conservative advancement.
 priv struct BoxFeature { normal: vec3, depth: f32, axis: i64 }
 priv fn box_feature(a: Obb, b: Obb, early_out: bool) -> BoxFeature {
+    // Parallel world axes reduce the 15 SAT directions to three unique
+    // lanes. Keep the first axis on ties, including coincident centres.
+    if vec4(a.rotation).xyz == vec3(0) && vec4(b.rotation).xyz == vec3(0) {
+        delta := a.center - b.center
+        depths := a.half + b.half - abs(delta)
+        axis := if depths.y < depths.x { 1 } else { 0 }
+        if depths.z < depths[axis] { axis = 2 }
+        normal: vec3
+        normal[axis] = 1
+        if delta[axis] < 0 { normal = -normal }
+        return BoxFeature{normal, depths[axis], axis}
+    }
     x := box_axes(a)
     y := box_axes(b)
     best := BoxFeature{vec3(0), INF, 0}
-    for i in 0..15 {
-        axis := if i < 3 { x[i] } else if i < 6 { y[i - 3] } else { cross(x[(i - 6) / 3], y[(i - 6) % 3]) }
-        if length_sq(axis) < 1e-12 { continue }
-        n := normalize(axis)
-        d := dot(a.center - b.center, n)
-        overlap := projected_radius(x, a.half, n) + projected_radius(y, b.half, n) - abs(d)
-        if overlap < best.depth {
-            best = BoxFeature{if d < 0.0 { -n } else { n }, overlap, i}
-            if early_out && overlap < 0.0 { break }
+    for group in 0..5 {
+        axes := if group == 0 { x } else { y }
+        if group >= 2 {
+            edge := x[group - 2]
+            for k in 0..3 { axes[k] = cross(edge, y[k]) }
+        }
+        n := AxisPacket{vec3(axes[0].x, axes[1].x, axes[2].x), vec3(axes[0].y, axes[1].y, axes[2].y), vec3(axes[0].z, axes[1].z, axes[2].z)}
+        l := n.x * n.x + n.y * n.y + n.z * n.z
+        lengths := vec3(sqrt(l.x), sqrt(l.y), sqrt(l.z))
+        lengths = fmax(lengths, vec3(1e-20))
+        n.x /= lengths
+        n.y /= lengths
+        n.z /= lengths
+        d := project_axes(n, a.center - b.center)
+        overlap := projected_radii(x, a.half, n) + projected_radii(y, b.half, n) - abs(d)
+        for k in 0..3 {
+            if l[k] < 1e-12 || overlap[k] >= best.depth { continue }
+            normal := vec3(n.x[k], n.y[k], n.z[k])
+            best = BoxFeature{if d[k] < 0 { -normal } else { normal }, overlap[k], group * 3 + k}
+            if early_out && best.depth < 0 { return best }
         }
     }
     return best
@@ -1373,4 +1403,219 @@ priv fn capsule_pair(a: OrbitShape, b: OrbitShape, t: *Triangle, margin: f32) ->
     m := capsule_poly(orbit_capsule(b), a, nil, margin)
     m.normal = -m.normal
     return m
+}
+
+// Leaves use stable 1-based slots. Branches occupy the second half.
+// An escaped leaf reuses its old parent, so refitting never allocates.
+priv struct TreeNode { box: Aabb, parent: i64, left: i64, right: i64, height: i64 }
+struct AabbTree {
+    nodes: []TreeNode, root: i64, count: i64, padding: f32
+    changed: []bool, omitted: []bool, keys: []u64, pairs: i64, overflow: bool, moved: i64
+}
+
+fn aabb_tree(capacity: i64, pair_capacity: i64, padding: f32) -> AabbTree {
+    assert capacity >= 0 && capacity <= 0xffffffff && pair_capacity >= 0 && padding >= 0
+    return AabbTree{nodes: alloc[TreeNode](capacity * 2 + 1), changed: alloc[bool](capacity), omitted: alloc[bool](capacity), keys: alloc[u64](pair_capacity), padding: padding}
+}
+
+priv fn replace_node(t: *AabbTree, parent: i64, old: i64, id: i64) {
+    if parent == 0 { t.root = id }
+    else if t.nodes[parent].left == old { t.nodes[parent].left = id }
+    else { t.nodes[parent].right = id }
+    t.nodes[id].parent = parent
+}
+
+priv fn tree_fit(t: *AabbTree, id: i64) {
+    p := &t.nodes[id]
+    a := &t.nodes[p.left]
+    b := &t.nodes[p.right]
+    p.box = aabb_union(a.box, b.box)
+    p.height = 1 + max(a.height, b.height)
+}
+
+// Rotate the taller branch up. Its shorter child moves down alongside
+// the short sibling. Child order carries no spatial ordering constraint.
+priv fn tree_repair(t: *AabbTree, start: i64) {
+    id := start
+    while id != 0 {
+        p := &t.nodes[id]
+        l := p.left
+        r := p.right
+        balance := t.nodes[l].height - t.nodes[r].height
+        if balance > 1 || balance < -1 {
+            top := if balance > 0 { l } else { r }
+            q := &t.nodes[top]
+            small := if t.nodes[q.left].height < t.nodes[q.right].height { q.left } else { q.right }
+            replace_node(t, p.parent, id, top)
+            replace_node(t, id, top, small)
+            replace_node(t, top, small, id)
+            tree_fit(t, id)
+            id = top
+        }
+        tree_fit(t, id)
+        id = t.nodes[id].parent
+    }
+}
+
+priv fn box_area(b: Aabb) -> f32 {
+    d := b.max - b.min
+    return dot(d, d.yzx)
+}
+
+priv fn tree_insert(t: *AabbTree, id: i64, branch: i64) {
+    if t.root == 0 { t.root = id; t.nodes[id].parent = 0; return }
+    box := t.nodes[id].box
+    sibling := t.root
+    while t.nodes[sibling].left != 0 {
+        l := t.nodes[sibling].left
+        r := t.nodes[sibling].right
+        a := t.nodes[l].box
+        b := t.nodes[r].box
+        x := box_area(aabb_union(a, box)) - box_area(a)
+        y := box_area(aabb_union(b, box)) - box_area(b)
+        sibling = if x < y || (x == y && t.nodes[l].height < t.nodes[r].height) { l } else { r }
+    }
+    parent := t.nodes[sibling].parent
+    t.nodes[branch] = TreeNode{left: sibling, right: id}
+    replace_node(t, parent, sibling, branch)
+    t.nodes[id].parent = branch
+    t.nodes[sibling].parent = branch
+    tree_repair(t, branch)
+}
+
+priv fn tree_remove(t: *AabbTree, id: i64) -> i64 {
+    branch := t.nodes[id].parent
+    if branch == 0 { t.root = 0; return 0 }
+    p := t.nodes[branch]
+    sibling := if p.left == id { p.right } else { p.left }
+    replace_node(t, p.parent, branch, sibling)
+    tree_repair(t, p.parent)
+    return branch
+}
+
+// Stackless traversal. Skip an entire rejected subtree.
+priv fn tree_next(t: *AabbTree, id: i64) -> i64 {
+    child := id
+    loop {
+        p := t.nodes[child].parent
+        if p == 0 { return 0 }
+        if t.nodes[p].left == child { return t.nodes[p].right }
+        child = p
+    }
+}
+
+// Return conservative candidates including the padding.
+fn query(t: *AabbTree, region: Aabb, out: []i64) -> i64 {
+    id := t.root
+    count := 0
+    while id != 0 {
+        p := &t.nodes[id]
+        if intersects(region, p.box) {
+            if p.left != 0 { id = p.left; continue }
+            if !t.omitted[id - 1] {
+                if count < len(out) { out[count] = id - 1 }
+                count += 1
+            }
+        }
+        id = tree_next(t, id)
+    }
+    return count
+}
+
+// Cache only padded overlaps. Exact tests use the current caller bounds.
+// Sort by collider ID so insertion history cannot change solve order.
+fn refit(t: *AabbTree, boxes: []Aabb) { t.refit(boxes, []bool{}) }
+
+fn refit(t: *AabbTree, boxes: []Aabb, omit: []bool) {
+    assert len(omit) == 0 || len(omit) == len(boxes)
+    n := len(boxes)
+    assert n <= len(t.changed)
+    reset := n != t.count
+    if reset { t.root = 0; t.count = n; t.pairs = 0 }
+    t.moved = 0
+    for i, b in boxes {
+        assert valid_box(b)
+        leaf := &t.nodes[i + 1]
+        skip := len(omit) > 0 && omit[i]
+        edited := skip != t.omitted[i]
+        t.omitted[i] = skip
+        t.changed[i] = false
+        if !reset && !edited {
+            lo := b.min - leaf.box.min
+            hi := leaf.box.max - b.max
+            // Shrink stale swept bounds after a teleport or fast cast.
+            if min_component(fmin(lo, hi)) >= 0 && max_component(fmax(lo, hi)) <= 4 * t.padding { continue }
+        }
+        branch := len(t.changed) + i
+        if !reset { branch = tree_remove(t, i + 1) }
+        leaf.box = Aabb{b.min - vec3(t.padding), b.max + vec3(t.padding)}
+        tree_insert(t, i + 1, branch)
+        t.changed[i] = true
+        t.moved += 1
+    }
+    if t.moved == 0 && !reset { return }
+    if t.overflow {
+        t.pairs = 0
+        for i in 0..n { t.changed[i] = true }
+        t.overflow = false
+    }
+    keep := 0
+    for k in t.keys[..t.pairs] {
+        if t.changed[i64(k >> 32)] || t.changed[i64(u32(k))] { continue }
+        t.keys[keep] = k
+        keep += 1
+    }
+    t.pairs = keep
+    for i in 0..n {
+        if !t.changed[i] || t.omitted[i] { continue }
+        region := t.nodes[i + 1].box
+        id := t.root
+        while id != 0 {
+            p := &t.nodes[id]
+            if intersects(region, p.box) {
+                if p.left != 0 { id = p.left; continue }
+                j := id - 1
+                if !t.omitted[j] && i != j && (i < j || !t.changed[j]) {
+                    if t.pairs == len(t.keys) { t.overflow = true; return }
+                    t.keys[t.pairs] = (u64(min(i, j)) << 32) | u64(max(i, j))
+                    t.pairs += 1
+                }
+            }
+            id = tree_next(t, id)
+        }
+    }
+    if t.pairs > keep { sort(t.keys[..t.pairs]) }
+}
+
+struct TreePairs { tree: *AabbTree, boxes: []Aabb, cursor: i64, right: i64 }
+fn tree_pairs(t: *AabbTree, boxes: []Aabb) -> TreePairs {
+    t.refit(boxes)
+    return TreePairs{tree: t, boxes: boxes, right: 1}
+}
+fn next_pair(it: *TreePairs) -> (i64, i64, bool) {
+    t := it.tree
+    if t == nil { return (0, 0, false) }
+    // A dense scene cannot silently drop a collision. Stream in the same
+    // canonical order even if the padded candidate buffer is exhausted.
+    if t.overflow {
+        while it.cursor + 1 < len(it.boxes) {
+            a := it.cursor
+            while it.right < len(it.boxes) {
+                b := it.right
+                it.right += 1
+                if !t.omitted[a] && !t.omitted[b] && intersects(it.boxes[a], it.boxes[b]) { return (a, b, true) }
+            }
+            it.cursor += 1
+            it.right = it.cursor + 1
+        }
+    } else {
+        while it.cursor < t.pairs {
+            k := t.keys[it.cursor]
+            it.cursor += 1
+            a := i64(k >> 32)
+            b := i64(u32(k))
+            if intersects(it.boxes[a], it.boxes[b]) { return (a, b, true) }
+        }
+    }
+    return (0, 0, false)
 }

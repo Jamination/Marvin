@@ -1,0 +1,43 @@
+use std.physics_jobs
+fn main() {
+    lanes := 4
+    tree := true
+    height := 1
+    for arg in args() {
+        if arg == "--sweep" { tree = false }
+        if arg == "--serial" { lanes = 1 }
+        if arg == "--stacks" { height = 4 }
+    }
+    if !tree { lanes = 1 }
+    pool := jobs_open[*PhysicsBatch](lanes)
+    defer { jobs_close(pool) }
+    print(if tree { "tree" } else { "sweep" }, "lanes", pool.lanes, "stack height", height)
+    for n in [3]i64{1000, 5000, 10000} {
+        m := mark()
+        boxes := alloc[BoxBody](n + 1)
+        boxes[n] = BoxBody{shape: Obb{center: vec3(0, -1, 0), half: vec3(250, 1, 250)}}
+        for i in 0..n {
+            column := i / height
+            p := vec3(f32(column % 100) * 1.5, 0.5 + f32(i % height), f32(column / 100) * 1.5)
+            boxes[i] = BoxBody{shape: Obb{center: p, half: vec3(0.5)}, inverse_mass: 1}
+        }
+        s := box_solver(n + 1, 0)
+        if tree { s.accelerate(n * 4, 0.06); if lanes > 1 { s.physics_workers(pool) } }
+        s.gravity.y = -10
+        s.sleep_delay = 0
+        s.profiling = true
+        budget := frame_budget(8333333, 24)
+        when MEMORY_COUNTING { start := memory_stats() }
+        for tick in 0..28 {
+            s.step_boxes(boxes, 1.0 / 120.0)
+            if tick >= 4 { budget.record_ns(s.profile.total_ns) }
+            assert s.unspent_time == 0
+        }
+        when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 && work.copies == 0 }
+        stats := budget.frame_stats()
+        if tree { assert s.stats.fallbacks == 0 && s.stats.islands == n / height }
+        for i, b in boxes[..n] { assert abs(b.shape.center.y - (0.5 + f32(i % height))) < 0.01 }
+        print(n, "active boxes p50 p95 ns", stats.p50_ns, stats.p95_ns, "last solve", s.profile.solve_ns)
+        release(m)
+    }
+}

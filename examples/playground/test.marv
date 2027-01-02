@@ -1,8 +1,10 @@
 // Exercise the same fixed-step simulation as the interactive example.
 use "replay.marv"
+use std.physics_jobs
 
 fn main() {
     timeline_checks()
+    warehouse_checks()
     h: Hall
     h.setup()
     h.actor.a += vec3(-7, 0, 6.5)
@@ -114,5 +116,33 @@ fn timeline_checks() {
     t.record(&h, Command{grab: true})
     t.seek(&h, 1257)
     assert !h.held.active && h.ticks == 1082 && t.latest == 1082
+    when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 }
+}
+
+// Replay the same blast without workers against the threaded result.
+fn warehouse_checks() {
+    h: Hall
+    h.warehouse(240)
+    t := timeline(&h)
+    pool := jobs_open[*PhysicsBatch](4)
+    defer { jobs_close(pool) }
+    h.solver.physics_workers(pool)
+    end := physics_snapshot(h.world(), h.joints)
+    when MEMORY_COUNTING { start := memory_stats() }
+    for i in 0..180 {
+        c := command(&h)
+        c.blast = i == 60
+        t.record(&h, c)
+        assert !h.solver.event_overflow && h.solver.unspent_time == 0 && h.solver.stats.fallbacks == 0
+        if i == 0 { assert h.solver.stats.islands >= 60 }
+    }
+    assert end.capture(h.world(), h.joints)
+    h.solver.physics_workers(nil)
+    t.seek(&h, 55)
+    while h.ticks < t.latest { t.playback(&h) }
+    for i, b in h.boxes { assert b == end.boxes[i] }
+    for i, b in h.balls { assert b == end.balls[i] }
+    assert h.solver.event_count == end.state.event_count
+    for i in 0..h.solver.event_count { assert h.solver.events[i] == end.state.events[i] }
     when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 }
 }

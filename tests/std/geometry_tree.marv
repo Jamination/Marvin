@@ -1,0 +1,49 @@
+use std.geometry
+fn main() {
+    rand_seed(42)
+    boxes := alloc[Aabb](160)
+    out := alloc[i64](160)
+    empty: AabbTree
+    assert empty.query(Aabb{}, out) == 0
+    for capacity in [2]i64{2, 4096} {
+        t := aabb_tree(len(boxes), capacity, 0.12)
+        over := false
+        when MEMORY_COUNTING { start := memory_stats() }
+        for tick in 0..160 {
+            n := if tick % 40 == 0 { 0 } else if tick % 40 == 1 { 1 } else { 160 }
+            for i in 0..n {
+                if tick % 40 == 2 || (i + tick) % 9 == 0 {
+                    p := vec3(rand_f32(), rand_f32(), rand_f32()) * 8
+                    boxes[i] = Aabb{p, p + vec3(1)}
+                }
+            }
+            active := boxes[..n]
+            it := t.tree_pairs(active)
+            over = over || t.overflow
+            for i in 0..n {
+                for j in i + 1..n {
+                    if !intersects(boxes[i], boxes[j]) { continue }
+                    a, b, ok := it.next_pair()
+                    assert ok && a == i && b == j
+                }
+            }
+            _x, _y, more := it.next_pair()
+            assert !more
+            t.refit(active)
+            assert t.moved == 0
+            assert t.query(Aabb{vec3(-1), vec3(10)}, out) == n
+        }
+        assert over == (capacity == 2)
+        when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 }
+    }
+    t := aabb_tree(3, 1, 0.1)
+    bounds := []Aabb{Aabb{}, Aabb{}, Aabb{}}
+    omit := []bool{false, true, false}
+    t.refit(bounds, omit)
+    assert t.query(Aabb{}, out) == 2 && t.pairs == 1 && !t.overflow
+    t.refit(bounds)
+    assert t.overflow
+    t.refit(bounds, omit)
+    assert !t.overflow && t.pairs == 1
+    print("tree ok")
+}

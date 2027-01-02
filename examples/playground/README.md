@@ -42,6 +42,29 @@ A short flash marks the contact. Close hits within 20 ticks favour the
 stronger impulse. All balls have the same mass, radius and starting speed
 in the comparison. The coefficients are illustrative game settings.
 
+## Warehouse
+
+Press **G** to load 80 crates. Press it again for 160, then 240.
+Each load rebuilds the room and clears the timeline. **B** blasts the
+stacks apart. Use **T** for slow motion, **P** to pause and the arrow
+keys to inspect a collision. **R** returns to the original hall.
+
+![Warehouse blast with contact islands and solver timing](warehouse.png)
+
+The warehouse uses the [accelerated solver](../../docs/std/physics.md#scaling-mixed-worlds).
+**F3** shows the number of crates, available worker lanes, contact islands,
+cached candidates and capacity fallbacks. The recorded blast can be
+replayed with a different worker count. The example test checks the
+resulting bodies and collision events against a serial replay.
+
+Start in the full warehouse with the following command.
+
+```sh
+./build/marvin run examples/playground/main.marv -- --warehouse
+```
+
+Add `--snapshot --debug` to capture the scripted blast at tick 84.
+
 ## Inspect a collision
 
 Throw straight ahead, wait for the centre target to fall and press **I**.

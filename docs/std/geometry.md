@@ -68,6 +68,36 @@ Pair iteration stops each inner scan once boxes cease to overlap along X.
 Many boxes sharing that axis can still take quadratic time. Shape tests
 can discard false positives from enclosing boxes. No query grows the index.
 
+## Dynamic AABB tree
+
+Use a fixed-capacity tree when many boxes move short distances between
+queries. Array indices are stable collider IDs. Zero is a valid ID.
+The internal tree reserves slot zero for an empty link.
+
+```marvin
+tree := aabb_tree(len(boxes), 4096, 0.05)
+pairs := tree.tree_pairs(boxes)
+loop {
+    i, j, ok := pairs.next_pair()
+    if !ok { break }
+    // Each touching or overlapping pair appears once with i < j.
+}
+```
+
+`tree_pairs` refits the tree and borrows the exact bounds. Finish iterating
+before editing the bounds or refitting again. The tree keeps padded leaves,
+rebalances after insertion and removal, and updates cached pairs involving
+changed leaves. Iteration checks exact bounds in ascending ID-pair order.
+If `tree.overflow` is true, the iterator scans all pairs in that order.
+No refit or query allocates. A changed body count rebuilds the tree.
+
+For region queries call `tree.refit(boxes)` or `tree.refit(boxes, omit)`
+with one boolean per box to omit disabled slots. `tree.query(region, ids)`
+returns the total candidate count and fills as many IDs as fit. Test those
+IDs against your current bounds to reject padding. Traversal order can
+change as the tree balances. A zero tree can be queried as empty.
+Use the constructor before adding boxes.
+
 ## Oriented boxes
 
 An `Obb` holds a world `center`, local `half` extents and a quaternion

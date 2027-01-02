@@ -186,6 +186,93 @@ The extra contact solves count towards `impacts`. On exhaustion or stalled progr
 reports seconds of motion left. Gravity has already been applied for the
 whole tick. Reduce the fixed step if this occurs regularly.
 
+## Scaling mixed worlds
+
+The default solver uses a sweep along X. For large mixed or box worlds,
+call `solver.accelerate(pair_capacity, padding)` once after `box_solver`.
+This reserves a [dynamic AABB tree](geometry.md#dynamic-aabb-tree), persistent
+candidate storage and scratch for solving independent contact islands.
+The sphere-only solver keeps its existing index.
+
+```marvin
+use std.physics_jobs
+
+fn main() {
+    boxes := alloc[BoxBody](1001)
+    boxes[1000] = BoxBody{shape: Obb{center: vec3(0, -1, 0), half: vec3(100, 1, 100)}}
+    for i in 0..1000 {
+        p := vec3(f32(i % 40) * 2, 0.5, f32(i / 40) * 2)
+        boxes[i] = BoxBody{shape: Obb{center: p, half: vec3(0.5)}, inverse_mass: 1}
+    }
+    solver := box_solver(len(boxes), 0)
+    solver.gravity.y = -10
+    solver.accelerate(4000, 0.06)
+    pool := jobs_open[*PhysicsBatch](4)
+    defer { jobs_close(pool) }
+    solver.physics_workers(pool)
+    solver.step_boxes(boxes, 1.0 / 120.0)
+    assert solver.stats.islands == 1000
+    solver.physics_workers(nil)
+}
+```
+
+Padding is in world units. Increase it to reduce leaf updates or decrease it
+to reject more distant pairs. Budget for padded overlaps including children,
+triggers and static pairs. This capacity is independent of the collision
+event capacity passed to `box_solver`. A full cache falls back to a serial
+scan of all pairs in the same order. A dense scene can make that expensive.
+Allocate the tree once per solver. Repeated setup consumes more arena space.
+
+### Contact islands and workers
+
+Each solver iteration tests current bounds against cached candidates,
+filters pairs and groups connected dynamic bodies. Bodies resting on
+the same static floor can run independently. Each island processes its
+pairs in collider ID order. A worker writes only its dynamic bodies, their
+contact caches and the corresponding per-pair results. The owner then
+merges events and sleep information in order and solves joints. Rebuilding
+the islands accounts for corrections that bring new objects into contact.
+Continuous collision detection, warm starting and joint constraints remain
+serial. A single connected pile offers little parallelism.
+
+Use `std.physics` alone for serial tree solving. The optional
+[worker adapter](physics_jobs.md) borrows a pool for synchronous passes.
+Switching the worker count preserves the accelerated solve order.
+The original sweep uses a different ordering, so keep the same broad phase
+when replaying a recording. Snapshots leave the destination's accelerator
+and worker attachment in place. The next refit checks the restored bounds.
+
+Read `solver.stats` after a step. An idle step clears these counters.
+
+| Field | Meaning |
+| --- | --- |
+| `candidates` | Padded pairs stored at the last refit, capped at capacity |
+| `reinsertions` | Leaf updates across all refits, including initial insertion |
+| `fallbacks` | Refits that exceeded pair capacity |
+| `islands` | Contact groups from the last accelerated solve pass |
+| `dispatches` | Calls to the worker adapter this tick |
+
+### Benchmarking large scenes
+
+[The scale benchmark](../../examples/physics_scale.marv) keeps 1,000, 5,000
+and 10,000 dynamic boxes awake on a shared floor. It measures 24 fixed steps
+after four warm-up steps, checks final heights and reports median and p95
+solver times. Setup, rendering and presentation are excluded. Memory counting
+checks the calling thread for allocations and slice copies during stepping.
+
+```sh
+./build/marvin build examples/physics_scale.marv --count-memory -o build/scale
+./build/scale --sweep
+./build/scale --serial
+./build/scale
+./build/scale --stacks
+```
+
+The first run measures the original sweep with the current collision code.
+The second uses the tree on one lane. The third requests four lanes including
+the caller. Add `--stacks` to any mode for four-box columns with coupled
+contacts. Compare on the same hardware and keep the reported lane count.
+
 ## World queries
 
 Borrow the solver and game-owned slices with `physics_world(&s, balls, boxes)`.
