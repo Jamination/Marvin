@@ -149,6 +149,7 @@ done
 echo "== game performance budgets =="
 $MARVIN run examples/playground/test.marv -o tmp/verify_hall || fail=1
 $MARVIN run examples/playground/network_test.marv -o tmp/verify_hall_network || fail=1
+$MARVIN run examples/playground/torture.marv --count-memory -o tmp/verify_hall_trials -- --record tmp/verify_hall.ihf --failure tmp/verify_failure.ihf || fail=1
 $MARVIN run examples/playground/stress.marv --count-memory -o tmp/verify_hall_stress || fail=1
 python3 bench/game/check.py --allow-missing-reference || fail=1
 

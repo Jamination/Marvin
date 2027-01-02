@@ -49,6 +49,7 @@ fn main() {
     assert packets == 210 && total > 0 && total < raw
     print("hall network", c.local, a.local, b.local, s.shots, s.drives, s.pulses, s.rewinds, c.packets, c.tx_rate, c.rx_rate)
     assert c.local == 1 && a.local == 2 && b.local == 3
+    assert s.missed_steps == 0
     assert s.shots == 2 && c.shots == 2 && down && moved && s.drives == 1
     assert s.pulses == 1 && s.rewinds == 1 && b.rewinds == 1
     assert c.packets > 150 && c.predicted.ack > 400 && c.dropped > 0 && s.dropped > 0

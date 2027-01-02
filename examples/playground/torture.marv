@@ -1,0 +1,168 @@
+use "film.marv"
+
+fn challenge(m: *MatchRoom, seed: i64) -> Move {
+    h := &m.hall
+    id := seed % len(TRIALS)
+    tick := m.clock
+    c := Move{}
+    if id == 0 {
+        if tick == 55 { c.buttons = DRIVE }
+        c.axes.y = 1
+        if tick == 60 {
+            car := &h.boxes[AUTO - BALLS]
+            car.shape.center = vec3(if seed == 0 { 0.46 } else { rand_f32() * 1.8 - 0.9 }, 0.65, -3.3)
+            car.velocity = vec3(0, 0, if seed == 0 { 5.0 } else { 5 + rand_f32() * 15 })
+        }
+    } else if id == 1 && tick % 12 == 0 {
+        h.shoot(0, vec3(rand_f32() * 4 - 2, 1 + rand_f32(), -3), vec3(0, 0, 150 + rand_f32() * 350))
+    } else if id == 2 && tick == 30 {
+        for i in 0..12 {
+            b := &h.boxes[STACK - BALLS + i]
+            b.shape.center = vec3(4 + rand_f32() * 0.25, 1 + f32(i) * 0.62, 0)
+            b.velocity = vec3(0, -6, 0)
+            b.sleeping = false
+        }
+    } else if id == 3 && tick == 40 {
+        h.joints[1].break_force = 1
+        h.shoot(0, vec3(0, 1.72, -3), vec3(0, 0, 30 + rand_f32() * 12))
+    } else if id == 4 && (tick == 24 || tick == 90) {
+        if tick == 24 {
+            b := &h.boxes[STACK - BALLS]
+            b.shape.center = vec3(-0.8, 1.58, -2)
+            b.sleeping = false
+            b.velocity = vec3(0)
+        }
+        c.buttons = GRAB
+        c.yaw = -0.261
+        p := &m.players[1]
+        p.received += 1
+        p.pending[p.received % 128] = Move{buttons: GRAB, yaw: 0.261}
+    } else if id == 5 && tick == 40 {
+        b := &h.boxes[STACK - BALLS + 3]
+        b.shape.center.y = 4 + rand_f32() * 2
+        b.inverse_mass = 0.001
+        b.sleeping = false
+    }
+    return c
+}
+
+fn check_step(f: *Film, m: *MatchRoom, us: i64) -> i64 {
+    h := &m.hall
+    s := &h.solver
+    poses := f.frame(f.count)
+    energy: f32
+    for i in 0..SLOTS {
+        p := if i < BALLS { net_pose(h.balls[i]) } else { net_pose(h.boxes[i - BALLS]) }
+        if i >= PEOPLE { p.active = m.players[i - PEOPLE].active }
+        p.owner = m.leases[i].controller(m.clock)
+        q := if i < BALLS { h.balls[i].rotation } else { h.boxes[i - BALLS].shape.rotation }
+        if !(length_sq(p.position) <= 1000000 && dot(q, q) <= 1.01 && length_sq(p.velocity) < 1e30 && length_sq(p.spin) < 1e30) { return 2 }
+        poses[i] = p
+        inv := if i < BALLS { h.balls[i].inverse_mass } else { h.boxes[i - BALLS].inverse_mass }
+        if inv > 0 { energy += 0.5 * length_sq(p.velocity) / inv }
+    }
+    gap: f32
+    over: f32
+    for j in h.joints {
+        if j.kind == JointOff { continue }
+        a := poses[j.a]; b := poses[j.b]
+        gap = max(gap, length(a.position + a.rotation * j.anchor_a - (b.position + b.rotation * j.anchor_b)))
+        if j.kind == HingeJoint || j.kind == ConeJoint {
+            angle: f32
+            if j.kind == HingeJoint { angle = hinge_angle(j, a.rotation, b.rotation) }
+            else {
+                swing, twist := cone_angles(j, a.rotation, b.rotation)
+                angle = twist
+                over = max(over, swing - j.swing)
+            }
+            over = max(over, max(j.min_angle - angle, angle - j.max_angle))
+        }
+    }
+    f.stats[f.count] = Measurement{us, s.impacts, m.adaptive.substeps, i64(gap * 1000)}
+    f.count += 1
+    if s.unspent_time > 0 { return 1 }
+    if energy > 2000000 { return 3 }
+    if gap > 0.35 { return 4 }
+    if over > 1.5 { return 5 }
+    for e in s.events[..s.event_count] {
+        if e.phase == CollisionEnd || e.trigger || e.a < BALLS || e.b < RIG || e.b >= PEOPLE { continue }
+        if box_manifold(h.boxes[e.a - BALLS].shape, h.boxes[e.b - BALLS].shape).depth > 0.3 { return 6 }
+    }
+    if s.event_overflow || s.trigger_limited { return 7 }
+    if f.seed % len(TRIALS) == 4 && m.clock == 24 && (!m.players[0].held.active || m.players[1].held.active) { return 10 }
+    return 0
+}
+
+fn trial(f: *Film, budget: i64) -> i64 {
+    m := new[MatchRoom]()
+    m.server = true
+    m.make_room()
+    m.activate(1)
+    rand_seed(u64(f.seed) + 1)
+    for tick in 1..=FILM_STEPS / 2 {
+        m.clock = tick
+        m.server_commands(m.challenge(f.seed))
+        for sub in 0..2 {
+            when MEMORY_COUNTING { start := memory_stats() }
+            before := time_ns()
+            m.server_substep(sub)
+            us := (time_ns() - before) / 1000
+            reason := f.check_step(m, us)
+            if reason != 0 { return reason }
+            when MEMORY_COUNTING { if memory_since(start).allocations != 0 { return 8 } }
+            if budget > 0 && us > budget { return 9 }
+        }
+        if tick % 2 == 0 { m.collect_poses() }
+    }
+    return 0
+}
+
+fn main() -> i64 {
+    argv := args()
+    first := 0
+    count := 6
+    budget := 0
+    record: str
+    path := "failure.ihf"
+    for k in 1..len(argv) {
+        if k % 2 == 0 { continue }
+        if k + 1 >= len(argv) { return 2 }
+        if argv[k] == "--record" { record = argv[k + 1]; continue }
+        if argv[k] == "--failure" { path = argv[k + 1]; continue }
+        value, ok := parse_i64(argv[k + 1])
+        if !ok || value < 0 || value > 0xffffffff { return 2 }
+        if argv[k] == "--cases" { count = value }
+        else if argv[k] == "--seed" { first = value }
+        else if argv[k] == "--budget-us" { budget = value }
+        else { return 2 }
+    }
+    if count < 1 || first + count > 0x100000000 { return 2 }
+    peak := 0
+    slow := 0
+    split := 0
+    worst := first
+    for seed in first..first + count {
+        block := mark()
+        f := film(seed)
+        f.reason = f.trial(budget)
+        for x in f.stats[..f.count] {
+            if x.micros > peak { peak = x.micros; worst = seed }
+            if x.micros > 8333 { slow += 1 }
+            if x.substeps > 1 { split += 1 }
+        }
+        if f.reason != 0 || (record != "" && seed == first) {
+            print(TRIALS[seed % len(TRIALS)], "seed", seed, "frames", f.count, REASONS[f.reason])
+            output := if f.reason == 0 { record } else { path }
+            if f.count == 0 || !f.save_film(output) { eprint("could not save film"); return 2 }
+            bytes, ok := read_file(output)
+            if !ok { return 2 }
+            saved := load_film(bytes)
+            if saved.count != f.count || saved.seed != f.seed || saved.reason != f.reason { eprint("film verification failed"); return 2 }
+            print("saved", output)
+            if f.reason != 0 { return 1 }
+        }
+        release(block)
+    }
+    print("physics trials", count, "steps", count * FILM_STEPS, "split", split, "over 8333 us", slow, "peak us", peak, "seed", worst)
+    return 0
+}

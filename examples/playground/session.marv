@@ -35,6 +35,7 @@ struct MatchRoom {
     history: PoseHistory, interest: SpatialIndex, priority: []u8, ids: []i64
     predicted: NetPrediction[Move], view_tick: i64, clock: i64, last_snapshot: i64
     changed: [SLOTS]i64, contacts: [12][12]i64, edges: [144]CollisionEvent
+    adaptive: AdaptiveStep, retries: i64, missed_steps: i64
     saved: []PhysicsSnapshot, replay: IslandReplay, rewinds: i64
     delayed: []Delayed, delay: i64, loss: i64, seed: u32, dropped: i64
     sent: i64, received: i64, tx_rate: i64, rx_rate: i64
@@ -89,6 +90,8 @@ fn make_room(m: *MatchRoom) {
         m.local = 0; m.activate(0)
         m.saved = alloc[PhysicsSnapshot](16)
         for i in 0..len(m.saved) { m.saved[i] = physics_snapshot(h.world(), h.joints) }
+        m.adaptive = adaptive_step(h.world(), h.joints)
+        m.adaptive.max_penetration = 0.055
         m.replay = island_replay(h.world(), h.joints)
     }
 }
@@ -261,8 +264,7 @@ fn action(m: *MatchRoom, i: i64, c: Move) {
     }
 }
 
-fn server_step(m: *MatchRoom, local: Move) {
-    h := &m.hall
+fn server_commands(m: *MatchRoom, local: Move) {
     for i in 0..PILOTS {
         p := &m.players[i]
         if !p.active { continue }
@@ -283,49 +285,55 @@ fn server_step(m: *MatchRoom, local: Move) {
         }
         m.action(i, p.current)
     }
-    for sub in 0..2 {
-        h.ticks += 1
-        controls := VehicleControl{handbrake: 1}
-        for i in 0..PILOTS {
-            p := &m.players[i]
-            if !p.active { continue }
-            c := p.current
-            b := &h.boxes[PEOPLE + i - BALLS]
-            velocity := stride(c)
-            if m.leases[AUTO].controller(m.clock) == u16(i + 1) {
-                controls = VehicleControl{throttle: c.axes.y, steering: c.axes.x, brake: if c.buttons & HOP != 0 { 1.0 } else { 0.0 }}
-                velocity = vec3(0)
-            }
-            velocity.y = if m.leases[AUTO].controller(m.clock) != u16(i + 1) && sub == 0 && c.buttons & HOP != 0 && b.shape.center.y < 0.91 { 5.5 } else { b.velocity.y }
-            velocity.y -= 9.81 * DT
-            cap := Capsule{b.shape.center - vec3(0, 0.575, 0), b.shape.center + vec3(0, 0.575, 0), 0.3}
-            h.world().drive_character(PEOPLE + i, i, cap, velocity, 4, DT)
-            h.solver.children[i].half_segment = 0.575
-            if p.held.active {
-                if p.held.body >= RIG && p.held.body < STACK { h.recovery = 60 }
-                h.world().pull(&p.held, b.shape.center + vec3(0, 0.7, 0) + looking(c) * 3, DT)
-            }
+}
+fn server_substep(m: *MatchRoom, sub: i64) {
+    h := &m.hall
+    h.ticks += 1
+    controls := VehicleControl{handbrake: 1}
+    for i in 0..PILOTS {
+        p := &m.players[i]
+        if !p.active { continue }
+        c := p.current
+        b := &h.boxes[PEOPLE + i - BALLS]
+        velocity := stride(c)
+        if m.leases[AUTO].controller(m.clock) == u16(i + 1) {
+            controls = VehicleControl{throttle: c.axes.y, steering: c.axes.x, brake: if c.buttons & HOP != 0 { 1.0 } else { 0.0 }}
+            velocity = vec3(0)
         }
-        h.animate_dummy()
-        h.world().drive_vehicle(&h.car, controls, DT)
-        h.solver.step_mixed(h.balls, h.boxes, h.joints, DT)
-        for e in h.solver.events[..h.solver.event_count] {
-            if !e.trigger && e.phase != CollisionEnd {
-                if e.a >= STACK && e.a < AUTO && e.b >= STACK && e.b < AUTO {
-                    m.contacts[e.a - STACK][e.b - STACK] = m.clock
-                } else {
-                    if e.a >= STACK && e.a < AUTO && (e.b < BALLS || e.b >= RIG) { m.changed[e.a] = m.clock }
-                    if e.b >= STACK && e.b < AUTO && (e.a < BALLS || e.a >= RIG) { m.changed[e.b] = m.clock }
-                }
-            }
-            if e.a < BALLS && e.b >= RIG && e.b < STACK && e.normal_impulse > 4 { h.recovery = 180 }
-            if e.a >= RIG && e.a < STACK && e.b == AUTO && e.normal_impulse > 3 { h.recovery = 180 }
-        }
-        for i in 0..PILOTS {
-            b := &h.boxes[PEOPLE + i - BALLS]
-            if b.shape.center.y < -2 { b.shape.center = spawn_point(i); b.velocity = vec3(0) }
+        velocity.y = if m.leases[AUTO].controller(m.clock) != u16(i + 1) && sub == 0 && c.buttons & HOP != 0 && b.shape.center.y < 0.91 { 5.5 } else { b.velocity.y }
+        velocity.y -= 9.81 * DT
+        cap := Capsule{b.shape.center - vec3(0, 0.575, 0), b.shape.center + vec3(0, 0.575, 0), 0.3}
+        h.world().drive_character(PEOPLE + i, i, cap, velocity, 4, DT)
+        h.solver.children[i].half_segment = 0.575
+        if p.held.active {
+            if p.held.body >= RIG && p.held.body < STACK { h.recovery = 60 }
+            h.world().pull(&p.held, b.shape.center + vec3(0, 0.7, 0) + looking(c) * 3, DT)
         }
     }
+    h.animate_dummy()
+    h.world().drive_vehicle(&h.car, controls, DT)
+    if !m.adaptive.step_adaptive(h.world(), h.joints, DT, 2) { m.missed_steps += 1 }
+    m.retries += m.adaptive.retries
+    for e in h.solver.events[..h.solver.event_count] {
+        if !e.trigger && e.phase != CollisionEnd {
+            if e.a >= STACK && e.a < AUTO && e.b >= STACK && e.b < AUTO {
+                m.contacts[e.a - STACK][e.b - STACK] = m.clock
+            } else {
+                if e.a >= STACK && e.a < AUTO && (e.b < BALLS || e.b >= RIG) { m.changed[e.a] = m.clock }
+                if e.b >= STACK && e.b < AUTO && (e.a < BALLS || e.a >= RIG) { m.changed[e.b] = m.clock }
+            }
+        }
+        if e.a < BALLS && e.b >= RIG && e.b < STACK && e.normal_impulse > 4 { h.recovery = 180 }
+        if e.a >= RIG && e.a < STACK && e.b == AUTO && e.normal_impulse > 3 { h.recovery = 180 }
+    }
+    for i in 0..PILOTS {
+        b := &h.boxes[PEOPLE + i - BALLS]
+        if b.shape.center.y < -2 { b.shape.center = spawn_point(i); b.velocity = vec3(0) }
+    }
+}
+fn server_step(m: *MatchRoom, local: Move) {
+    m.server_commands(local)
+    for sub in 0..2 { m.server_substep(sub) }
     if m.clock % 2 == 0 { m.collect_poses() }
 }
 

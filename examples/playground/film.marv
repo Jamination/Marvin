@@ -1,0 +1,59 @@
+use "session.marv"
+
+// Store poses instead of pointers or solver memory. A recording survives
+// changes to floating point behaviour and the contact solver.
+const FILM_MAGIC: u32 = 0x31464849
+const FILM_STEPS = 420
+const REASONS = [_]str{"OK", "INCOMPLETE STEP", "INVALID POSE", "ENERGY SPIKE", "JOINT GAP", "JOINT LIMIT", "DEEP CONTACT", "EVENT OVERFLOW", "ALLOCATION", "TIME BUDGET", "GRAB OWNERSHIP"}
+const TRIALS = [_]str{"CAR IMPACT", "PROJECTILES", "CRATE PILE", "BREAKABLE RIG", "GRAB CONTEST", "HEAVY LOAD"}
+struct Measurement { micros: i64, impacts: i64, substeps: i64, gap_mm: i64 }
+struct Film { seed: i64, reason: i64, count: i64, frames: []NetPose, stats: []Measurement }
+fn film(seed: i64) -> Film {
+    return Film{seed: seed, frames: alloc[NetPose](SLOTS * FILM_STEPS), stats: alloc[Measurement](FILM_STEPS)}
+}
+fn frame(f: *Film, i: i64) -> []NetPose { return f.frames[i * SLOTS..(i + 1) * SLOTS] }
+fn save_film(f: *Film, path: str) -> bool {
+    stream := pose_stream(SLOTS, 2)
+    mask: [SLOTS]u8
+    for i in 0..SLOTS { mask[i] = 1 }
+    data := alloc[u8](16 + f.count * 2048)
+    w := binary_writer(data, LittleEndian)
+    w.write_u32(FILM_MAGIC); w.write_u32(u32(f.seed)); w.write_u32(u32(f.reason)); w.write_u32(u32(f.count))
+    for i in 0..f.count {
+        a := f.stats[i]
+        w.write_u32(u32(a.micros)); w.write_u32(u32(a.impacts)); w.write_u32(u32(a.substeps)); w.write_u32(u32(a.gap_mm))
+        n := stream.encode_poses(i + 1, i, f.frame(i), mask[..], data[w.offset + 2..])
+        if n == 0 || stream.deferred > 0 { return false }
+        w.write_u16(u16(n))
+        w.offset += n
+    }
+    return write_file(path, w.written())
+}
+fn load_film(data: []u8) -> Film {
+    if len(data) < 16 || len(data) > 16 + FILM_STEPS * 2048 { return Film{} }
+    r := binary_reader(data, LittleEndian)
+    magic, _ := r.read_u32()
+    seed, _ := r.read_u32()
+    reason, _ := r.read_u32()
+    count, _ := r.read_u32()
+    if magic != FILM_MAGIC || i64(reason) >= len(REASONS) || count == 0 || count > FILM_STEPS { return Film{} }
+    f := film(i64(seed))
+    f.reason = i64(reason)
+    stream := pose_stream(SLOTS, 2)
+    for i in 0..i64(count) {
+        us, _ := r.read_u32()
+        hits, _ := r.read_u32()
+        steps, _ := r.read_u32()
+        gap, _ := r.read_u32()
+        n, ok := r.read_u16()
+        bytes, valid := r.read_bytes(i64(n))
+        if !ok || !valid || !stream.decode_poses(bytes, f.frame(i)) || stream.tick != i + 1 { return Film{} }
+        for k, p in f.frame(i) {
+            if (!p.active && k < PEOPLE) || length_sq(p.position) > 1000000 { return Film{} }
+        }
+        f.stats[i] = Measurement{i64(us), i64(hits), i64(steps), i64(gap)}
+    }
+    if r.offset != len(data) { return Film{} }
+    f.count = i64(count)
+    return f
+}

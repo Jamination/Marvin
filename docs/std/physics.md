@@ -191,6 +191,61 @@ The extra contact solves count towards `impacts`. On exhaustion or stalled progr
 reports seconds of motion left. Gravity has already been applied for the
 whole tick. Reduce the fixed step if this occurs regularly.
 
+## Adaptive steps
+
+A vehicle can pin several limbs against the floor. A projectile bouncing
+inside a narrow gap can also exhaust the continuous collision budget.
+For small worlds where completing the tick matters, reserve a checkpoint
+and retry with shorter steps.
+
+```marvin
+use std.physics
+
+fn main() {
+    s := box_solver(3, 0, 0, 16)
+    s.restitution = 1
+    balls := []BallBody{BallBody{shape: Sphere{vec3(0), 0.5}, inverse_mass: 1, velocity: vec3(10000, 0, 0)}}
+    walls := []BoxBody{
+        BoxBody{shape: Obb{center: vec3(-1.5, 0, 0), half: vec3(0.5, 1, 1)}},
+        BoxBody{shape: Obb{center: vec3(1.5, 0, 0), half: vec3(0.5, 1, 1)}}}
+    joints := []Joint{}
+    world := physics_world(&s, balls, walls)
+    retry := adaptive_step(world, joints)
+    assert retry.step_adaptive(world, joints, 0.01, 4)
+    assert retry.substeps == 2 && s.impacts == 100
+}
+```
+
+Allocate `adaptive_step(world, joints)` once per fixed layout. A zero
+`AdaptiveStep` has no storage. Give `step_adaptive` a maximum of 1, 2, 4,
+8 or 16 substeps. Each call captures the entire starting world once.
+If the sweep budget runs out, it restores this checkpoint and doubles
+the substep count. Game input, vehicle controls and external impulses
+belong before the call. Keep game effects outside the retry loop.
+
+Optionally set `retry.max_penetration` to a positive distance to recheck
+tracked solid contacts after each substep. This requires collision event
+storage. Overlap beyond the tolerance also triggers a retry with three
+times the usual solver iterations. The original iteration setting is
+restored on return. Zero disables this check. Missing events cannot be
+checked, so size the event buffer and monitor `event_overflow`.
+
+- `true` means the final attempt advanced the full interval within the
+  configured overlap tolerance. On `false`, the last attempt stays live.
+  Inspect `solver.unspent_time` and `retry.excessive` before deciding how
+  to proceed. Restore `retry.checkpoint` to abandon the step.
+- `retry.retries` counts rejected attempts. `retry.substeps` describes
+  the last attempt. Its impacts, broken joints and collision events cover
+  all its substeps. Several stay events for a pair can occur. Excess events
+  are truncated and flagged. Other solver statistics describe the last
+  substep. The solver's internal tick is not a game clock.
+- This path allocates no memory per tick after setup, but copies state
+  even when the first attempt succeeds. It can be substantially more
+  expensive than `step_mixed`. Each retry steps the whole world.
+
+See the [adaptive step tests](../../tests/std/physics_adaptive.marv) and
+[Impact Hall trials](../../examples/playground/#physics-trials).
+
 ## Scaling mixed worlds
 
 The default solver uses a sweep along X. For large mixed or box worlds,

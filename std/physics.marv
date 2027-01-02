@@ -2513,6 +2513,91 @@ fn restore(snap: *PhysicsSnapshot, w: PhysicsWorld, joints: []Joint) -> bool {
     return true
 }
 
+// Opt-in retry storage. Never run game callbacks inside a speculative step.
+struct AdaptiveStep {
+    checkpoint: PhysicsSnapshot
+    events: []CollisionEvent
+    broken: []i64
+    substeps: i64, retries: i64, max_penetration: f32, excessive: bool
+}
+
+fn adaptive_step(w: PhysicsWorld, joints: []Joint) -> AdaptiveStep {
+    return AdaptiveStep{checkpoint: physics_snapshot(w, joints), events: alloc[CollisionEvent](len(w.solver.events)), broken: alloc[i64](len(joints))}
+}
+
+// Inspect the final geometry of tracked solid contacts, not the initial
+// overlap reported on impact. A zero tolerance disables this extra pass.
+priv fn too_deep(w: PhysicsWorld, tolerance: f32) -> bool {
+    if tolerance <= 0 { return false }
+    s := w.solver
+    n := len(w.balls) + len(w.boxes)
+    for e in s.events[..s.event_count] {
+        if e.trigger || e.phase == CollisionEnd { continue }
+        a := part(w.balls, w.boxes, e.a)
+        b := part(w.balls, w.boxes, e.b)
+        if a.mass_inv + b.mass_inv == 0 { continue }
+        i := if e.child_a > 0 { n + e.child_a - 1 } else { e.a }
+        j := if e.child_b > 0 { n + e.child_b - 1 } else { e.b }
+        if i > j {
+            if collider_patch(s, n, j, i, b, a, 0).depth > tolerance { return true }
+        } else if collider_patch(s, n, i, j, a, b, 0).depth > tolerance { return true }
+    }
+    return false
+}
+
+// Retry a stalled tick from its exact starting state at a finer resolution.
+// Keep the final attempt on exhaustion and report all time not advanced.
+// Events are chronological, including repeated stays over multiple substeps.
+fn step_adaptive(a: *AdaptiveStep, w: PhysicsWorld, joints: []Joint, dt: f32, limit: i64) -> bool {
+    assert limit >= 1 && limit <= 16 && (limit & (limit - 1)) == 0
+    assert a.max_penetration >= 0 && (a.max_penetration == 0 || len(w.solver.events) > 0)
+    assert a.checkpoint.capture(w, joints)
+    s := w.solver
+    a.retries = 0
+    iterations := s.iterations
+    defer { s.iterations = iterations }
+    count := 1
+    loop {
+        a.excessive = false
+        events := 0
+        broken := 0
+        impacts := 0
+        overflow := false
+        limited := false
+        remaining: f32
+        for _i in 0..count {
+            s.step_mixed(w.balls, w.boxes, joints, dt / f32(count))
+            a.excessive = a.excessive || too_deep(w, a.max_penetration)
+            if count == 1 && !a.excessive && s.unspent_time == 0 { a.substeps = 1; return true }
+            if (a.excessive || s.unspent_time > 0) && count < limit { remaining = s.unspent_time; break }
+            remaining += s.unspent_time
+            impacts += s.impacts
+            limited = limited || s.trigger_limited
+            n := min(s.event_count, len(a.events) - events)
+            overflow = overflow || s.event_overflow || n < s.event_count
+            copy(a.events[events..events + n], s.events[..n])
+            events += n
+            for id in s.broken_joints[..s.broken_count] { a.broken[broken] = id; broken += 1 }
+        }
+        if (!a.excessive && remaining == 0) || count == limit {
+            a.substeps = count
+            s.unspent_time = remaining
+            s.impacts = impacts
+            s.event_overflow = overflow
+            s.trigger_limited = limited
+            copy(s.events[..events], a.events[..events])
+            s.event_count = events
+            copy(s.broken_joints[..broken], a.broken[..broken])
+            s.broken_count = broken
+            return remaining == 0 && !a.excessive
+        }
+        assert a.checkpoint.restore(w, joints)
+        count *= 2
+        if a.excessive { s.iterations = iterations * 3 }
+        a.retries += 1
+    }
+}
+
 struct BallSnapshot { valid: bool, state: BallSolver, balls: []BallBody, walls: []Aabb }
 
 fn ball_snapshot(s: *BallSolver, balls: []BallBody, walls: []Aabb) -> BallSnapshot {

@@ -1,4 +1,4 @@
-use "online.marv"
+use "playback.marv"
 use "inspect.marv"
 use std.window
 use std.time
@@ -28,7 +28,9 @@ fn main() -> i64 {
     network := -1
     address := "127.0.0.1"
     params := args()
+    repro: str
     for i, arg in params {
+        if arg == "--repro" { if i + 1 >= len(params) { return 2 }; repro = params[i + 1] }
         if arg == "--online" { network = 0 }
         if arg == "--host" { network = 1 }
         if arg == "--join" { network = 2; if i + 1 < len(params) { address = params[i + 1] } }
@@ -40,6 +42,7 @@ fn main() -> i64 {
         if arg == "--snapshot" { snapshot = true }
         if arg == "--smoke" { smoke = true }
     }
+    if repro != "" { return play_film(repro, snapshot, smoke) }
     if dummy { driving = false; crates = 0; comparison = false }
     if driving { crates = 0; comparison = false }
     if crates > 0 { comparison = false }

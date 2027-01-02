@@ -21,6 +21,9 @@ to the documentation or a runnable example.
 
 ## Completed milestones
 
+- [x] [Bounded adaptive physics steps](docs/std/physics.md#adaptive-steps)
+  and [seeded stress tests with failure playback](examples/playground/#physics-trials).
+
 - [x] [Networked physics](docs/std/physics_net.md) with per-peer pose deltas,
   prediction, interpolation, historical queries, control leases and selective
   replay in [four-player Impact Hall](examples/playground/#network-play).

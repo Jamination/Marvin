@@ -44,6 +44,61 @@ A short flash marks the contact. Close hits within 20 ticks favour the
 stronger impulse. All balls have the same mass, radius and starting speed
 in the comparison. The coefficients are illustrative game settings.
 
+## Physics trials
+
+The headless runner drives the same two-player arena and physics steps
+as the network host. From the repository root, record the car hitting the
+mannequin and open the recording in Impact Hall.
+
+```sh
+./build/marvin run examples/playground/torture.marv --count-memory -- --cases 1 --seed 0 --record car.ihf
+./build/marvin run examples/playground/main.marv -- --repro car.ihf
+```
+
+![Stepping through an off-centre impact in the recording viewer](playback.png)
+
+Playback starts paused at the last recorded step. **Space** plays or
+pauses, **Left** and **Right** move a single 1/120 second step, **Home**
+and **End** jump to the endpoints, **A/D** orbit and **W/S** zoom.
+**Escape** closes the viewer. Add `--snapshot` to render the final step
+to `playback.png` without opening a window.
+
+The default six trials cover the car impact, fast projectiles, overlapping
+crates, a breakable rig, competing grabs and a heavy crate landing on a
+light one. Seed zero recreates the original offset collision setup.
+Further seeds cycle through the same scenarios with seeded variations.
+Each runs for 420 physics steps. Use a wider range for a longer test.
+
+```sh
+./build/marvin run examples/playground/torture.marv --count-memory -- --seed 0 --cases 120 --failure failure.ihf
+./build/marvin run examples/playground/main.marv -- --repro failure.ihf
+```
+
+The runner stops on the first failed check and returns 1. It writes
+`failure.ihf` by default. Use `--failure path` to change the destination.
+`--record path` also saves the first successful case when the first case
+passes. Use distinct paths, since these files are overwritten. Invalid
+arguments or a recording error return 2. Rerun a reported seed with
+`--seed N --cases 1` to test the current build.
+
+The checks cover incomplete motion, invalid or runaway poses, excessive
+linear kinetic energy, anchor separation, joint angle violations, deep
+box contacts, event overflow, contested ownership and, with
+`--count-memory`, allocations in the measured step. These thresholds are
+specific to the arena. The host retries once with two shorter steps when
+it runs out of sweep time or tracked overlap exceeds 0.055 world units.
+The trial fails on remaining lost time or a tracked box penetration above
+0.3 units. The runner reports steps over 8,333 μs and peak time. Set
+`--budget-us 8333` to fail on an individual slow step. Timing includes
+simulation and retry work, excludes recording and varies with machine load.
+
+An IHF1 file stores the seed, result, measurements and quantized body
+poses for each valid frame. It uses the [physics pose codec](../../docs/std/physics_net.md).
+Playback displays saved motion even after a solver change. It does not
+restore solver caches or run a network connection. Invalid poses stop
+capture at the previous valid frame. A process crash or failure before
+the first valid frame cannot produce a viewable recording.
+
 ## Network play
 
 Press **F6** from solo play to open the network screen. Choose **Host**

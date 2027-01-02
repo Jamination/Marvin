@@ -1,0 +1,117 @@
+use "film.marv"
+use "online.marv"
+use std.asset
+
+fn show_frame(v: *View, m: *MatchRoom, f: *Film, index: i64, angle: f32, distance: f32, playing: bool) {
+    copy(m.display, f.frame(index))
+    h := &m.hall
+    for i, p in m.display {
+        if !p.active { continue }
+        if i < BALLS { h.balls[i].apply_pose(p) }
+        else { h.boxes[i - BALLS].apply_pose(p) }
+    }
+    for k in 0..4 {
+        tire := &h.car.wheels[k]
+        tire.mount = vec3(if k % 2 == 0 { -0.82 } else { 0.82 }, 0.10, if k < 2 { 1.3 } else { -1.3 })
+        tire.extension = 0.38
+    }
+    kind := f.seed % len(TRIALS)
+    target := m.display[RIG].position
+    if kind == 0 { target = m.display[AUTO].position }
+    if kind == 2 || kind == 4 || kind == 5 { target = m.display[STACK].position }
+    target.y = 1
+    v.pos = target + vec3(sin(angle), 0.48, -cos(angle)) * distance
+    v.pos.x = clamp(v.pos.x, -13.5, 13.5)
+    v.pos.z = clamp(v.pos.z, -15.5, 15.5)
+    v.pos.y = min(5.4, v.pos.y)
+    v.forward = normalize(target - v.pos)
+    v.right = normalize(cross(vec3(0, 1, 0), v.forward))
+    if length_sq(v.right) < 0.1 { v.right = vec3(1, 0, 0) }
+    v.up = cross(v.forward, v.right)
+    v.warehouse = true
+    v.draw_floor(m)
+    v.rect(14, 14, 932, 58, INK)
+    v.rect(14, 14, 5, 58, ORANGE)
+    v.label(30, 25, "IMPACT  /  REPLAY", 2, WHITE)
+    v.label(30, 52, TRIALS[kind], 1, ICE)
+    v.label(290, 25, if playing { "PLAY" } else { "PAUSED" }, 2, GOLD)
+    v.label(290, 52, "SEED", 1, ICE)
+    v.number(442, 45, f.seed)
+    v.label(495, 25, REASONS[f.reason], 2, if f.reason == 0 { ICE } else { ORANGE })
+    v.label(789, 26, "STEP", 1, ICE)
+    v.number(872, 22, index + 1)
+    v.label(887, 26, "/", 1, ICE)
+    v.number(928, 22, f.count)
+    stat := f.stats[index]
+    v.rect(14, 454, 932, 72, INK)
+    v.label(29, 468, "STEP US", 1, ICE)
+    v.label(254, 468, "IMPACTS", 1, ICE)
+    v.label(479, 468, "SUBSTEPS", 1, ICE)
+    v.label(704, 468, "JOINT GAP MM", 1, ICE)
+    v.number(185, 463, stat.micros)
+    v.number(435, 463, stat.impacts)
+    v.number(660, 463, stat.substeps)
+    v.number(885, 463, stat.gap_mm)
+    v.rect(29, 488, 901, 4, DARK)
+    v.rect(29, 488, 901 * (index + 1) / f.count, 4, ORANGE)
+    v.label(29, 505, "SPACE PLAY     LEFT RIGHT STEP     HOME END SEEK     A D ORBIT     W S ZOOM     ESC CLOSE", 1, WHITE)
+}
+
+fn play_film(path: str, snapshot: bool, smoke: bool) -> i64 {
+    if file_size(path) > 16 + FILM_STEPS * 2048 { eprint("Recording too large"); return 1 }
+    data, ok := read_file(path)
+    if !ok { eprint("Cannot read recording"); return 1 }
+    f := load_film(data)
+    if f.count == 0 { eprint("Invalid recording"); return 1 }
+    m := new[MatchRoom]()
+    m.make_room()
+    v := view()
+    angle: f32 = 1.1
+    distance: f32 = 7
+    index := f.count - 1
+    if snapshot {
+        v.show_frame(m, &f, index, angle, distance, false)
+        assert png_save("playback.png", v.image)
+        return 0
+    }
+    w, opened := window_open(WindowDesc{title: "Marvin / Impact Hall / Replay", width: W, height: H, resizable: true})
+    if !opened { return 1 }
+    defer { w.close() }
+    playing := false
+    last := time_ns()
+    lag: f32
+    frames := 0
+    while !w.closing {
+        now := time_ns()
+        dt := clamp(f32(now - last) * 1e-9, 0.0, 0.1)
+        last = now
+        w.poll()
+        input := &w.input
+        if w.closing || key_pressed(input, KEY_ESCAPE) { break }
+        if key_pressed(input, KEY_F11) { w.set_fullscreen(!w.fullscreen) }
+        if key_pressed(input, KEY_SPACE) || (smoke && frames == 0) {
+            playing = !playing
+            if playing && index == f.count - 1 { index = 0 }
+            lag = 0
+        }
+        if key_pressed(input, KEY_HOME) { playing = false; index = 0 }
+        if key_pressed(input, KEY_END) { playing = false; index = f.count - 1 }
+        if key_pressed(input, KEY_LEFT) { playing = false; index = max(0, index - 1) }
+        if key_pressed(input, KEY_RIGHT) { playing = false; index = min(f.count - 1, index + 1) }
+        if key_down(input, KEY_A) { angle -= dt * 2 }
+        if key_down(input, KEY_D) { angle += dt * 2 }
+        if key_down(input, KEY_W) { distance = max(1.5, distance - dt * 5) }
+        if key_down(input, KEY_S) { distance = min(14.0, distance + dt * 5) }
+        if playing {
+            lag += dt
+            while lag >= DT && index < f.count - 1 { index += 1; lag -= DT }
+            if index == f.count - 1 { playing = false }
+        }
+        v.show_frame(m, &f, index, angle, distance, playing)
+        w.present(v.image.pix, W, H)
+        frames += 1
+        if smoke && frames == 60 { assert index > 0 || f.count == 1; return 0 }
+        pace_online(now)
+    }
+    return 0
+}

@@ -1,0 +1,43 @@
+use std.physics
+fn main() {
+    for speed in [4]f32{10, 10000, 20000, 100000} {
+        s := box_solver(3, 0, 0, 4)
+        s.restitution = 1
+        b := []BallBody{BallBody{shape: Sphere{vec3(0), 0.5}, velocity: vec3(speed, 0, 0), inverse_mass: 1}}
+        walls := []BoxBody{BoxBody{shape: Obb{center: vec3(-1.5, 0, 0), half: vec3(0.5, 1, 1)}}, BoxBody{shape: Obb{center: vec3(1.5, 0, 0), half: vec3(0.5, 1, 1)}}}
+        w := physics_world(&s, b, walls)
+        j := []Joint{}
+        a := adaptive_step(w, j)
+        it := s.iterations
+        when MEMORY_COUNTING { start := memory_stats() }
+        ok := a.step_adaptive(w, j, 0.01, 4)
+        when MEMORY_COUNTING { assert memory_since(start).allocations == 0 }
+        assert s.iterations == it && abs(b[0].shape.center.x) < 0.5001
+        if speed == 10 { assert ok && a.substeps == 1 && a.retries == 0 }
+        if speed == 10000 { assert ok && a.substeps == 2 && a.retries == 1 && s.impacts == 100 && s.event_count == 8 && !s.event_overflow }
+        if speed == 20000 { assert ok && a.substeps == 4 && s.impacts == 200 && s.event_overflow }
+        if speed == 100000 { assert !ok && a.substeps == 4 && s.unspent_time > 0 }
+        assert a.checkpoint.restore(w, j)
+        b[0].velocity = vec3(0)
+        assert a.step_adaptive(w, j, 0.01, 4) && a.retries == 0 && a.substeps == 1 && !s.event_overflow
+    }
+    // High mass ratio over a grounded light body.
+    boxes := []BoxBody{
+        BoxBody{shape: Obb{center: vec3(0, -0.5, 0), half: vec3(4, 0.5, 4)}},
+        BoxBody{shape: Obb{center: vec3(0, 0.4, 0), half: vec3(0.4)}, inverse_mass: 0.65},
+        BoxBody{shape: Obb{center: vec3(0, 1.21, 0), half: vec3(0.4)}, inverse_mass: 0.001, velocity: vec3(0, -10, 0)}}
+    solver := box_solver(3, 0, 0, 16)
+    solver.iterations = 16
+    world := physics_world(&solver, []BallBody{}, boxes)
+    joints := []Joint{}
+    retry := adaptive_step(world, joints)
+    retry.max_penetration = 0.04
+    recovered := false
+    for _i in 0..16 {
+        retry.step_adaptive(world, joints, 1.0 / 120, 4)
+        if retry.retries > 0 { recovered = true }
+        assert solver.iterations == 16 && boxes[1].shape.center.y > 0.25
+    }
+    assert recovered
+    print("adaptive ok")
+}
