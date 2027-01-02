@@ -1,3 +1,4 @@
+use "dummy.marv"
 use std.physics
 
 const DT: f32 = 1.0 / 120.0
@@ -15,6 +16,8 @@ fn coating(kind: i64) -> PhysicsMaterial {
 }
 
 struct Hall {
+    dummy: bool, limp: bool, recovery: i64, strength: f32, routine: i64
+    bones: [15]RigidBone, bind: [15]BonePose
     car: Vehicle, camera_dir: vec3, braking: bool, next_gate: i64, laps: i64, lap_ticks: i64, best: i64
     crates: i64, lanes: i64
     selected: i64, finish: [BALLS]i64, comparing: bool
@@ -145,7 +148,7 @@ fn finish_room(h: *Hall, v: *Vec[BoxBody]) {
         h.solver = box_solver(len(h.boxes) + BALLS, 0, 1, h.crates * 6)
     } else {
         h.solver = box_solver(len(h.boxes) + BALLS, len(h.joints), 1, 192)
-        h.boxes[h.lift].kinematic = true
+        if !h.dummy { h.boxes[h.lift].kinematic = true }
     }
     // The walker handles stairs, walls and lift carry. The upright body
     // exchanges impulses with loose props and the swinging door.
@@ -203,6 +206,7 @@ fn impacts(h: *Hall) {
     h.hit_age += 1
     for e in h.solver.events[..h.solver.event_count] {
         if e.a >= BALLS || e.trigger || e.normal_impulse < 0.5 { continue }
+        if h.dummy && e.b >= BALLS + h.racks && e.b < BALLS + h.player && e.normal_impulse > 4 { h.recovery = 180; h.strength = 0 }
         speed := -dot(e.relative_velocity, e.normal)
         if speed < 0.8 || (h.hit_age < 20 && h.hit_impulse >= e.normal_impulse) { continue }
         h.hit_age = 0
@@ -230,6 +234,7 @@ fn toggle_grab(h: *Hall) {
     if h.held.active { w.release_grab(&h.held, vec3(0)); return }
     hit := h.aim_hit()
     h.held = w.grab(hit)
+    if h.dummy && h.held.active && hit.body >= BALLS + h.racks { h.held.stiffness = 950; h.held.damping = 65; h.held.max_force = 520 }
     h.reach = clamp(hit.fraction * 4.5, 1.35, 3.5)
 }
 
@@ -257,7 +262,7 @@ fn shove(h: *Hall) {
 fn tick(h: *Hall, input: vec2, jump: bool) {
     h.ticks += 1
     w := h.world()
-    if h.crates == 0 {
+    if h.dummy { h.animate_dummy() } else if h.crates == 0 {
         lift := &h.boxes[h.lift]
         target := 2.85 - clamp(1.5 * cos(f32(h.ticks) * DT * 0.9), -1.0, 1.0)
         lift.velocity.y = (target - lift.shape.center.y) / DT

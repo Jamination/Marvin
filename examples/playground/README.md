@@ -42,6 +42,27 @@ A short flash marks the contact. Close hits within 20 ticks favour the
 stronger impulse. All balls have the same mass, radius and starting speed
 in the comparison. The coefficients are illustrative game settings.
 
+## Ragdoll lab
+
+Press **J** or start with `--ragdoll`. Aim at the chest target and left-click.
+The 15-body mannequin goes limp on a hard hit. After 1.5 seconds the pose
+drives ramp up over one second. A spring supports the pelvis during recovery.
+
+![The articulated training mannequin in the lab](ragdoll.png)
+
+- **B** knocks the torso sideways and up. **L** toggles sustained limp mode.
+- **N** cycles boxing, wings and running in place. The bar shows drive strength.
+- **Right-click** a limb and move the mouse to pull it around. Left-click to
+  release it with a throw. Grabbed limbs suspend recovery.
+- **F3** shows joint cones, drive strength, the recovery countdown in ticks
+  and the largest distance between paired anchors in millimetres.
+- Try **T** for slow motion or **I** after a shot to revisit a ball impact.
+  **J** resets the lab and **R** returns to the hall.
+
+The [rig](dummy.marv) uses four hinges and ten swing and twist joints.
+The renderer draws each simulated body directly. The routines supply
+target orientations, so contacts can deflect a punch.
+
 ## Proving ground
 
 Press **V** to enter or restart the driving course. You can also start
@@ -154,7 +175,7 @@ a PNG in the current directory, or exercise a real window for 60 frames.
 The window check fires a scripted shot and requires the centre pin to break.
 Add `--compare` to run the four-ball trial instead. The stress test checks
 the 120 Hz simulation budget across two original replays, a trial with
-the player, a recording trial and a drive over the jump.
+the player, a recording trial, a drive over the jump and a ragdoll recovery trial.
 
 ```sh
 ./build/marvin run examples/playground/test.marv

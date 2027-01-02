@@ -21,6 +21,10 @@ to the documentation or a runnable example.
 
 ## Completed milestones
 
+- [x] [Ragdolls and physical animation](docs/std/physics.md#ragdolls-and-physical-animation)
+  with swing and twist limits, torque-limited pose drives and the
+  [Impact Hall ragdoll lab](examples/playground/#ragdoll-lab).
+
 - [x] [Four-wheel vehicles](docs/std/physics.md#vehicles) with suspension,
   combined tyre grip, steering, braking, automatic gearing and an
   [Impact Hall driving course](examples/playground/#proving-ground).

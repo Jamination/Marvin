@@ -1451,6 +1451,9 @@ fn step_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Join
         if j.kind == DistanceJoint || j.kind == RopeJoint { assert j.distance > 0, "expected positive joint distance" }
         assert j.break_force >= 0 && j.break_torque >= 0, "negative joint breaking threshold"
         if j.kind == SpringJoint { assert j.stiffness > 0 && j.damping >= 0 && j.distance >= 0, "invalid spring settings" }
+        if j.kind == ConeJoint {
+            assert length_sq(j.axis_a) > 0 && j.swing >= 0 && j.swing <= PI && j.min_angle >= -PI && j.min_angle <= j.max_angle && j.max_angle <= PI, "invalid swing or twist limits"
+        }
         if j.kind == HingeJoint {
             assert length_sq(j.axis_a) > 0 && length_sq(j.axis_b) > 0, "expected nonzero hinge axes"
             assert j.motor_torque >= 0, "negative motor torque"
@@ -1539,7 +1542,7 @@ fn move_capsule(mesh: *TriangleMesh, c: *Capsule, motion: vec3, min_ground_y: f3
     return result
 }
 
-enum JointKind { JointOff, PinJoint, DistanceJoint, RopeJoint, HingeJoint, SpringJoint }
+enum JointKind { JointOff, PinJoint, DistanceJoint, RopeJoint, HingeJoint, SpringJoint, ConeJoint }
 struct Joint {
     kind: JointKind
     a: i64, b: i64
@@ -1550,6 +1553,7 @@ struct Joint {
     motor_speed: f32, motor_torque: f32
     stiffness: f32, damping: f32
     break_force: f32, break_torque: f32
+    rest: quat, swing: f32
 }
 
 // Per-step impulse totals. These are solver scratch, separate from the
@@ -1650,6 +1654,10 @@ priv fn prepare_joints(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joint
             spring_step(a, b, j, state, dt)
             if state.broken { detach(s, joints, id) }
             else { connect_parts(s, j.a, j.b, a, b) }
+        } else if j.kind == ConeJoint {
+            mid := (j.min_angle + j.max_angle) * 0.5
+            _swing, twist := cone_angles(j, *a.rotation, *b.rotation)
+            state.start_angle = mid + wrap_angle(twist - mid)
         } else if j.kind == HingeJoint && j.limits {
             mid := (j.min_angle + j.max_angle) * 0.5
             state.start_angle = mid + wrap_angle(hinge_angle(j, *a.rotation, *b.rotation) - mid)
@@ -1765,6 +1773,74 @@ priv fn solve_hinge(a: RigidPart, b: RigidPart, j: Joint, state: *JointStep, dt:
     }
 }
 
+// Bind the two local anchors at a world pivot in the current pose.
+// The swing axis is given in world space. Twist starts at zero.
+fn cone_joint(w: PhysicsWorld, a: i64, b: i64, pivot: vec3, axis: vec3, swing: f32, lower: f32, upper: f32) -> Joint {
+    assert a != b && a >= 0 && b >= 0 && max(a, b) < len(w.balls) + len(w.boxes) && length_sq(axis) > 0
+    x := part(w.balls, w.boxes, a)
+    y := part(w.balls, w.boxes, b)
+    qa := conjugate(normalize(*x.rotation))
+    qb := conjugate(normalize(*y.rotation))
+    return Joint{kind: ConeJoint, a: a, b: b, anchor_a: qa * (pivot - *x.center), anchor_b: qb * (pivot - *y.center),
+        axis_a: qa * normalize(axis), rest: normalize(qa * normalize(*y.rotation)), swing: swing, min_angle: lower, max_angle: upper}
+}
+
+// Decompose B relative to its rest frame into swing followed by axial
+// twist in A's coordinates. At the antipode twist is underdetermined.
+fn cone_angles(j: Joint, rotation_a: quat, rotation_b: quat) -> (f32, f32) {
+    axis := normalize(j.axis_a)
+    q := normalize(conjugate(normalize(rotation_a)) * normalize(rotation_b) * conjugate(normalize(j.rest)))
+    d := dot(q.xyz, axis)
+    twist := if d * d + q.w * q.w < 1e-12 { 0.0 } else { wrap_angle(2 * atan2(d, q.w)) }
+    other := q * axis
+    return (atan2(length(cross(axis, other)), dot(axis, other)), twist)
+}
+
+// Positive error rotates B back towards A. Only stop outward motion.
+priv fn cone_stop(a: RigidPart, b: RigidPart, j: Joint, state: *JointStep, n: vec3, error: f32, dt: f32) {
+    da := angular_response(a, n)
+    db := angular_response(b, n)
+    k := dot(da + db, n)
+    if k <= 0 { return }
+    speed := dot(angular(b) - angular(a), n)
+    if speed * error > 0 {
+        impulse := speed / k
+        if !accepts_load(j, state, vec3(0), n * impulse, dt) { return }
+        if a.mass_inv > 0 { *a.spin += da * impulse }
+        if b.mass_inv > 0 { *b.spin -= db * impulse }
+    }
+    x := anchor(a, j.anchor_a)
+    y := anchor(b, j.anchor_b)
+    if a.mass_inv > 0 {
+        turn_part(a, n * (dot(da, n) * error / k))
+        *a.center += x - anchor(a, j.anchor_a)
+    }
+    if b.mass_inv > 0 {
+        turn_part(b, -n * (dot(db, n) * error / k))
+        *b.center += y - anchor(b, j.anchor_b)
+    }
+}
+
+priv fn solve_cone(a: RigidPart, b: RigidPart, j: Joint, state: *JointStep, dt: f32) {
+    axis := normalize(j.axis_a)
+    child := conjugate(normalize(j.rest)) * axis
+    u := normalize(*a.rotation) * axis
+    v := normalize(*b.rotation) * child
+    cross_axis := cross(u, v)
+    sine := length(cross_axis)
+    swing := atan2(sine, dot(u, v))
+    if swing > j.swing {
+        n := if sine > 1e-7 { cross_axis / sine } else { hinge_ray(u) }
+        cone_stop(a, b, j, state, n, swing - j.swing, dt)
+        if state.broken { return }
+    }
+    if j.min_angle <= -PI && j.max_angle >= PI { return }
+    _angle, twist := cone_angles(j, *a.rotation, *b.rotation)
+    twist = state.start_angle + wrap_angle(twist - state.start_angle)
+    error := twist - clamp(twist, j.min_angle, j.max_angle)
+    if error != 0 { cone_stop(a, b, j, state, normalize(*b.rotation) * child, error, dt) }
+}
+
 priv fn solve_joint(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, j: Joint, state: *JointStep) {
     a := part(balls, boxes, j.a)
     b := part(balls, boxes, j.b)
@@ -1782,6 +1858,7 @@ priv fn solve_joint(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, j: Joint
     }
     connect_parts(s, j.a, j.b, a, b)
     if dormant(a) && dormant(b) { return }
+    if j.kind == ConeJoint { solve_cone(a, b, j, state, s.last_dt); if state.broken { return } }
     if j.kind == HingeJoint {
         solve_hinge(a, b, j, state, s.last_dt)
         if state.broken { return }
@@ -2504,6 +2581,20 @@ priv fn outline_joint(d: *PhysicsDebug, w: PhysicsWorld, j: Joint) {
     end := anchor(b, j.anchor_b)
     emit_line(d, p, end, LineJoint, j.b)
     if j.kind == PinJoint || j.kind == HingeJoint { emit_line(d, end, *b.center, LineJoint, j.b) }
+    if j.kind == ConeJoint {
+        axis := normalize(*a.rotation) * normalize(j.axis_a)
+        arm := hinge_ray(axis)
+        child := normalize(*b.rotation) * (conjugate(normalize(j.rest)) * normalize(j.axis_a))
+        emit_line(d, p, p + child * 0.26, LineJoint, j.b)
+        prev := p
+        for i in 0..17 {
+            r := quat_axis_angle(axis, f32(i) * PI / 8) * arm
+            point := p + (axis * cos(j.swing) + r * sin(j.swing)) * 0.22
+            emit_line(d, prev, point, LineLimit, j.b)
+            if i % 4 == 0 && i != 0 { emit_line(d, p, point, LineLimit, j.b) }
+            prev = point
+        }
+    }
     if j.kind != HingeJoint { return }
     axis := normalize(j.axis_a)
     q := normalize(*a.rotation)
@@ -2872,5 +2963,104 @@ fn drive_vehicle(w: PhysicsWorld, v: *Vehicle, input: VehicleControl, dt: f32) {
         if tire.load <= 0 { continue }
         rigid_push(car, tire.impulse, tire.hit.point)
         rigid_push(part(w.balls, w.boxes, tire.hit.body), -tire.impulse, tire.hit.point)
+    }
+}
+
+// Body IDs are world indices plus one. Parent indices address this bone
+// slice plus one. A zero entry is unused and parent zero denotes a root.
+struct RigidBone {
+    body_plus_one: i64, parent_plus_one: i64
+    stiffness: f32, damping: f32, max_torque: f32
+    // Optional world-space translation drive for a supported root.
+    linear_stiffness: f32, linear_damping: f32, max_force: f32
+}
+struct BonePose { position: vec3, rotation: quat }
+
+priv fn bone_parent(bones: []RigidBone, i: i64, n: i64) -> i64 {
+    bone := bones[i]
+    assert bone.body_plus_one > 0 && bone.body_plus_one <= n
+    if bone.parent_plus_one == 0 { return -1 }
+    parent := bone.parent_plus_one - 1
+    assert parent >= 0 && parent < i && bones[parent].body_plus_one > 0 && bones[parent].body_plus_one != bone.body_plus_one
+    return bones[parent].body_plus_one - 1
+}
+
+// Capture root transforms in world space and descendants relative to
+// their simulated parent, including any small constraint separation.
+fn read_pose(w: PhysicsWorld, bones: []RigidBone, out: []BonePose) {
+    assert len(bones) == len(out)
+    for i, bone in bones {
+        if bone.body_plus_one == 0 { out[i] = BonePose{}; continue }
+        parent := bone_parent(bones, i, len(w.balls) + len(w.boxes))
+        p := part(w.balls, w.boxes, bone.body_plus_one - 1)
+        pose := BonePose{*p.center, normalize(*p.rotation)}
+        if parent >= 0 {
+            a := part(w.balls, w.boxes, parent)
+            inv := conjugate(normalize(*a.rotation))
+            pose = BonePose{inv * (pose.position - *a.center), normalize(inv * pose.rotation)}
+        }
+        out[i] = pose
+    }
+}
+
+fn blend_pose(a: BonePose, b: BonePose, weight: f32) -> BonePose {
+    t := clamp(weight, 0.0, 1.0)
+    return BonePose{lerp(a.position, b.position, t), slerp(normalize(a.rotation), normalize(b.rotation), t)}
+}
+
+// Implicit spring per axis with a single torque budget. The equal and
+// opposite impulse goes to the parent. Roots can be driven against world.
+fn drive_pose(w: PhysicsWorld, bones: []RigidBone, targets: []BonePose, weight: f32, dt: f32) {
+    if weight == 0 || len(bones) == 0 { return }
+    assert dt > 0 && weight > 0 && weight <= 1 && len(targets) == len(bones)
+    for i, bone in bones {
+        if bone.body_plus_one == 0 { continue }
+        parent := bone_parent(bones, i, len(w.balls) + len(w.boxes))
+        id := bone.body_plus_one - 1
+        p := part(w.balls, w.boxes, id)
+        if p.mass_inv == 0 { continue }
+        assert bone.stiffness >= 0 && bone.damping >= 0 && bone.max_torque >= 0 && bone.max_force >= 0
+        if parent < 0 && bone.max_force > 0 {
+            g := GrabConstraint{active: true, body: id, stiffness: bone.linear_stiffness * weight, damping: bone.linear_damping * weight, max_force: bone.max_force * weight}
+            w.pull(&g, targets[i].position, dt)
+        }
+        if bone.max_torque == 0 { continue }
+        target := normalize(targets[i].rotation)
+        velocity := angular(p)
+        a: RigidPart
+        if parent >= 0 {
+            a = part(w.balls, w.boxes, parent)
+            target = normalize(*a.rotation) * target
+            velocity -= angular(a)
+        }
+        delta := normalize(target * conjugate(normalize(*p.rotation)))
+        if delta.w < 0 { delta = quat(-vec4(delta)) }
+        sine := length(delta.xyz)
+        error := if sine > 1e-7 { delta.xyz * (2 * atan2(sine, delta.w) / sine) } else { delta.xyz * 2 }
+        drag := (bone.damping + dt * bone.stiffness) * weight
+        request := (error * (bone.stiffness * weight) - velocity * drag) * dt
+        // Solve (I + dt*drag*(inverse inertia A + B)) impulse = request.
+        // Off-diagonal terms matter for long limbs rotated away from world axes.
+        system := InertiaTensor{diagonal: vec3(1)}
+        for k in 0..3 {
+            axis: vec3
+            axis[k] = 1
+            response := angular_response(p, axis)
+            if parent >= 0 { response += angular_response(a, axis) }
+            system.diagonal[k] += dt * drag * response[k]
+            system.off[(k + 2) % 3] = dt * drag * response[(k + 1) % 3]
+        }
+        impulse := tensor_mul(unit_response(MassProperties{mass: 1, inertia: system}), request)
+        limit := bone.max_torque * weight * dt
+        if length_sq(impulse) > limit * limit { impulse = normalize(impulse) * limit }
+        if length_sq(impulse) == 0 { continue }
+        *p.spin += angular_response(p, impulse)
+        *p.sleeping = false
+        *p.quiet = 0
+        if parent >= 0 && a.mass_inv > 0 {
+            *a.spin -= angular_response(a, impulse)
+            *a.sleeping = false
+            *a.quiet = 0
+        }
     }
 }

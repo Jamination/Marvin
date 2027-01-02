@@ -3,7 +3,7 @@ use "circuit.marv"
 // One command per fixed tick, independent of the display refresh rate.
 struct Command {
     controls: VehicleControl, recover: bool
-    blast: bool
+    blast: bool, limp: bool, cycle: bool
     yaw: f32, pitch: f32, selected: i64, twist: f32, wheel: f32
     movement: vec2, grab: bool, launch: bool, push: bool, jump: bool
 }
@@ -15,7 +15,11 @@ fn simulate(h: *Hall, c: Command) {
     h.yaw = c.yaw
     h.pitch = c.pitch
     h.selected = c.selected
-    if c.blast { h.blast() }
+    if h.dummy {
+        if c.limp { h.limp = !h.limp; h.recovery = 0 }
+        if c.cycle { h.routine = (h.routine + 1) % 3 }
+        if c.blast { h.knockdown() }
+    } else if c.blast { h.blast() }
     if c.grab { h.toggle_grab() }
     h.twist = c.twist
     if h.held.active { h.reach = clamp(h.reach + c.wheel * 0.22, 1.35, 4.0) }

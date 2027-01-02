@@ -3,7 +3,8 @@ use std.window
 use std.time
 use std.physics_jobs
 
-fn load_room(h: *Hall, count: i64, pool: *ThreadPool[*PhysicsBatch], compare: bool, driving: bool) {
+fn load_room(h: *Hall, count: i64, pool: *ThreadPool[*PhysicsBatch], compare: bool, driving: bool, dummy: bool) {
+    if dummy { h.studio(); return }
     if driving { h.circuit(); return }
     if count > 0 {
         h.warehouse(count)
@@ -16,6 +17,7 @@ fn load_room(h: *Hall, count: i64, pool: *ThreadPool[*PhysicsBatch], compare: bo
 }
 
 fn main() -> i64 {
+    dummy := false
     driving := false
     crates := 0
     inspect := false
@@ -23,6 +25,7 @@ fn main() -> i64 {
     smoke := false
     comparison := false
     for arg in args() {
+        if arg == "--ragdoll" { dummy = true }
         if arg == "--drive" { driving = true }
         if arg == "--warehouse" { crates = 240 }
         if arg == "--debug" { inspect = true }
@@ -30,6 +33,7 @@ fn main() -> i64 {
         if arg == "--snapshot" { snapshot = true }
         if arg == "--smoke" { smoke = true }
     }
+    if dummy { driving = false; crates = 0; comparison = false }
     if driving { crates = 0; comparison = false }
     if crates > 0 { comparison = false }
     pool: *ThreadPool[*PhysicsBatch]
@@ -40,7 +44,7 @@ fn main() -> i64 {
     debug := PhysicsDebug{lines: alloc[PhysicsLine](8192), contacts: true, joints: true, velocities: true, shapes: true}
     mode := 0
     if snapshot {
-        h.load_room(crates, pool, comparison, driving)
+        h.load_room(crates, pool, comparison, driving, dummy)
         if driving {
             t := timeline(&h)
             for _i in 0..530 { t.record(&h, Command{controls: VehicleControl{throttle: 1}}) }
@@ -71,7 +75,7 @@ fn main() -> i64 {
     if !ok { print("Could not open window"); return 1 }
     defer { w.close() }
     base := mark()
-    h.load_room(crates, pool, comparison, driving)
+    h.load_room(crates, pool, comparison, driving, dummy)
     slow := false
     help := true
     paused := false
@@ -108,9 +112,12 @@ fn main() -> i64 {
             if key_pressed(input, KEY_F4) { inspect = true; mode = (mode + 1) % 3 }
             compare := key_pressed(input, KEY_F)
             spawn := key_pressed(input, KEY_G)
+            studio_key := key_pressed(input, KEY_J)
             drive := key_pressed(input, KEY_V)
             if key_pressed(input, KEY_C) && driving { v.hood = !v.hood }
-            if key_pressed(input, KEY_R) || compare || spawn || drive {
+            if key_pressed(input, KEY_R) || compare || spawn || drive || studio_key {
+                dummy = studio_key
+                if dummy { drive = false; spawn = false; compare = false }
                 driving = drive
                 v.hood = false
                 crates = if spawn { crates % 240 + 80 } else { 0 }
@@ -118,7 +125,7 @@ fn main() -> i64 {
                 // The pool must outlive every room allocated after this mark.
                 if crates > 0 && pool == nil { pool = jobs_open[*PhysicsBatch](4) }
                 base = mark()
-                h.load_room(crates, pool, compare, driving)
+                h.load_room(crates, pool, compare, driving, dummy)
                 t = timeline(&h)
                 lag = 0
                 pending = command(&h)
@@ -174,6 +181,8 @@ fn main() -> i64 {
                 pending.grab = pending.grab || mouse_pressed(input, MOUSE_RIGHT)
                 pending.launch = pending.launch || mouse_pressed(input, MOUSE_LEFT)
                 pending.push = pending.push || key_pressed(input, KEY_E)
+                pending.limp = pending.limp || key_pressed(input, KEY_L)
+                pending.cycle = pending.cycle || key_pressed(input, KEY_N)
                 pending.blast = pending.blast || key_pressed(input, KEY_B)
                 pending.jump = pending.jump || key_pressed(input, KEY_SPACE)
                 pending.wheel += input.wheel_y
@@ -198,6 +207,7 @@ fn main() -> i64 {
                     } else {
                         t.record(&h, pending)
                         pending.recover = false
+                        pending.cycle = false; pending.limp = false
                         pending.blast = false
                         pending.jump = false
                         pending.grab = false
@@ -215,6 +225,7 @@ fn main() -> i64 {
         if smoke && frames == 60 {
             assert h.ticks == 120 && (driving || crates > 0 || h.hit_impulse > 0) && !h.solver.event_overflow
             if driving { assert h.car.grounded == 4 && h.car.speed > 6 }
+            else if dummy { assert h.recovery > 0 && h.strength == 0 }
             else if crates > 0 { assert h.solver.stats.fallbacks == 0 && h.boxes[h.racks].shape.center.y > 0.6 }
             else if comparison { assert h.balls[1].shape.center.y > 1 && h.balls[2].shape.center.z > h.balls[3].shape.center.z }
             else { assert h.joints[2].kind == JointOff }

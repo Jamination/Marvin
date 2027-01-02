@@ -122,6 +122,16 @@ fn inspect(v: *View, h: *Hall, t: *Timeline, d: *PhysicsDebug, mode: i64, paused
         v.label(763, 135, "SPEED / M/S", 1, ICE)
         v.meter(916, 129, h.hit_speed)
     }
+    if h.dummy {
+        v.rect(20, 263, 184, 109, DARK)
+        max_gap := h.anchor_gap()
+        labels := [4]str{"JOINTS", "DRIVE / 100", "LIMP TICKS", "MAX GAP / MM"}
+        values := [4]i64{len(h.joints), i64(h.strength * 100), h.recovery, i64(max_gap * 1000 + 0.5)}
+        for i, value in values {
+            v.label(33, 279 + i * 24, labels[i], 1, ICE)
+            v.number(180, 275 + i * 24, value)
+        }
+    }
     if h.crates > 0 {
         v.rect(20, 263, 184, 133, DARK)
         stats := h.solver.stats

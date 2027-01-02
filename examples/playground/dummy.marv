@@ -1,0 +1,115 @@
+// Parent indices are local to the rig. Body indices also include the balls and walls.
+fn connect(h: *Hall, i: i64, parent: i64, pivot: vec3, swing: f32, low: f32, high: f32, gain: f32) {
+    a := BALLS + h.racks + parent
+    b := BALLS + h.racks + i
+    h.solver.filters[b].layer = i + 2
+    h.solver.filters[b].ignore = u64(1) << u64(parent + 2)
+    h.bones[i] = RigidBone{body_plus_one: b + 1, parent_plus_one: parent + 1, stiffness: gain, damping: gain * 0.1, max_torque: gain * 0.7}
+    if swing > 0 {
+        h.joints[i - 1] = h.world().cone_joint(a, b, pivot, vec3(0, -1, 0), swing, low, high)
+    } else {
+        axis := vec3(1, 0, 0)
+        h.joints[i - 1] = Joint{kind: HingeJoint, a: a, b: b, anchor_a: pivot - h.boxes[a - BALLS].shape.center, anchor_b: pivot - h.boxes[b - BALLS].shape.center, axis_a: axis, axis_b: axis, limits: true, min_angle: low, max_angle: high}
+    }
+}
+
+fn studio(h: *Hall) {
+    *h = Hall{dummy: true, strength: 1, actor: Capsule{vec3(0, 0.3, -3), vec3(0, 1.45, -3), 0.3}, pitch: -0.11}
+    v := vec[BoxBody]()
+    block(&v, vec3(0, -0.5, 0), vec3(6, 0.5, 6), 0)
+    for s in [2]f32{-1, 1} {
+        block(&v, vec3(s * 6, 2.5, 0), vec3(0.1, 2.5, 6), 0)
+        block(&v, vec3(0, 2.5, s * 6), vec3(6, 2.5, 0.1), 0)
+    }
+    h.racks = len(v.items())
+    h.lift = h.racks
+    h.door = h.racks
+    block(&v, vec3(0, 1, 0), vec3(0.17, 0.11, 0.105), 5)
+    block(&v, vec3(0, 1.32, 0), vec3(0.215, 0.19, 0.12), 7)
+    block(&v, vec3(0, 1.72, 0), vec3(0.13, 0.155, 0.13), 2)
+    for s in [2]f32{-1, 1} {
+        x := s * 0.30
+        block(&v, vec3(x, 1.316, 0), vec3(0.071, 0.155, 0.08), 1.5)
+        block(&v, vec3(x, 1, 0), vec3(0.065, 0.14, 0.07), 1)
+        block(&v, vec3(x, 0.775, 0), vec3(0.08, 0.083, 0.085), 0.6)
+        x = s * 0.105
+        block(&v, vec3(x, 0.716, 0), vec3(0.085, 0.19, 0.09), 3)
+        block(&v, vec3(x, 0.329, 0), vec3(0.072, 0.175, 0.08), 2)
+        block(&v, vec3(x, 0.078, -0.045), vec3(0.094, 0.075, 0.15), 1)
+    }
+    h.joints = alloc[Joint](14)
+    h.finish_room(&v)
+    h.solver.iterations = 20
+    // Include the resistance of the internal frame, especially at the pelvis.
+    for k in h.racks..h.player { h.boxes[k].unit_inverse.diagonal = vec3(if k == h.racks { 7.0 } else if k == h.racks + 1 { 10.0 } else { 42.0 }) }
+    h.solver.filters[BALLS + h.racks].layer = 2
+    h.bones[0] = RigidBone{body_plus_one: BALLS + h.racks + 1, stiffness: 1800, damping: 90, max_torque: 220, linear_stiffness: 3600, linear_damping: 480, max_force: 1300}
+    h.connect(1, 0, vec3(0, 1.12, 0), 0.48, -0.55, 0.55, 600)
+    h.connect(2, 1, vec3(0, 1.54, 0), 0.65, -1, 1, 32)
+    for side, s in [2]f32{-1, 1} {
+        i := 3 + side * 6
+        x := s * 0.30
+        h.connect(i, 1, vec3(x, 1.45, 0), 2.1, -1.3, 1.3, 60)
+        h.connect(i + 1, i, vec3(x, 1.15, 0), 0, 0, 2.4, 30)
+        h.connect(i + 2, i + 1, vec3(x, 0.855, 0), 0.45, -0.7, 0.7, 8)
+        x = s * 0.105
+        // Extra leg inertia keeps the knee stop from levering the hip apart on landing.
+        for k in i + 3..i + 6 { h.boxes[h.racks + k].unit_inverse.diagonal = vec3(12) }
+        h.connect(i + 3, 0, vec3(x, 0.91, 0), 1.8, -1.2, 1.2, 100)
+        h.connect(i + 4, i + 3, vec3(x, 0.52, 0), 0, -2.4, 0, 65)
+        h.connect(i + 5, i + 4, vec3(x, 0.15, 0), 0.5, -0.4, 0.4, 18)
+    }
+    h.world().read_pose(h.bones[..], h.bind[..])
+    h.bind[0].position.y += 0.16
+}
+
+fn animate_dummy(h: *Hall) {
+    if h.held.active && h.held.body >= BALLS + h.racks { h.recovery = 60 }
+    if h.limp || h.recovery > 0 {
+        if h.recovery > 0 { h.recovery -= 1 }
+        h.strength = 0
+        return
+    }
+    h.strength = min(1.0, h.strength + DT)
+    pose := h.bind
+    t := f32(h.ticks) * DT
+    x := vec3(1, 0, 0)
+    z := vec3(0, 0, 1)
+    for side, s in [2]f32{-1, 1} {
+        i := 3 + side * 6
+        beat := s * sin(t * 4)
+        if h.routine == 0 {
+            punch := max(0.0, beat)
+            pose[i].rotation = quat_axis_angle(z, s * 0.25) * quat_axis_angle(x, 0.48 + 1.12 * punch)
+            pose[i + 1].rotation = quat_axis_angle(x, 2.05 - 1.95 * punch)
+            pose[1].rotation = quat_axis_angle(vec3(0, 1, 0), 0.24 * sin(t * 4))
+        } else if h.routine == 1 {
+            pose[i].rotation = quat_axis_angle(z, s * (1.6 + 0.4 * sin(t * 3)))
+            pose[i + 1].rotation = quat_axis_angle(x, 0.35)
+        } else {
+            pose[i].rotation = quat_axis_angle(x, -0.66 * beat)
+            pose[i + 1].rotation = quat_axis_angle(x, 1.35)
+            pose[i + 3].rotation = quat_axis_angle(x, 0.35 + 0.65 * beat)
+            pose[i + 4].rotation = quat_axis_angle(x, -0.85 + 0.74 * beat)
+            pose[0].position.y += 0.035
+        }
+    }
+    h.world().drive_pose(h.bones[..], pose[..], h.strength, DT)
+}
+
+fn knockdown(h: *Hall) {
+    b := &h.boxes[h.racks + 1]
+    b.apply_impulse(vec3(16, 37, 53), b.shape.center + vec3(0.15, 0.1, 0))
+    h.recovery = 180
+}
+
+fn anchor_gap(h: *Hall) -> f32 {
+    max_gap: f32
+    for j in h.joints {
+        a := h.boxes[j.a - BALLS].shape
+        b := h.boxes[j.b - BALLS].shape
+        gap := a.center + normalize(a.rotation) * j.anchor_a - (b.center + normalize(b.rotation) * j.anchor_b)
+        max_gap = max(max_gap, length(gap))
+    }
+    return max_gap
+}

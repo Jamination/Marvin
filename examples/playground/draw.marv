@@ -286,68 +286,70 @@ fn render(v: *View, h: *Hall, help: bool, slow: bool, paused: bool) {
     v.right = vec3(cos(h.yaw), 0, -sin(h.yaw))
     v.up = cross(v.forward, v.right)
     for i in 0..W * H { v.depth[i] = 0; v.pixels[i] = rgba8(0x9bcddb) }
-    for i, b in h.boxes[..h.player] {
-        shape := b.shape
-        col := DARK
-        if i >= 1 && i <= 4 { col = 0x7798a5 }
-        if i >= 5 && i <= 13 { col = 0x44616b }
-        if i == h.lift { col = GOLD }
-        if h.crates > 0 {
-            if i < h.racks { v.solid(shape, if i == 0 { DARK } else { 0x526978 }); continue }
-            bay := (i - h.racks) / 80
-            tone := if bay == 0 { 0xd85823 } else if bay == 1 { 0x119d99 } else { 0xe7a72d }
-            v.solid(shape, tone)
-            for side in [2]f32{-1, 1} {
-                v.trim_box(shape, vec3(side * 0.26, 0, 0), vec3(0.03, 0.402, 0.402), DARK)
-            }
-            v.trim_box(shape, vec3(0, -0.365, 0), vec3(0.401, 0.025, 0.401), shade(tone, 0.48))
-            v.trim_box(shape, vec3(0, 0.1, -0.403), vec3(0.115, 0.06, 0.006), 0xfff1ce)
-            continue
-        }
-        if i == h.door {
-            col = 0x13c3b8
-            for j in 0..3 {
-                v.trim_box(shape, vec3(0, 0.68 + f32(j) * 0.18, 0), vec3(0.86, 0.046, 0.093), DARK)
-            }
-            v.trim_box(shape, vec3(0.91, -0.19, 0), vec3(0.085, 0.31, 0.161), GOLD)
-        }
-        if i > h.door && i < h.racks {
-            col = 0xeee6cb
-            q := normalize(shape.rotation)
-            if h.joints[i - h.door].kind != JointOff {
-                v.trim_box(shape, vec3(0, 1.18, 0), vec3(0.045, 0.32, 0.045), GOLD)
-            }
-            for j in 0..5 {
-                radius := 0.55 - f32(j) * 0.108
-                v.disc(shape.center + q * vec3(0, 0, -0.124 - f32(j) * 0.003), q * vec3(radius, 0, 0), q * vec3(0, radius, 0), if j % 2 == 0 { 0xe34229 } else { 0xfff2d6 })
-            }
-        }
-        if i >= h.racks {
-            col = ORANGE
-            if shape.half.x > 0.4 {
-                for side in 0..2 {
-                    x := f32(side * 2 - 1)
-                    v.trim_box(shape, vec3(x * 0.34, 0, 0), vec3(0.047, 0.508, 0.508), DARK)
-                    v.trim_box(shape, vec3(0, x * 0.39, 0), vec3(0.506, 0.018, 0.506), 0xffbb68)
+    if h.dummy { v.studio_view(h) } else {
+        for i, b in h.boxes[..h.player] {
+            shape := b.shape
+            col := DARK
+            if i >= 1 && i <= 4 { col = 0x7798a5 }
+            if i >= 5 && i <= 13 { col = 0x44616b }
+            if i == h.lift { col = GOLD }
+            if h.crates > 0 {
+                if i < h.racks { v.solid(shape, if i == 0 { DARK } else { 0x526978 }); continue }
+                bay := (i - h.racks) / 80
+                tone := if bay == 0 { 0xd85823 } else if bay == 1 { 0x119d99 } else { 0xe7a72d }
+                v.solid(shape, tone)
+                for side in [2]f32{-1, 1} {
+                    v.trim_box(shape, vec3(side * 0.26, 0, 0), vec3(0.03, 0.402, 0.402), DARK)
                 }
-            } else {
-                col = if i % 2 == 0 { GOLD } else { 0x21cabc }
-                v.trim_box(shape, vec3(0, 0.5, 0), vec3(0.134, 0.07, 0.504), DARK)
+                v.trim_box(shape, vec3(0, -0.365, 0), vec3(0.401, 0.025, 0.401), shade(tone, 0.48))
+                v.trim_box(shape, vec3(0, 0.1, -0.403), vec3(0.115, 0.06, 0.006), 0xfff1ce)
+                continue
+            }
+            if i == h.door {
+                col = 0x13c3b8
+                for j in 0..3 {
+                    v.trim_box(shape, vec3(0, 0.68 + f32(j) * 0.18, 0), vec3(0.86, 0.046, 0.093), DARK)
+                }
+                v.trim_box(shape, vec3(0.91, -0.19, 0), vec3(0.085, 0.31, 0.161), GOLD)
+            }
+            if i > h.door && i < h.racks {
+                col = 0xeee6cb
+                q := normalize(shape.rotation)
+                if h.joints[i - h.door].kind != JointOff {
+                    v.trim_box(shape, vec3(0, 1.18, 0), vec3(0.045, 0.32, 0.045), GOLD)
+                }
+                for j in 0..5 {
+                    radius := 0.55 - f32(j) * 0.108
+                    v.disc(shape.center + q * vec3(0, 0, -0.124 - f32(j) * 0.003), q * vec3(radius, 0, 0), q * vec3(0, radius, 0), if j % 2 == 0 { 0xe34229 } else { 0xfff2d6 })
+                }
+            }
+            if i >= h.racks {
+                col = ORANGE
+                if shape.half.x > 0.4 {
+                    for side in 0..2 {
+                        x := f32(side * 2 - 1)
+                        v.trim_box(shape, vec3(x * 0.34, 0, 0), vec3(0.047, 0.508, 0.508), DARK)
+                        v.trim_box(shape, vec3(0, x * 0.39, 0), vec3(0.506, 0.018, 0.506), 0xffbb68)
+                    }
+                } else {
+                    col = if i % 2 == 0 { GOLD } else { 0x21cabc }
+                    v.trim_box(shape, vec3(0, 0.5, 0), vec3(0.134, 0.07, 0.504), DARK)
+                }
+            }
+            if i >= h.cargo { col = 0x22c5b2 }
+            v.solid(shape, col)
+            if i >= h.door {
+                pts := corners(shape)
+                for k in 0..8 {
+                    p := pts[k]
+                    pts[k] = vec3(p.x + p.y * 0.32, 0.014, p.z + p.y * 0.23)
+                }
+                for k in 0..4 { j := (k + 1) % 4; v.quad(pts[k], pts[j], pts[j + 4], pts[k + 4], 0x435762) }
+                v.quad(pts[0], pts[1], pts[2], pts[3], 0x435762)
             }
         }
-        if i >= h.cargo { col = 0x22c5b2 }
-        v.solid(shape, col)
-        if i >= h.door {
-            pts := corners(shape)
-            for k in 0..8 {
-                p := pts[k]
-                pts[k] = vec3(p.x + p.y * 0.32, 0.014, p.z + p.y * 0.23)
-            }
-            for k in 0..4 { j := (k + 1) % 4; v.quad(pts[k], pts[j], pts[j + 4], pts[k + 4], 0x435762) }
-            v.quad(pts[0], pts[1], pts[2], pts[3], 0x435762)
-        }
+        v.architecture(h.crates > 0)
     }
-    v.architecture(h.crates > 0)
     if h.comparing {
         for k in 0..FINISHES {
             x := lane(k)
@@ -373,9 +375,14 @@ fn render(v: *View, h: *Hall, help: bool, slow: bool, paused: bool) {
     v.instruments(h)
     v.rect(20, 20, 209, 46, DARK)
     v.rect(20, 20, 5, 46, ORANGE)
-    v.label(36, 29, if h.crates > 0 { "WAREHOUSE" } else { "IMPACT HALL" }, 2, 0xffffff)
+    v.label(36, 29, if h.dummy { "RAGDOLL LAB" } else if h.crates > 0 { "WAREHOUSE" } else { "IMPACT HALL" }, 2, 0xffffff)
     v.label(36, 51, if paused { "PAUSED" } else if slow { "SLOW MOTION" } else { "MARVIN   /   120 HZ" }, 1, ICE)
-    if h.crates > 0 {
+    if h.dummy {
+        v.rect(732, 20, 208, 46, DARK)
+        v.label(747, 29, if h.limp { "LIMP" } else if h.recovery > 0 { "DOWN" } else if h.strength < 1 { "RECOVERING" } else if h.routine == 0 { "BOXING" } else if h.routine == 1 { "WINGS" } else { "RUNNING" }, 2, GOLD)
+        v.rect(747, 51, 176, 5, 0x354e5c)
+        v.rect(747, 51, i64(176 * h.strength), 5, 0x57e5ca)
+    } else if h.crates > 0 {
         v.rect(740, 20, 200, 46, DARK)
         v.label(756, 30, "CRATES", 2, GOLD)
         v.number(912, 30, h.crates)
@@ -396,13 +403,67 @@ fn render(v: *View, h: *Hall, help: bool, slow: bool, paused: bool) {
     if h.held.active {
         v.rect(371, 307, 218, 24, DARK)
         v.label(383, 315, "Q/E TURN   WHEEL REACH   RMB DROP", 1, GOLD)
-    } else if pick.active {
+    } else if pick.active && !h.dummy {
         v.rect(418, 307, 124, 24, DARK)
         v.label(430, 315, "RMB GRAB   E PUSH", 1, ICE)
     }
     if help {
         v.rect(20, 481, 920, 40, DARK)
-        v.label(27, 494, if h.crates > 0 { "G CYCLE LOAD    B BLAST   LMB THROW   F3 DEBUG   P PAUSE   T SLOW   R HALL" } else { "WASD  LMB THROW  RMB GRAB  V DRIVE  G WAREHOUSE  F COMPARE  F3 DEBUG  P PAUSE" }, 2, ICE)
+        v.label(27, 494, if h.dummy { "LMB FIRE  RMB GRAB  B BLAST  L LIMP  N POSE  T SLOW  F3 DEBUG  R HALL" } else if h.crates > 0 { "G CYCLE LOAD    B BLAST   LMB THROW   F3 DEBUG   P PAUSE   T SLOW   R HALL" } else { "WASD  LMB FIRE  RMB GRAB  J RAGDOLL  V DRIVE  G CRATES  F COMPARE  F3 DEBUG" }, 2, ICE)
     }
     if paused { v.rect(325, 245, 310, 50, DARK); v.label(350, 262, "CLICK TO RESUME", 3, GOLD) }
+}
+
+fn studio_view(v: *View, h: *Hall) {
+    for i, b in h.boxes[..h.racks] { v.solid(b.shape, if i == 0 { 0x224455 } else { 0x273744 }) }
+    v.box(vec3(0, 5, 0), vec3(6, 0.05, 6), DARK)
+    for i in 0..11 {
+        x := f32(i - 5)
+        v.panel(vec3(x, 0.002, 0), vec3(0.009, 0, 0), vec3(0, 0, 6), DARK)
+        v.panel(vec3(0, 0.002, x), vec3(6, 0, 0), vec3(0, 0, 0.009), DARK)
+        v.box(vec3(x, 1.1, 5.84), vec3(0.48, 1.1, 0.055), if i % 2 == 0 { 0x346171 } else { 0x305666 })
+        v.box(vec3(x, 3.6, 5.84), vec3(0.018, 1.4, 0.06), DARK)
+    }
+    for s in [2]f32{-1, 1} {
+        v.box(vec3(0, 2.3, 5.82 * s), vec3(5.9, 0.036, 0.07), 0x68efee)
+        v.box(vec3(5.82 * s, 2.3, 0), vec3(0.07, 0.036, 5.9), 0x68efee)
+        v.box(vec3(3 * s, 3.58, 5.7), vec3(0.62, 1.37, 0.08), ORANGE)
+        v.sign(vec3(3 * s, 3.05, 5.60), "06", 0.083, 0xfff2dc)
+        v.sign(vec3(3 * s, 2.56, 5.60), "UNIT", 0.035, DARK)
+        for j in 0..3 { v.box(vec3(3 * s, 3.82 + f32(j) * 0.16, 5.59), vec3(0.62, 0.048, 0.02), DARK) }
+        v.box(vec3(s * 2.1, 4.91, 0), vec3(0.16, 0.03, 5.9), ICE)
+        v.panel(vec3(s * 2.5, 0.005, 0), vec3(0.028, 0, 0), vec3(0, 0, 4.5), ORANGE)
+    }
+    v.sign(vec3(0, 3.25, 5.7), "KINETICS", 0.075, ICE)
+    for i in 0..4 {
+        r := [4]f32{2.1, 2.04, 1.48, 1.45}
+        v.disc(vec3(0, 0.006 + f32(i) * 0.001, 0), vec3(r[i], 0, 0), vec3(0, 0, r[i]), [4]i64{0x64cdc9, 0x315869, 0xffaf4b, 0x397183}[i])
+    }
+    for i, b in h.boxes[h.racks..h.player] {
+        shape := b.shape
+        q := normalize(shape.rotation)
+        p := shape.center
+        part := (i - 3) % 6
+        glove := i >= 3 && part == 2
+        boot := i >= 3 && part == 5
+        shell := if glove || (i >= 3 && part == 0) { ORANGE } else if boot || i == 0 { DARK } else { 0xfff3d9 }
+        v.disc(vec3(p.x + p.y * 0.32, 0.012, p.z + p.y * 0.22), vec3(shape.half.x + 0.05, 0, 0), vec3(0, 0, shape.half.y + 0.07), 0x214352)
+        v.solid(shape, shell)
+        if i > 0 {
+            y := if i <= 2 { -shape.half.y } else { shape.half.y }
+            v.trim_box(shape, vec3(0, y, 0), vec3(shape.half.x * 0.82, 0.034, shape.half.z * 0.82), DARK)
+        }
+        if i == 2 {
+            v.trim_box(shape, vec3(0, 0.012, -0.095), vec3(0.137, 0.061, 0.05), DARK)
+            v.trim_box(shape, vec3(0, 0.014, -0.148), vec3(0.097, 0.012, 0.005), 0x35fff4)
+            for s in [2]f32{-1, 1} { v.trim_box(shape, vec3(s * 0.14, 0, 0), vec3(0.018, 0.064, 0.062), ORANGE) }
+        } else if i == 1 {
+            for j in 0..4 {
+                r := 0.134 - 0.036 * f32(j)
+                v.disc(p + q * vec3(0, 0, -0.124 - f32(j) * 0.002), q * vec3(r, 0, 0), q * vec3(0, r, 0), if j % 2 == 0 { 0xdf4424 } else { 0xfff2db })
+            }
+        } else if i >= 3 {
+            v.trim_box(shape, vec3(0, -shape.half.y * 0.64, 0), vec3(shape.half.x + 0.004, 0.016, shape.half.z + 0.004), if boot || glove { GOLD } else { DARK })
+        }
+    }
 }

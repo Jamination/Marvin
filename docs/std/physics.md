@@ -601,6 +601,7 @@ body for a fixed endpoint.
 | `RopeJoint` | Limit separation to a positive `distance`, allowing slack |
 | `SpringJoint` | Push or pull along the line between two anchors with optional damping |
 | `HingeJoint` | Pin the anchors and align the nonzero local vectors `axis_a` and `axis_b`, allowing rotation about the common axis |
+| `ConeJoint` | Pin the anchors and limit swing and twist about the bind axis |
 
 The [pendulum example](../../examples/physics_joints.marv) connects a
 moving ball to a fixed box with a two-unit rod.
@@ -677,6 +678,46 @@ with arbitrary aligned axes, set `reference_angle` to zero, read
 - A powered hinge can sleep against a stop. Changing speed or direction
   wakes its group. The drive changes velocity during the constraint
   passes, so a stationary hinge starts moving on the next integration.
+
+### Ragdolls and physical animation
+
+Use `w.cone_joint(a, b, pivot, axis, swing, lower, upper)` for a shoulder,
+hip or neck. Supply mixed body indices, a world pivot and a nonzero world
+axis along the limb. Construct it once in the bind pose. The joint stores
+local anchors and the relative rest rotation. Both angles start at zero
+even when the bodies have different initial orientations.
+
+- `swing` is the cone half-angle in radians, from zero to π.
+- `lower` and `upper` bound signed twist in radians, from −π to π in
+  ascending order. Equal bounds lock twist. Use the full range for free twist.
+- `cone_angles(j, rotation_a, rotation_b)` returns swing and signed twist.
+  At exactly opposite axes twist is ambiguous and reads as zero.
+  Use smaller swing limits for limbs. Keep angular travel below π per step.
+- Use a limited hinge for an elbow or knee. Filter out contacts between
+  neighbours whose shapes overlap at the pivot. Other limbs can still collide.
+
+Keep a caller-owned array of `RigidBone` in parent-first order.
+`body_plus_one` is the mixed world index plus one. Zero leaves a hole.
+`parent_plus_one` is the **bone array index** plus one, with zero for a root.
+A parent must be an earlier active bone. Joints remain separate from the rig.
+
+1. Capture a reference pose with `w.read_pose(bones, poses)`. Supply one
+   `BonePose` per bone. Roots use world space, children use the simulated
+   parent's frame and holes read back as zero.
+2. Edit the rotations, or use `blend_pose(a, b, weight)` per bone for
+   linear position interpolation and quaternion slerp. Blend weights clamp
+   to [0, 1].
+3. Call `w.drive_pose(bones, targets, weight, dt)` once before each fixed
+   step. Use a weight from zero (limp) to one (full drive). The angular
+   spring uses `stiffness`, `damping` and `max_torque`. Zero torque disables
+   it. Each dynamic parent receives the opposite impulse. Joint limits and
+   contacts still apply. Clear the drive on detached limbs after a break.
+4. For assisted recovery, set a root's `linear_stiffness`, `linear_damping`
+   and `max_force` to pull its centre toward the target position. Zero
+   force leaves it free. Child positions come from the joint anchors.
+   The [Impact Hall rig](../../examples/playground/dummy.marv) supports
+   the pelvis against gravity and ramps the drive back up after a hit.
+   The game owns the timer, animation phase and targets for replay.
 
 ### Damped springs
 
@@ -986,7 +1027,7 @@ per-call allocation is required.
   nonzero pair capacity and check `event_overflow`. White normals in
   Impact Hall extend 0.24 world units. The impulse extension scales by
   0.06 units per newton-second up to two units. Each event uses body A.
-- `joints` shows anchor connections, hinge axes, reference arms and
+- `joints` shows anchor connections, swing cones, hinge axes, reference arms and
   enabled angle limits. Joint lines use body B. `velocities` shows
   displacement at the current linear velocity over 0.1 seconds.
 

@@ -11,6 +11,7 @@ fn main() {
     replay(42, 4800, false)
     recording_budget()
     driving_budget()
+    dummy_budget()
 }
 
 fn replay(seed: u64, ticks: i64, original: bool) {
@@ -116,4 +117,34 @@ fn driving_budget() {
     when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 && work.copies == 0 }
     assert flight > 0 && h.car.grounded == 4 && peak <= budget.limit_ns
     print("driving ticks", h.ticks, "airborne", flight, "worst window p95 ns", peak, "ticks over budget", missed)
+}
+
+fn dummy_budget() {
+    h: Hall
+    h.studio()
+    budget := frame_budget(8333333, 240)
+    peak := 0
+    missed := 0
+    when MEMORY_COUNTING { start := memory_stats() }
+    gap: f32
+    for i in 0..1440 {
+        c := command(&h)
+        c.launch = i % 601 == 1
+        c.selected = (i / 601) % 4
+        c.blast = i % 601 == 78
+        c.cycle = i % 601 == 111
+        now := time_ns()
+        h.simulate(c)
+        budget.record_ns(time_ns() - now)
+        gap = max(gap, h.anchor_gap())
+        assert h.solver.unspent_time == 0 && !h.solver.event_overflow
+        if (i + 1) % 240 == 0 {
+            stats := budget.frame_stats()
+            peak = max(peak, stats.p95_ns)
+            missed += stats.missed
+        }
+    }
+    when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 }
+    print("ragdoll ticks", h.ticks, "max gap mm", gap * 1000, "worst window p95 ns", peak, "ticks over budget", missed)
+    assert gap < 0.05 && peak <= budget.limit_ns
 }

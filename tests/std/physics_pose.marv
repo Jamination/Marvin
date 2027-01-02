@@ -1,0 +1,60 @@
+use std.physics
+fn main() {
+    boxes := []BoxBody{BoxBody{shape: Obb{half: vec3(0.5)}}, BoxBody{shape: Obb{half: vec3(0.5)}, inverse_mass: 1}}
+    s := box_solver(2, 1)
+    s.filters[0].disabled = true
+    s.iterations = 16
+    w := physics_world(&s, []BallBody{}, boxes)
+    axis := vec3(0, 1, 0)
+    x := vec3(1, 0, 0)
+    base := quat_axis_angle(x, 0.45)
+    boxes[0].shape.rotation = base
+    boxes[1].shape.rotation = base * quat_axis_angle(axis, 0.3)
+    j := w.cone_joint(0, 1, vec3(0), base * axis, 0.65, -0.25, 0.45)
+    joints := []Joint{j}
+    bones := []RigidBone{RigidBone{body_plus_one: 1}, RigidBone{body_plus_one: 2, parent_plus_one: 1, stiffness: 30, damping: 4, max_torque: 3}, RigidBone{}}
+    poses := alloc[BonePose](3)
+    lines := alloc[PhysicsLine](64)
+    d := PhysicsDebug{lines: lines, joints: true}
+    dt: f32 = 1.0 / 120.0
+    when MEMORY_COUNTING { start := memory_stats() }
+    w.debug_lines(joints, &d)
+    assert !d.overflow && d.count >= 20 && lines[2].kind == LineLimit
+    w.read_pose(bones, poses)
+    assert poses[2] == BonePose{} && abs(dot(poses[1].rotation, j.rest)) > 0.99999
+    for sign in [2]f32{-1, 1} {
+        boxes[1].shape.rotation = base * quat_axis_angle(x, 1.2) * quat_axis_angle(axis, sign * 1.1) * j.rest
+        s.step_boxes(boxes, joints, dt)
+        swing, twist := cone_angles(j, base, boxes[1].shape.rotation)
+        assert abs(swing - 0.65) < 0.001 && abs(twist - if sign < 0 { -0.25 } else { 0.45 }) < 0.001
+        assert length(boxes[1].spin) == 0
+    }
+    boxes[1].shape.rotation = base * quat_axis_angle(x, PI) * j.rest
+    s.step_boxes(boxes, joints, dt)
+    angle, _t := cone_angles(j, base, boxes[1].shape.rotation)
+    assert angle <= 0.651
+    boxes[1].shape.rotation = base * j.rest
+    boxes[1].spin = base * axis * 90
+    joints[0].break_torque = 1
+    s.step_boxes(boxes, joints, dt)
+    assert s.broken_count == 1 && joints[0].kind == JointOff
+    boxes[1].spin = vec3(0)
+    boxes[1].shape.rotation = base * j.rest
+    poses[1] = blend_pose(BonePose{}, BonePose{rotation: quat_axis_angle(axis, 1.4)}, 0.5)
+    w.drive_pose(bones, poses, 0, dt)
+    assert boxes[1].spin == vec3(0)
+    boxes[0].inverse_mass = 1
+    w.drive_pose(bones, poses, 1, dt)
+    assert length(boxes[0].spin + boxes[1].spin) < 0.0001 && abs(length(boxes[1].spin) - 6 * 3 * dt) < 0.0001
+    boxes[0].inverse_mass = 0
+    boxes[0].spin = vec3(0)
+    joints[0] = j
+    for _i in 0..200 {
+        w.drive_pose(bones, poses, 1, dt)
+        s.step_boxes(boxes, joints, dt)
+    }
+    final_swing, final_twist := cone_angles(j, base, boxes[1].shape.rotation)
+    assert final_swing < 0.001 && abs(final_twist - 0.4) < 0.001
+    when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 && work.copies == 0 }
+    print("pose ok")
+}

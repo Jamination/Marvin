@@ -4,6 +4,7 @@ use std.physics_jobs
 
 fn main() {
     timeline_checks()
+    dummy_checks()
     warehouse_checks()
     circuit_checks()
     h: Hall
@@ -182,4 +183,38 @@ fn circuit_checks() {
     t.record(&h, Command{recover: true})
     assert h.lap_ticks == 361 && h.car.speed == 0
     when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 }
+}
+
+fn dummy_checks() {
+    h: Hall
+    h.studio()
+    h.toggle_grab()
+    assert h.held.active && h.held.body == BALLS + h.racks + 1
+    for _i in 0..45 { h.tick(vec2(0), false) }
+    assert h.strength == 0
+    h.launch()
+    assert !h.held.active && h.shot == 0
+    h.studio()
+    t := timeline(&h)
+    for i in 0..481 {
+        c := command(&h)
+        c.launch = i == 120
+        t.record(&h, c)
+        if i == 119 { assert h.boxes[h.racks + 2].shape.center.y > 1.6 }
+        if i == 240 { assert h.strength == 0 && h.recovery > 0 && h.boxes[h.racks + 2].shape.center.y < 0.8 }
+    }
+    assert h.strength == 1 && h.boxes[h.racks + 2].shape.center.y > 1.6
+    saved := alloc[BoxBody](15)
+    copy(saved, h.boxes[h.racks..h.player])
+    t.seek(&h, 117)
+    while h.ticks < t.latest { t.playback(&h) }
+    for i, b in saved { assert b == h.boxes[h.racks + i] }
+    for i in 0..600 {
+        c := command(&h)
+        c.limp = i == 0 || i == 300
+        c.cycle = i % 200 == 0
+        t.record(&h, c)
+        if i == 299 { assert h.limp && h.strength == 0 && h.boxes[h.racks].shape.center.y < 0.6 }
+    }
+    assert !h.limp && h.strength == 1 && h.routine == 0 && h.boxes[h.racks + 2].shape.center.y > 1.5
 }
