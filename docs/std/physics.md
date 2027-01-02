@@ -279,8 +279,9 @@ fn main() {
 Padding is in world units. Increase it to reduce leaf updates or decrease it
 to reject more distant pairs. Budget for padded overlaps including children,
 triggers and static pairs. This capacity is independent of the collision
-event capacity passed to `box_solver`. A full cache falls back to a serial
-scan of all pairs in the same order. A dense scene can make that expensive.
+event capacity passed to `box_solver`. A full physics pair cache falls back to
+serial tree queries, one collider at a time. Sorting each row by collider
+ID preserves solve order. Dense scenes can still be expensive.
 Allocate the tree once per solver. Repeated setup consumes more arena space.
 
 ### Contact solver cost
@@ -297,15 +298,75 @@ groups. For a fixed-height character, preserve the original `half_segment`
 when driving the capsule. Subtracting two translated endpoints can introduce
 small rounding differences even when the character has not changed height.
 
+### Independent motion islands
+
+For a world with fast objects far from other active bodies, opt into
+independent continuous collision detection (CCD) after allocating the tree.
+
+```marvin
+use std.physics
+
+fn main() {
+    balls := []BallBody{
+        BallBody{shape: Sphere{vec3(0), 0.5}, velocity: vec3(10000, 0, 0), inverse_mass: 1},
+        BallBody{shape: Sphere{vec3(0, 0, 6), 0.5}, velocity: vec3(0, 2, 0), inverse_mass: 1}}
+    walls := []BoxBody{
+        BoxBody{shape: Obb{center: vec3(-1.5, 0, 0), half: vec3(0.5, 10, 10)}},
+        BoxBody{shape: Obb{center: vec3(1.5, 0, 0), half: vec3(0.5, 10, 10)}}}
+    s := box_solver(4, 0)
+    s.restitution = 1
+    s.accelerate(16, 0.05)
+    s.isolate_motion(0.01)
+    s.step_mixed(balls, walls, 0.01)
+    assert s.stats.motion_islands == 2 && s.impacts == 100
+    assert balls[1].shape.center.y == 0.02 && s.unspent_time == 0
+}
+```
+
+The first ball ricochets between the walls. The second advances once
+for the entire step. A fixed wall can touch many independent groups.
+Moving bodies, kinematic platforms, compound colliders, trigger sweeps
+and joint links can connect groups. A world with no fast motion or
+tracked triggers takes the normal direct integration path.
+
+Call `isolate_motion(padding)` once. Padding is an extra distance around
+each predicted sweep, separate from the tree padding. The bounds also
+cover reverse linear travel. A larger distance accommodates deflections
+but may connect more bodies. Start near the distance a typical prop
+moves in one tick. The plan reserves scratch space proportional to body,
+collider and tracked pair capacities. No per-step allocations are needed.
+
+The solver builds the groups after gravity and joint preparation. Each
+group needing sweeps uses its own remaining time and an event budget of
+64 plus four per moving body in the group. On exhaustion only that group
+gets two additional half intervals covering its unfinished time. If it
+still cannot finish, other groups can complete and `unspent_time` reports
+the **largest** remaining interval. Never advance the entire world by
+that amount again. The optional [adaptive wrapper](#adaptive-steps)
+can still restore and retry the full tick. Independent clocks can change
+floating-point rounding and event order across groups. They run serially.
+The existing worker pool handles the subsequent contact passes.
+
+If a collision redirects a body beyond its predicted region, the solver
+restores the pre-sweep poses, velocities, sleep state and contact records
+and repeats the continuous phase with one shared clock. If the padded
+pairs exceed capacity, it uses the shared clock from the start. Monitor
+`motion_fallbacks` when tuning. A densely connected pile may see little
+benefit and can cost more to partition.
+
 ### Contact islands and workers
 
-Each solver iteration tests current bounds against cached candidates,
-filters pairs and groups connected dynamic bodies. Bodies resting on
-the same static floor can run independently. Each island processes its
+The first solver pass builds a graph of filtered, padded candidates. The
+solver reuses that graph until a leaf moves in the tree. Each pass still
+checks exact bounds. Contact points are reused only when both transforms
+are unchanged. Padding that bridges separate stacks can reduce parallelism.
+The accelerator reserves one contact manifold and two transforms per
+candidate slot, plus a row of collider IDs for the overflow path.
+
+Bodies resting on the same static floor can run independently. Each island processes its
 pairs in collider ID order. A worker writes only its dynamic bodies, their
 contact caches and the corresponding per-pair results. The owner then
-merges events and sleep information in order and solves joints. Rebuilding
-the islands accounts for corrections that bring new objects into contact.
+merges events and sleep information in order and solves joints.
 Continuous collision detection, warm starting and joint constraints remain
 serial. A single connected pile offers little parallelism.
 
@@ -325,6 +386,12 @@ Read `solver.stats` after a step. An idle step clears these counters.
 | `fallbacks` | Refits that exceeded pair capacity |
 | `islands` | Contact groups from the last accelerated solve pass |
 | `dispatches` | Calls to the worker adapter this tick |
+| `graph_reuses` | Passes that reused the padded contact graph |
+| `motion_islands` | Independent moving groups visited during partitioned advancement |
+| `motion_bodies` | Bodies in groups that needed the sweep loop |
+| `motion_retries` | Groups given a second budget for the unfinished interval |
+| `motion_fallbacks` | Shared-clock runs due to region escape or capacity |
+| `stalled_islands` | Groups with outstanding time after local recovery |
 
 ### Benchmarking large scenes
 
@@ -340,12 +407,52 @@ checks the calling thread for allocations and slice copies during stepping.
 ./build/scale --serial
 ./build/scale
 ./build/scale --stacks
+./build/scale --impacts
 ```
 
 The first run measures the original sweep with the current collision code.
 The second uses the tree on one lane. The third requests four lanes including
 the caller. Add `--stacks` to any mode for four-box columns with coupled
 contacts. Compare on the same hardware and keep the reported lane count.
+
+Use `--impacts` separately to compare a shared clock with independent
+clocks at all three body counts. One ball makes 100 impacts per 10 ms
+step beside independently moving boxes in free flight. This isolates
+the cost of repeating broad-phase work. The other modes measure the
+more demanding case where every box needs a contact solve.
+
+### Scale measurements
+
+On 2 January 2027 the Linux x86-64 build of `--impacts` measured the
+following solver times in milliseconds. Both modes used the same build,
+one thread, four warm-up ticks and 24 measured ticks. All 100 impacts
+completed on each tick. In the isolated run only the ball needed the
+sweep loop. The distant boxes kept moving on their own clocks.
+
+| Moving boxes | Shared median | Isolated median | Shared p95 | Isolated p95 |
+|---:|---:|---:|---:|---:|
+| 1,000 | 4.75 | 0.33 | 6.95 | 0.78 |
+| 5,000 | 22.68 | 1.51 | 27.05 | 3.56 |
+| 10,000 | 46.74 | 3.32 | 54.19 | 6.49 |
+
+For a separate comparison of the contact solver, the table below uses
+four lanes and shows the median of three runs per build. Each run measured
+24 ticks after warm-up. The earlier build was `ec9ba3f`. These modes keep
+all bodies awake. The impact benchmark above and these contact workloads
+measure different costs.
+
+| Layout | Earlier median | Updated median | Earlier p95 | Updated p95 |
+|---|---:|---:|---:|---:|
+| 1,000 individual boxes | 3.39 | 2.75 | 3.61 | 2.87 |
+| 10,000 individual boxes | 31.55 | 26.67 | 39.84 | 54.92 |
+| 1,000 boxes in stacks of four | 5.69 | 5.97 | 9.61 | 9.80 |
+| 10,000 boxes in stacks of four | 57.46 | 56.60 | 92.75 | 92.09 |
+
+Tail latency varied with concurrent machine load. The updated p95 for
+10,000 individual boxes ranged from 27.64 to 89.87 ms. Dense contact
+work remains expensive, and the smaller stacks were slightly slower.
+Use measurements from the intended game scene before choosing capacities
+and a worker count.
 
 ## World queries
 

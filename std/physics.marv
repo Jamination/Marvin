@@ -730,7 +730,11 @@ priv fn fill_bounds(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f32,
     n := len(balls) + len(boxes)
     fast_motion := false
     s.has_disabled = false
-    for id in 0..n + len(s.children) {
+    plan := moving_plan(s)
+    cursor := if plan == nil { 0 } else { plan.shape_head[plan.current] }
+    while cursor >= 0 && cursor < n + len(s.children) {
+        id := cursor
+        cursor = if plan == nil { id + 1 } else { plan.shape_next[id] }
         if surface(s, n, id).disabled { s.has_disabled = true; s.index.boxes[id] = Aabb{}; continue }
         p := part(balls, boxes, owner(s, n, id))
         bounds: Aabb
@@ -748,6 +752,10 @@ priv fn fill_bounds(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f32,
                 if fast_collider(s, n, id, p, dt) { fast_motion = true }
             }
         }
+        if plan != nil {
+            region := plan.regions[id]
+            if min_component(bounds.min - region.min) < 0 || min_component(region.max - bounds.max) < 0 { plan.escaped = true }
+        }
         s.index.boxes[id] = Aabb{bounds.min - vec3(margin), bounds.max + vec3(margin)}
     }
     return fast_motion
@@ -756,6 +764,7 @@ priv fn fill_bounds(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f32,
 // Keep proxy IDs stable. Remove unused slots from the sorted list before
 // the pair scan so reserved children at the origin never form a dense set.
 priv fn rebuild_colliders(s: *BoxSolver, n: i64) {
+    if moving_plan(s) != nil { return }
     if s.acceleration != nil {
         a := s.acceleration
         bounds := s.index.boxes[..n + len(s.children)]
@@ -989,12 +998,19 @@ priv fn save_patch(entry: *SavedPatch, m: BoxManifold, rows: []PatchImpulse, tic
 // Seed all resting contacts before the first iteration so a support
 // impulse can propagate across a whole stack in one pass.
 priv fn warm_patches(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody) {
-    if s.tick < 2 || s.impacts > 0 { return }
+    if s.tick < 2 || (s.impacts > 0 && (s.stats.motion_islands == 0 || s.stats.motion_fallbacks > 0)) { return }
     n := len(balls) + len(boxes)
     for i in 0..n + len(s.children) {
         for k in i * 8..i * 8 + 8 {
             old := &s.patches[k]
             if old.tick != s.tick - 1 || s.dirty[owner(s, n, i)] || s.dirty[owner(s, n, old.other)] { continue }
+            if s.impacts > 0 {
+                // A distant projectile must not invalidate a resting stack.
+                plan := s.acceleration.motion
+                x := owner(s, n, i)
+                y := owner(s, n, old.other)
+                if (plan.moving[x] && plan.impacted[island_root(s.acceleration, x)]) || (plan.moving[y] && plan.impacted[island_root(s.acceleration, y)]) { continue }
+            }
             first := if i < old.other { i } else { old.other }
             second := if i < old.other { old.other } else { i }
             a := part(balls, boxes, owner(s, n, first))
@@ -1280,17 +1296,22 @@ priv fn cast_parts(a: RigidPart, b: RigidPart, dt: f32) -> RotationCast {
     return RotationCast{hit: h.hit, fraction: h.fraction, normal: h.normal}
 }
 
-priv fn advance_parts(balls: []BallBody, boxes: []BoxBody, dt: f32) {
-    for i in 0..len(balls) {
-        b := &balls[i]
-        if !b.kinematic && (b.inverse_mass == 0.0 || b.sleeping) { continue }
-        b.shape.center += b.velocity * dt
-        w := length(b.spin)
-        if w > 0.0 { b.rotation = normalize(quat_axis_angle(b.spin, w * dt) * b.rotation) }
-    }
-    for i in 0..len(boxes) {
-        b := &boxes[i]
-        if b.kinematic || (b.inverse_mass > 0.0 && !b.sleeping) { b.shape = moved_box(b.shape, b.velocity * dt, b.spin * dt, 1.0) }
+priv fn advance_parts(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f32) {
+    plan := moving_plan(s)
+    cursor := if plan == nil { 0 } else { plan.body_head[plan.current] }
+    while cursor >= 0 && cursor < len(balls) + len(boxes) {
+        i := cursor
+        cursor = if plan == nil { i + 1 } else { plan.body_next[i] }
+        if i < len(balls) {
+            b := &balls[i]
+            if !b.kinematic && (b.inverse_mass == 0.0 || b.sleeping) { continue }
+            b.shape.center += b.velocity * dt
+            w := length(b.spin)
+            if w > 0.0 { b.rotation = normalize(quat_axis_angle(b.spin, w * dt) * b.rotation) }
+        } else {
+            b := &boxes[i - len(balls)]
+            if b.kinematic || (b.inverse_mass > 0.0 && !b.sleeping) { b.shape = moved_box(b.shape, b.velocity * dt, b.spin * dt, 1.0) }
+        }
     }
 }
 
@@ -1354,7 +1375,9 @@ priv fn advance_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f3
     s.unspent_time = 0.0
     stalled := 0
     tolerance: f32 = 0.00001
-    for _event in 0..64 + 4 * n {
+    plan := moving_plan(s)
+    budget := 64 + 4 * (if plan == nil { n } else { plan.members })
+    for _event in 0..budget {
         if left <= 0.0 { return }
         clustered := stalled >= 8
         if clustered {
@@ -1364,7 +1387,8 @@ priv fn advance_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f3
             tolerance = fmax(0.00001, fmin(0.01, 0.00001 / left))
         }
         any_fast := fill_bounds(s, balls, boxes, left, 0)
-        if !any_fast && (!s.has_triggers || len(s.touches) == 0) { advance_parts(balls, boxes, left); return }
+        if plan != nil && plan.escaped { return }
+        if !any_fast && (!s.has_triggers || len(s.touches) == 0) { advance_parts(s, balls, boxes, left); return }
         rebuild_colliders(s, n)
         pairs := mixed_pairs(s, n)
         earliest := RotationCast{fraction: 1.0}
@@ -1410,7 +1434,7 @@ priv fn advance_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f3
         }
         trace_triggers(s, balls, boxes, left * fmin(recheck, earliest.fraction))
         if recheck < earliest.fraction {
-            advance_parts(balls, boxes, left * recheck)
+            advance_parts(s, balls, boxes, left * recheck)
             stalled = 0
             left *= 1.0 - recheck
             if clustered { solve_cluster(s, balls, boxes, left) }
@@ -1421,7 +1445,7 @@ priv fn advance_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f3
         if !clustered {
             if earliest.fraction <= 0.001 { stalled += 1 } else { stalled = 0 }
         }
-        advance_parts(balls, boxes, left * earliest.fraction)
+        advance_parts(s, balls, boxes, left * earliest.fraction)
         left *= 1.0 - earliest.fraction
         if first < 0 { return }
         if earliest.limited {
@@ -1491,7 +1515,12 @@ fn step_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Join
     }
     prepare_joints(s, balls, boxes, joints, dt)
     if s.profiling { s.profile.prepare_ns = profile_phase(&s.profile, started) }
-    advance_mixed(s, balls, boxes, dt)
+    if s.acceleration == nil || s.acceleration.motion == nil { advance_mixed(s, balls, boxes, dt) }
+    else if !partition_motion(s, balls, boxes, joints, dt) {
+        s.stats.motion_fallbacks += 1
+        s.stats.stalled_islands = 0
+        advance_mixed(s, balls, boxes, dt)
+    }
     if s.profiling { s.profile.advance_ns = profile_phase(&s.profile, started) }
     warm_patches(s, balls, boxes)
     if s.profiling { s.profile.warm_ns = profile_phase(&s.profile, started) }
@@ -2769,12 +2798,185 @@ fn debug_lines(w: PhysicsWorld, joints: []Joint, d: *PhysicsDebug) {
     }
 }
 
-// Optional storage for large worlds. Contact islands are rebuilt from
-// exact candidates each iteration, since position correction can join them.
-struct PhysicsStats { candidates: i64, reinsertions: i64, fallbacks: i64, islands: i64, dispatches: i64 }
-priv struct ContactEdge { i: i64, j: i64, next: i64, hit: bool }
+// Per-step counters for the optional tree, contact groups and sweep clocks.
+struct PhysicsStats { candidates: i64, reinsertions: i64, fallbacks: i64, islands: i64, dispatches: i64, graph_reuses: i64, motion_islands: i64, motion_bodies: i64, motion_retries: i64, motion_fallbacks: i64, stalled_islands: i64 }
+priv struct ContactEdge { i: i64, j: i64, next: i64, hit: bool, cached: bool }
+priv struct PatchGeometry { center_a: vec3, center_b: vec3, rot_a: quat, rot_b: quat, patch: BoxManifold }
+// The continuous phase uses independent clocks. Keep world IDs for contact
+// events and material lookups. Fixed scenery can belong to multiple lists.
+priv struct MotionPlan {
+    active: bool, escaped: bool, padding: f32
+    regions: []Aabb, body_head: []i64, body_next: []i64, shape_head: []i64, shape_next: []i64
+    fast: []bool, moving: []bool, impacted: []bool, current: i64, members: i64
+    saved: []MotionState, contacts: []Touch
+}
+priv struct MotionState { center: vec3, rotation: quat, velocity: vec3, spin: vec3, sleeping: bool, quiet: f32 }
+
+// Call after accelerate. Reserve room for deflections beyond the initial
+// sweep. If a bound escapes, restore the continuous phase and run it globally.
+fn isolate_motion(s: *BoxSolver, padding: f32) {
+    assert s.acceleration != nil && padding >= 0
+    n := len(s.filters)
+    total := n + len(s.children)
+    p := new[MotionPlan]()
+    p.padding = padding
+    p.regions = alloc[Aabb](total)
+    p.body_head = alloc[i64](n)
+    p.body_next = alloc[i64](n)
+    p.shape_head = alloc[i64](n)
+    p.shape_next = alloc[i64](total)
+    p.fast = alloc[bool](n)
+    p.moving = alloc[bool](n)
+    p.impacted = alloc[bool](n)
+    p.saved = alloc[MotionState](n)
+    p.contacts = alloc[Touch](len(s.touches))
+    s.acceleration.motion = p
+}
+
+priv fn moving_plan(s: *BoxSolver) -> *MotionPlan {
+    if s.acceleration == nil || s.acceleration.motion == nil || !s.acceleration.motion.active { return nil }
+    return s.acceleration.motion
+}
+
+priv fn link_motion(a: *PhysicsAcceleration, x: i64, y: i64) {
+    if !a.motion.moving[x] || !a.motion.moving[y] { return }
+    u := island_root(a, x)
+    v := island_root(a, y)
+    a.roots[v] = u
+}
+
+priv fn partition_motion(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Joint, dt: f32) -> bool {
+    a := s.acceleration
+    p := a.motion
+    n := len(balls) + len(boxes)
+    if !fill_bounds(s, balls, boxes, dt, 0) && (!s.has_triggers || len(s.touches) == 0) {
+        advance_parts(s, balls, boxes, dt)
+        return true
+    }
+    for i in 0..n {
+        b := part(balls, boxes, i)
+        p.moving[i] = b.mass_inv > 0 || b.kinematic
+        a.roots[i] = i
+        a.heads[i] = -1
+        p.body_head[i] = -1
+        p.shape_head[i] = -1
+        p.fast[i] = false
+        p.impacted[i] = false
+        a.order[i] = 0
+    }
+    for i in 0..n + len(s.children) {
+        if surface(s, n, i).disabled { continue }
+        x := owner(s, n, i)
+        b := part(balls, boxes, x)
+        r := s.index.boxes[i]
+        // Cover the reverse trip of a rebounding projectile, too.
+        if p.moving[x] {
+            pad := vec3(p.padding + 0.00002)
+            d := linear(b) * dt
+            r = Aabb{r.min - fmax(d, vec3(0)) - pad, r.max - fmin(d, vec3(0)) + pad}
+        }
+        p.regions[i] = r
+        s.index.boxes[i] = r
+    }
+    rebuild_colliders(s, n)
+    if a.tree.overflow { return false }
+    for j in joints { if j.kind != JointOff { link_motion(a, j.a, j.b) } }
+    count := 0
+    pairs := mixed_pairs(s, n)
+    loop {
+        i, j, ok := pairs.next_pair()
+        if !ok { break }
+        x := owner(s, n, i)
+        y := owner(s, n, j)
+        if x == y || (!p.moving[x] && !p.moving[y]) || !can_collide(surface(s, n, i), surface(s, n, j)) { continue }
+        link_motion(a, x, y)
+        a.edges[count] = ContactEdge{i: i, j: j, next: if p.moving[x] { x } else { y }}
+        count += 1
+    }
+    for k in 0..count {
+        id := count - 1 - k
+        e := &a.edges[id]
+        root := island_root(a, e.next)
+        e.next = a.heads[root]
+        a.heads[root] = id
+        if len(s.touches) > 0 && (surface(s, n, e.i).trigger || surface(s, n, e.j).trigger) { p.fast[root] = true }
+    }
+    for i in 0..n + len(s.children) {
+        if surface(s, n, i).disabled { continue }
+        x := owner(s, n, i)
+        if !p.moving[x] { continue }
+        root := island_root(a, x)
+        p.shape_next[i] = p.shape_head[root]
+        p.shape_head[root] = i
+        if fast_collider(s, n, i, part(balls, boxes, x), dt) { p.fast[root] = true }
+    }
+    for i in 0..n {
+        if !p.moving[i] { continue }
+        b := part(balls, boxes, i)
+        p.saved[i] = MotionState{*b.center, *b.rotation, *b.velocity, *b.spin, *b.sleeping, *b.quiet}
+        root := island_root(a, i)
+        a.order[root] += 1
+        p.body_next[i] = p.body_head[root]
+        p.body_head[root] = i
+    }
+    previous := s.touch_count
+    for i in 0..previous { p.contacts[i] = s.touches[i] }
+    p.active = true
+    p.escaped = false
+    impacts := 0
+    missed: f32
+    for root in 0..n {
+        if p.body_head[root] < 0 { continue }
+        p.current = root
+        s.stats.motion_islands += 1
+        if a.heads[root] < 0 || !p.fast[root] {
+            advance_parts(s, balls, boxes, dt)
+            continue
+        }
+        p.members = a.order[root]
+        s.stats.motion_bodies += p.members
+        advance_mixed(s, balls, boxes, dt)
+        impacts += s.impacts
+        p.impacted[root] = s.impacts > 0 || s.unspent_time > 0
+        // Only the troubled island gets another two short intervals.
+        left := s.unspent_time
+        if left > 0 && !p.escaped {
+            s.stats.motion_retries += 1
+            half := left * 0.5
+            for retry in 0..2 {
+                advance_mixed(s, balls, boxes, half)
+                impacts += s.impacts
+                left = s.unspent_time
+                if left > 0 || p.escaped { left += f32(1 - retry) * half; break }
+            }
+        }
+        if left > 0 { s.stats.stalled_islands += 1; missed = fmax(missed, left) }
+        // Include positional corrections made by the final impact.
+        fill_bounds(s, balls, boxes, 0, 0)
+        if p.escaped { break }
+    }
+    p.active = false
+    if !p.escaped {
+        s.impacts = impacts
+        s.unspent_time = missed
+        return true
+    }
+    for i in 0..n {
+        if !p.moving[i] { continue }
+        b := part(balls, boxes, i)
+        old := p.saved[i]
+        *b.center = old.center; *b.velocity = old.velocity; *b.spin = old.spin
+        *b.rotation = old.rotation; *b.sleeping = old.sleeping; *b.quiet = old.quiet
+    }
+    s.touch_count = previous
+    for i in 0..previous { s.touches[i] = p.contacts[i] }
+    start_events(s)
+    return false
+}
+
 struct PhysicsAcceleration {
     tree: AabbTree, omit: []bool, roots: []i64, heads: []i64, order: []i64, edges: []ContactEdge, events: []CollisionEvent
+    geometry: []PatchGeometry, overflow_ids: []i64, graph_pass: i64, edge_count: i64, motion: *MotionPlan
     context: *void, dispatch: fn(*void, *PhysicsBatch, i64)
 }
 struct PhysicsBatch { world: PhysicsWorld, pass: i64 }
@@ -2784,20 +2986,56 @@ fn accelerate(s: *BoxSolver, capacity: i64, padding: f32) {
     a := new[PhysicsAcceleration]()
     a.tree = aabb_tree(n + len(s.children), capacity, padding)
     a.omit = alloc[bool](n + len(s.children))
+    a.overflow_ids = alloc[i64](n + len(s.children))
     a.roots = alloc[i64](n)
     a.heads = alloc[i64](n)
     a.order = alloc[i64](n)
     a.edges = alloc[ContactEdge](capacity)
+    a.geometry = alloc[PatchGeometry](capacity)
     if len(s.touches) > 0 { a.events = alloc[CollisionEvent](capacity) }
     s.acceleration = a
 }
 
-priv struct MixedPairs { sweep: BoxPairs, tree: TreePairs }
+priv struct MixedPairs { sweep: BoxPairs, tree: TreePairs, active: *BoxSolver, edge: i64, hits: []i64, left: i64, cursor: i64 }
 priv fn mixed_pairs(s: *BoxSolver, n: i64) -> MixedPairs {
     if s.acceleration == nil { return MixedPairs{sweep: s.index.box_pairs()} }
-    return MixedPairs{tree: TreePairs{tree: &s.acceleration.tree, boxes: s.index.boxes[..n + len(s.children)], right: 1}}
+    plan := moving_plan(s)
+    if plan != nil { return MixedPairs{active: s, edge: s.acceleration.heads[plan.current]} }
+    result := MixedPairs{tree: TreePairs{tree: &s.acceleration.tree, boxes: s.index.boxes[..n + len(s.children)], right: 1}}
+    if s.acceleration.tree.overflow { result.active = s; result.left = -1 }
+    return result
 }
 priv fn next_pair(p: *MixedPairs) -> (i64, i64, bool) {
+    // Exhausting the persistent cache need not turn a sparse scene into
+    // an all-pairs scan. Query one row at a time in canonical ID order.
+    if p.active != nil && p.tree.tree != nil {
+        t := p.tree.tree
+        boxes := p.tree.boxes
+        loop {
+            while p.cursor < len(p.hits) {
+                j := p.hits[p.cursor]
+                p.cursor += 1
+                if j > p.left && intersects(boxes[p.left], boxes[j]) { return (p.left, j, true) }
+            }
+            p.left += 1
+            if p.left + 1 >= len(boxes) { return (0, 0, false) }
+            if t.omitted[p.left] { continue }
+            buf := p.active.acceleration.overflow_ids
+            count := t.query(boxes[p.left], buf)
+            p.hits = buf[..count]
+            sort(p.hits)
+            p.cursor = 0
+        }
+    }
+    if p.active != nil {
+        s := p.active
+        while p.edge >= 0 {
+            e := s.acceleration.edges[p.edge]
+            p.edge = e.next
+            if intersects(s.index.boxes[e.i], s.index.boxes[e.j]) { return (e.i, e.j, true) }
+        }
+        return (0, 0, false)
+    }
     if p.tree.tree == nil { return p.sweep.next_pair() }
     return p.tree.next_pair()
 }
@@ -2820,7 +3058,20 @@ priv fn solve_contact(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, i: i64
         if x == y || f.trigger || g.trigger || !can_collide(f, g) || a.mass_inv + b.mass_inv == 0 { return }
     }
     if dormant(a) && dormant(b) && pass > 0 { return }
-    m := collider_patch(s, n, i, j, a, b, 0.00001)
+    m: BoxManifold
+    if edge == nil { m = collider_patch(s, n, i, j, a, b, 0.00001) }
+    else {
+        // The shape layout is fixed within a step. Reuse the contact points
+        // only while neither solver corrections nor joints moved a body.
+        g := &s.acceleration.geometry[slot_id]
+        if edge.cached && g.center_a == *a.center && g.center_b == *b.center && g.rot_a == *a.rotation && g.rot_b == *b.rotation {
+            m = g.patch
+        } else {
+            m = collider_patch(s, n, i, j, a, b, 0.00001)
+            *g = PatchGeometry{*a.center, *b.center, *a.rotation, *b.rotation, m}
+            edge.cached = true
+        }
+    }
     if m.count == 0 { return }
     event: *CollisionEvent
     if edge == nil {
@@ -2846,7 +3097,10 @@ fn solve_physics_range(batch: *PhysicsBatch, start: i64, end: i64) {
         while id >= 0 {
             edge := &a.edges[id]
             next := edge.next
-            solve_contact(w.solver, w.balls, w.boxes, edge.i, edge.j, batch.pass, edge, id)
+            edge.hit = false
+            if intersects(w.solver.index.boxes[edge.i], w.solver.index.boxes[edge.j]) {
+                solve_contact(w.solver, w.balls, w.boxes, edge.i, edge.j, batch.pass, edge, id)
+            }
             id = next
         }
     }
@@ -2855,44 +3109,51 @@ fn solve_physics_range(batch: *PhysicsBatch, start: i64, end: i64) {
 priv fn solve_islands(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, pass: i64) {
     a := s.acceleration
     n := len(balls) + len(boxes)
-    for i in 0..n { a.roots[i] = i; a.heads[i] = -1 }
-    count := 0
-    pairs := mixed_pairs(s, n)
-    loop {
-        i, j, ok := pairs.next_pair()
-        if !ok { break }
-        f := surface(s, n, i)
-        g := surface(s, n, j)
-        if f.trigger || g.trigger || !can_collide(f, g) { continue }
-        x := owner(s, n, i)
-        y := owner(s, n, j)
-        if x == y { continue }
-        u := part(balls, boxes, x)
-        v := part(balls, boxes, y)
-        if u.mass_inv + v.mass_inv == 0 { continue }
-        // Shared static and kinematic scenery is read-only during a solve.
-        if u.mass_inv > 0 && v.mass_inv > 0 {
-            left := island_root(a, x)
-            right := island_root(a, y)
-            a.roots[right] = left
+    if pass == 0 || a.tree.moved != 0 || a.graph_pass != pass - 1 {
+        for i in 0..n { a.roots[i] = i; a.heads[i] = -1 }
+        count := 0
+        // Link the padded candidates once. A corrected pair can start touching
+        // without a refit, so test actual bounds on every worker pass.
+        for key in a.tree.keys[..a.tree.pairs] {
+            i := i64(key >> 32)
+            j := i64(u32(key))
+            f := surface(s, n, i)
+            g := surface(s, n, j)
+            if f.trigger || g.trigger || !can_collide(f, g) { continue }
+            x := owner(s, n, i)
+            y := owner(s, n, j)
+            if x == y { continue }
+            u := part(balls, boxes, x)
+            v := part(balls, boxes, y)
+            if u.mass_inv + v.mass_inv == 0 { continue }
+            // Shared static and kinematic scenery is read-only during a solve.
+            if u.mass_inv > 0 && v.mass_inv > 0 {
+                left := island_root(a, x)
+                right := island_root(a, y)
+                a.roots[right] = left
+            }
+            a.edges[count] = ContactEdge{i: i, j: j, next: if u.mass_inv > 0 { x } else { y }}
+            count += 1
         }
-        a.edges[count] = ContactEdge{i: i, j: j, next: if u.mass_inv > 0 { x } else { y }}
-        count += 1
-    }
-    islands := 0
-    for k in 0..count {
-        id := count - 1 - k
-        e := &a.edges[id]
-        root := island_root(a, e.next)
-        e.next = a.heads[root]
-        a.heads[root] = id
-    }
-    for i in 0..n {
-        if a.heads[i] < 0 { continue }
-        a.order[islands] = a.heads[i]
-        islands += 1
-    }
-    s.stats.islands = islands
+        islands := 0
+        for k in 0..count {
+            id := count - 1 - k
+            e := &a.edges[id]
+            root := island_root(a, e.next)
+            e.next = a.heads[root]
+            a.heads[root] = id
+        }
+        for i in 0..n {
+            if a.heads[i] < 0 { continue }
+            a.order[islands] = a.heads[i]
+            islands += 1
+        }
+        s.stats.islands = islands
+        a.edge_count = count
+    } else { s.stats.graph_reuses += 1 }
+    a.graph_pass = pass
+    islands := s.stats.islands
+    count := a.edge_count
     batch := PhysicsBatch{physics_world(s, balls, boxes), pass}
     if a.context != nil && islands > 1 {
         s.stats.dispatches += 1

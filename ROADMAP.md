@@ -21,6 +21,10 @@ to the documentation or a runnable example.
 
 ## Completed milestones
 
+- [x] [Independent motion islands](docs/std/physics.md#independent-motion-islands),
+  contact graph reuse and a [large-world impact benchmark](examples/physics_scale.marv).
+  Impact Hall uses local sweep clocks in the warehouse and on the multiplayer host.
+
 - [x] [Bounded adaptive physics steps](docs/std/physics.md#adaptive-steps)
   and [seeded stress tests with failure playback](examples/playground/#physics-trials).
 

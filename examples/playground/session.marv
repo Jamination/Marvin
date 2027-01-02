@@ -87,6 +87,8 @@ fn make_room(m: *MatchRoom) {
     m.local = -1
     m.predicted = prediction[Move](NetPose{}, 128)
     if m.server {
+        h.solver.accelerate(1024, 0.06)
+        h.solver.isolate_motion(0.08)
         m.local = 0; m.activate(0)
         m.saved = alloc[PhysicsSnapshot](16)
         for i in 0..len(m.saved) { m.saved[i] = physics_snapshot(h.world(), h.joints) }

@@ -133,13 +133,13 @@ fn inspect(v: *View, h: *Hall, t: *Timeline, d: *PhysicsDebug, mode: i64, paused
         }
     }
     if h.crates > 0 {
-        v.rect(20, 263, 184, 133, DARK)
+        v.rect(20, 263, 184, 172, DARK)
         stats := h.solver.stats
-        labels := [5]str{"CRATES", "LANES", "ISLANDS", "CANDIDATES", "FALLBACKS"}
-        values := [5]i64{h.crates, h.lanes, stats.islands, stats.candidates, stats.fallbacks}
+        labels := [8]str{"CRATES", "LANES", "CONTACT GROUPS", "CANDIDATES", "FALLBACKS", "CCD BODIES", "LOCAL RETRIES", "GRAPH REUSE"}
+        values := [8]i64{h.crates, h.lanes, stats.islands, stats.candidates, stats.fallbacks + stats.motion_fallbacks, stats.motion_bodies, stats.motion_retries, stats.graph_reuses}
         for i, value in values {
-            v.label(33, 279 + i * 24, labels[i], 1, if i == 4 && value > 0 { PINK } else { ICE })
-            v.number(180, 275 + i * 24, value)
+            v.label(33, 279 + i * 20, labels[i], 1, if i == 4 && value > 0 { PINK } else { ICE })
+            v.number(180, 275 + i * 20, value)
         }
     }
     v.rect(20, 443, 920, 80, DARK)

@@ -1,5 +1,11 @@
 use std.physics_jobs
 fn main() {
+    for arg in args() {
+        if arg == "--impacts" {
+            for n in [3]i64{1000, 5000, 10000} { impact_budget(n, false); impact_budget(n, true) }
+            return
+        }
+    }
     lanes := 4
     tree := true
     height := 1
@@ -40,4 +46,45 @@ fn main() {
         print(n, "active boxes p50 p95 ns", stats.p50_ns, stats.p95_ns, "last solve", s.profile.solve_ns)
         release(m)
     }
+}
+
+// One confined projectile, two fixed walls and many independently moving
+// boxes. Compare the same solver with and without local sweep clocks.
+fn impact_budget(n: i64, isolated: bool) {
+    block := mark()
+    defer { release(block) }
+    boxes := alloc[BoxBody](n + 2)
+    for i in 0..2 {
+        boxes[i] = BoxBody{shape: Obb{center: vec3(if i == 0 { -1.5 } else { 1.5 }, 0, 0), half: vec3(0.5, 1, 1)}}
+    }
+    for i in 0..n {
+        start := vec3(f32(i % 100) * 2, 0, 4 + f32(i / 100) * 2)
+        boxes[i + 2] = BoxBody{shape: Obb{center: start, half: vec3(0.5)}, inverse_mass: 1, velocity: vec3(0, 0, 1)}
+    }
+    balls := []BallBody{BallBody{shape: Sphere{vec3(0), 0.5}, velocity: vec3(10000, 0, 0), inverse_mass: 1}}
+    s := box_solver(n + 3, 0, 0, 16)
+    s.restitution = 1
+    s.accelerate(n * 2 + 20, 0.08)
+    if isolated { s.isolate_motion(0.1) }
+    s.profiling = true
+    budget := frame_budget(10000000, 24)
+    when MEMORY_COUNTING { start := memory_stats() }
+    for i in 0..28 {
+        s.step_mixed(balls, boxes, 0.01)
+        if i >= 4 { budget.record_ns(s.profile.total_ns) }
+        assert s.unspent_time == 0 && s.impacts == 100 && !s.event_overflow
+        assert abs(balls[0].shape.center.x) < 0.501
+        if isolated {
+            assert s.stats.motion_bodies == 1 && s.stats.motion_islands == n + 1
+            assert s.stats.motion_fallbacks == 0 && s.stats.motion_retries == 1
+        }
+    }
+    when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 && work.copies == 0 }
+    for i, b in boxes[2..] {
+        expected := 4 + f32(i / 100) * 2 + 0.28
+        // Repeated additions of tiny time slices lose precision far from the origin.
+        assert abs(b.shape.center.z - expected) < if isolated { 0.001 } else { 0.025 }
+    }
+    stats := budget.frame_stats()
+    print(n, if isolated { "isolated" } else { "shared" }, "100 impacts p50 p95 ns", stats.p50_ns, stats.p95_ns)
 }

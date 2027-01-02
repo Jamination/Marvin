@@ -350,7 +350,15 @@ struct IslandReplay {
 }
 fn island_replay(w: PhysicsWorld, joints: []Joint) -> IslandReplay {
     s := w.solver
-    return IslandReplay{solver: box_solver(len(s.filters), len(s.last_joints), len(s.children), len(s.touches)), balls: alloc[BallBody](len(w.balls)), boxes: alloc[BoxBody](len(w.boxes)), joints: alloc[Joint](len(joints)), selected: alloc[bool](len(w.balls) + len(w.boxes))}
+    // Reproduce the source world's pair order and motion policy. Scratch
+    // owns its storage and never borrows the live worker attachment.
+    solver := box_solver(len(s.filters), len(s.last_joints), len(s.children), len(s.touches))
+    if s.acceleration != nil {
+        a := s.acceleration
+        solver.accelerate(len(a.tree.keys), a.tree.padding)
+        if a.motion != nil { solver.isolate_motion(a.motion.padding) }
+    }
+    return IslandReplay{solver: solver, balls: alloc[BallBody](len(w.balls)), boxes: alloc[BoxBody](len(w.boxes)), joints: alloc[Joint](len(joints)), selected: alloc[bool](len(w.balls) + len(w.boxes))}
 }
 fn replay_world(r: *IslandReplay) -> PhysicsWorld { return physics_world(&r.solver, r.balls, r.boxes) }
 priv fn dynamic_id(r: *IslandReplay, id: i64) -> bool {

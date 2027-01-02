@@ -122,6 +122,10 @@ it holds the nearest endpoint and returns false. Empty history writes nothing.
   merges only the selected bodies and associated joints. The next live solver
   step updates contact caches. Keep array layout and joint topology stable.
 
+The replay solver inherits the source tree capacity, padding and motion
+isolation settings at construction. It owns its scratch storage and runs
+without the live worker pool.
+
 Selective replay copies a full snapshot and steps a filtered world. It cannot
 discover interactions with omitted moving bodies. Fall back to a live correction
 for external forces, new contacts or ownership changes you cannot reconstruct.

@@ -1,0 +1,114 @@
+use std.physics
+
+fn lane(speed: f32) {
+    balls := []BallBody{
+        BallBody{shape: Sphere{vec3(0), 0.5}, velocity: vec3(speed, 0, 0), inverse_mass: 1},
+        BallBody{shape: Sphere{vec3(0, 0, 6), 0.5}, velocity: vec3(0, 2, 0), inverse_mass: 1}}
+    // Both lanes share static walls without sharing a clock.
+    walls := []BoxBody{
+        BoxBody{shape: Obb{center: vec3(-1.5, 0, 0), half: vec3(0.5, 10, 10)}},
+        BoxBody{shape: Obb{center: vec3(1.5, 0, 0), half: vec3(0.5, 10, 10)}}}
+    s := box_solver(4, 0, 0, 8)
+    s.restitution = 1
+    s.accelerate(12, 0.05)
+    s.isolate_motion(0.01)
+    when MEMORY_COUNTING { start := memory_stats() }
+    s.step_mixed(balls, walls, 0.01)
+    assert s.stats.motion_islands == 2 && s.stats.motion_bodies == 1 && s.stats.motion_fallbacks == 0
+    assert balls[1].shape.center.y == 0.02
+    assert abs(balls[0].shape.center.x) <= 0.501 && s.stats.motion_retries == 1
+    if speed == 10000 { assert s.unspent_time == 0 && s.impacts == 100 && s.stats.stalled_islands == 0 }
+    else { assert s.unspent_time > 0 && s.stats.stalled_islands == 1 }
+    assert s.event_count > 0 && !s.event_overflow
+    when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 && work.copies == 0 }
+}
+
+// A stationary second ball is launched outside its initial envelope.
+// The fallback must undo speculative impacts and trigger events exactly.
+fn transfer_check(capacity: i64) {
+    source := []BallBody{
+        BallBody{shape: Sphere{vec3(-2, 0, 0), 0.25}, velocity: vec3(500, 0, 0), inverse_mass: 1},
+        BallBody{shape: Sphere{vec3(0), 0.25}, inverse_mass: 1}}
+    boxes := []BoxBody{BoxBody{shape: Obb{center: vec3(2, 0, 0), half: vec3(0.05, 1, 1)}}}
+    a := box_solver(3, 0, 1, 12)
+    a.restitution = 1
+    a.children[0] = Collider{body: 2, radius: 0.05, shape: Obb{center: vec3(-3, 0, 0)}, filter: CollisionFilter{trigger: true}}
+    a.accelerate(capacity, 0.05)
+    a.isolate_motion(0.02)
+    b := box_solver(3, 0, 1, 12)
+    b.restitution = 1
+    b.children[0] = a.children[0]
+    b.accelerate(32, 0.05)
+    twin := alloc[BallBody](2)
+    copy(twin, source)
+    a.step_mixed(source, boxes, 0.01)
+    b.step_mixed(twin, boxes, 0.01)
+    assert a.stats.motion_fallbacks == 1 && a.event_count == b.event_count && a.impacts == b.impacts && a.impacts >= 2
+    assert (a.stats.fallbacks > 0) == (capacity == 1)
+    assert source[0] == twin[0] && source[1] == twin[1]
+    for i in 0..a.event_count { assert a.events[i] == b.events[i] }
+}
+
+fn linked() {
+    boxes := alloc[BoxBody](4)
+    for i in 0..4 { boxes[i] = BoxBody{shape: Obb{center: vec3(0, 0, f32(i) * 4), half: vec3(0.25)}, inverse_mass: 1} }
+    s := box_solver(4, 1, 2, 8)
+    s.accelerate(16, 0.1)
+    s.isolate_motion(0.5)
+    boxes[0].velocity.x = 20
+    s.filters[0].disabled = true
+    s.children[0] = Collider{body: 0, radius: 0.2}
+    s.children[1] = Collider{body: 2, radius: 0.3, shape: Obb{center: vec3(0, 0, 4)}, filter: CollisionFilter{trigger: true}}
+    j := []Joint{Joint{kind: DistanceJoint, a: 0, b: 1, distance: 4}}
+    s.step_mixed([]BallBody{}, boxes, j, 0.01)
+    assert s.stats.motion_islands == 2 && s.stats.motion_bodies == 2 && s.stats.motion_fallbacks == 0
+    assert s.event_count > 0 && s.events[0].trigger
+    assert s.stats.graph_reuses > 0
+}
+
+fn main() {
+    lane(10000)
+    lane(100000)
+    transfer_check(32)
+    transfer_check(1)
+    linked()
+    support_check()
+    changing_pairs()
+    print("motion ok")
+}
+// An unrelated ricochet must not invalidate the supporting contact.
+fn support_check() {
+    balls := []BallBody{BallBody{shape: Sphere{vec3(-2, 5, 0), 0.2}, inverse_mass: 1}}
+    boxes := []BoxBody{
+        BoxBody{shape: Obb{center: vec3(0, -0.5, 0), half: vec3(10, 0.5, 10)}},
+        BoxBody{shape: Obb{center: vec3(0, 0.5, 0), half: vec3(0.5)}, inverse_mass: 1},
+        BoxBody{shape: Obb{center: vec3(0, 5, 0), half: vec3(0.1, 1, 1)}}}
+    s := box_solver(4, 0)
+    s.gravity.y = -10
+    s.sleep_delay = 0
+    s.accelerate(12, 0.03)
+    s.isolate_motion(0.1)
+    for _i in 0..4 { s.step_mixed(balls, boxes, 0.01) }
+    balls[0].velocity.x = 300
+    s.step_mixed(balls, boxes, 0.01)
+    assert s.impacts > 0 && s.stats.motion_fallbacks == 0 && s.warm_contacts > 0
+    assert abs(boxes[1].shape.center.y - 0.5) < 0.0001
+}
+
+// Pushing the middle box out of the left wall brings it into a new
+// contact without a tree reinsertion. Changing the filter next tick
+// must invalidate the graph even when all boxes stay in padded bounds.
+fn changing_pairs() {
+    boxes := []BoxBody{
+        BoxBody{shape: Obb{center: vec3(-0.94, 0, 0), half: vec3(0.5)}},
+        BoxBody{shape: Obb{half: vec3(0.5)}, inverse_mass: 1},
+        BoxBody{shape: Obb{center: vec3(1.04, 0, 0), half: vec3(0.5)}, inverse_mass: 1}}
+    s := box_solver(3, 0)
+    s.accelerate(8, 0.15)
+    s.step_boxes(boxes, 0.01)
+    assert s.stats.graph_reuses == s.iterations - 1 && boxes[2].shape.center.x > 1.05
+    boxes[1].shape.center = vec3(0)
+    s.filters[0].ignore = 1
+    s.step_boxes(boxes, 0.01)
+    assert boxes[1].shape.center == vec3(0)
+}

@@ -222,10 +222,16 @@ keys to inspect a collision. **R** returns to the original hall.
 
 The warehouse uses the [accelerated solver](../../docs/std/physics.md#scaling-mixed-worlds).
 **F3** shows the number of crates, available worker lanes, contact islands,
-cached candidates and capacity fallbacks. The recorded blast can be
+cached candidates and fallbacks. **CCD bodies** counts bodies in groups
+that needed continuous collision detection. **Local retries** counts groups
+given extra time to complete their sweeps. **Graph reuse** counts contact
+passes that reused the same nearby pairs. The recorded blast can be
 replayed with a different worker count. The example test checks the
 resulting bodies and collision events against a serial replay.
 
+Both the warehouse and multiplayer host use
+[independent motion islands](../../docs/std/physics.md#independent-motion-islands).
+A fast projectile can bounce repeatedly while distant crates advance once.
 The dynamic AABB tree tracks moving crates. The player capsule pushes them
 directly and uses upward contacts for jumping. Only the static room needs
 a triangle mesh. The renderer skips crates outside the view and draws the

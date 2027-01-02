@@ -126,7 +126,9 @@ fn warehouse(h: *Hall, count: i64) {
     h.finish_room(&v)
     // Keep all six world passes, with fewer local iterations per contact face.
     h.solver.patch_iterations = 4
-    h.solver.accelerate(count * 20, 0.08)
+    // Keep padded columns separate across the 0.14 unit aisle.
+    h.solver.accelerate(count * 20, 0.05)
+    h.solver.isolate_motion(0.06)
 }
 
 fn blast(h: *Hall) {

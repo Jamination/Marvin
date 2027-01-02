@@ -101,7 +101,10 @@ fn rollback_check() {
     joints := []Joint{Joint{kind: DistanceJoint, a: 0, b: 1, distance: 1}}
     s := box_solver(4, 1, 0, 16)
     w := physics_world(&s, []BallBody{}, boxes)
+    s.accelerate(16, 0.04)
+    s.isolate_motion(0.1)
     replay := island_replay(w, joints)
+    assert replay.solver.acceleration != nil && replay.solver.acceleration != s.acceleration && replay.solver.acceleration.motion != nil
     snap := physics_snapshot(w, joints)
     s.step_boxes(boxes, joints, 0.01)
     assert snap.capture(w, joints)
