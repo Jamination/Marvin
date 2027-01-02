@@ -2,6 +2,7 @@
 use "session.marv"
 
 fn main() {
+    car_and_mannequin()
     s := new[MatchRoom]()
     c := new[MatchRoom]()
     a := new[MatchRoom]()
@@ -89,4 +90,31 @@ fn main() {
     for _i in 0..45 { c.online_tick(Move{axes: vec2(0, -1)}); s.online_tick(Move{}) }
     assert c.predicted.latest - c.predicted.ack < 10
     assert s.poses[PEOPLE + 1].position.z < -6
+}
+
+// Clip the mannequin off centre and keep driving. The trapped limbs
+// used to stall the world at z=8 even as snapshots kept arriving.
+fn car_and_mannequin() {
+    block := mark()
+    defer { release(block) }
+    s := new[MatchRoom]()
+    c := new[MatchRoom]()
+    assert s.open_room(true, ipv4(127, 0, 0, 1, 0))
+    assert c.open_room(false, ipv4(127, 0, 0, 1, s.host.addr.port))
+    defer { c.close_room(); s.close_room() }
+    car := &s.hall.boxes[AUTO - BALLS]
+    down := false
+
+    for tick in 1..211 {
+        if tick == 60 {
+            car.shape.center = vec3(0.46, 0.65, -3.3)
+            car.velocity = vec3(0, 0, 5)
+        }
+        s.online_tick(Move{buttons: if tick == 55 { DRIVE } else { 0 }, axes: vec2(0, 1)})
+        c.online_tick(Move{})
+        if c.hall.recovery > 0 { down = true }
+        assert s.hall.solver.unspent_time == 0
+    }
+    assert down && c.packets > 90 && car.shape.center.z > 13
+    assert abs(c.poses[AUTO].position.z - car.shape.center.z) < 0.05
 }

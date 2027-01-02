@@ -178,9 +178,13 @@ of half its smallest half extent. Slow contacts use discrete passes.
 
 Use small fixed ticks. Separating contacts with rotating boxes are
 rechecked in increments of up to 0.1 radians, so very brief recontacts can
-still be missed. After eight consecutive hits at the same instant, the
-solver makes up to four passes over touching fast pairs before sweeping
-again. It lets the discrete solver handle residual closing speeds up to
+still be missed. After eight consecutive hits that each consume at most
+0.1% of the remaining time, the solver relaxes touching fast pairs for up
+to four passes. If a squeezed contact still blocks progress at zero time,
+the solver shortens the interval until both colliders fit their discrete
+travel limits. Other pairs still sweep for earlier impacts. This keeps a
+pinned body from repeatedly stopping unrelated motion. The discrete
+solver handles residual closing speeds up to
 0.01 units/s when closing travel fits within the 0.00001 contact margin.
 The sweep loop allows 64 plus four iterations per body across the step.
 The extra contact solves count towards `impacts`. On exhaustion or stalled progress, `unspent_time`

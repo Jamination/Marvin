@@ -1356,12 +1356,12 @@ priv fn advance_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f3
     tolerance: f32 = 0.00001
     for _event in 0..64 + 4 * n {
         if left <= 0.0 { return }
-        if stalled == 8 {
+        clustered := stalled >= 8
+        if clustered {
             solve_cluster(s, balls, boxes, left)
             // Let discrete contacts handle residual closing motion smaller
             // than the contact margin. Keep this bound for the remaining (shorter) interval.
             tolerance = fmax(0.00001, fmin(0.01, 0.00001 / left))
-            stalled = 0
         }
         any_fast := fill_bounds(s, balls, boxes, left, 0)
         if !any_fast && (!s.has_triggers || len(s.touches) == 0) { advance_parts(balls, boxes, left); return }
@@ -1394,6 +1394,16 @@ priv fn advance_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f3
                 if turn > 0.1 { recheck = fmin(recheck, 0.1 / turn) }
                 continue
             }
+            // A squeezed contact can stay closing even after relaxation.
+            // Revisit it within both colliders' discrete travel limits.
+            // Other pairs still sweep the entire path before we advance.
+            if clustered && h.hit && h.fraction == 0 {
+                while fast_collider(s, n, i, a, left * recheck) || fast_collider(s, n, j, b, left * recheck) {
+                    recheck *= 0.5
+                    if left * (1.0 - recheck) >= left { s.unspent_time = left; return }
+                }
+                continue
+            }
             earliest = h
             first = i
             second = j
@@ -1403,9 +1413,14 @@ priv fn advance_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f3
             advance_parts(balls, boxes, left * recheck)
             stalled = 0
             left *= 1.0 - recheck
+            if clustered { solve_cluster(s, balls, boxes, left) }
             continue
         }
-        if earliest.fraction == 0 { stalled += 1 } else { stalled = 0 }
+        // An earlier sweep can interrupt the short interval. Stay in
+        // cluster mode until we actually reach a recheck.
+        if !clustered {
+            if earliest.fraction <= 0.001 { stalled += 1 } else { stalled = 0 }
+        }
         advance_parts(balls, boxes, left * earliest.fraction)
         left *= 1.0 - earliest.fraction
         if first < 0 { return }
