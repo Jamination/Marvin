@@ -6,6 +6,8 @@ Run from the Marvin repository root on Linux or Windows with a graphical desktop
 ./build/marvin run examples/playground/main.marv
 ```
 
+Press **F6** for [four-player network play](#network-play). See the [test report](../../docs/PHYSICS_NET_REPORT.md) for measurements.
+
 ![Holding and turning the teal practice crate](grab.png)
 
 Click to capture the mouse if paused. Throw straight ahead to break the middle
@@ -41,6 +43,61 @@ approach speed in metres per second and normal impulse in newton-seconds.
 A short flash marks the contact. Close hits within 20 ticks favour the
 stronger impulse. All balls have the same mass, radius and starting speed
 in the comparison. The coefficients are illustrative game settings.
+
+## Network play
+
+Press **F6** from solo play to open the network screen. Choose **Host**
+or press **H**. Up to three other players can join. In another copy of
+Impact Hall, press **F6**, then **J**, type the host's IPv4 address and
+press **Enter**. For two windows on one computer just press **F6**, then
+**Enter** in the second window. The default is `127.0.0.1`. Click a window
+to resume after switching focus.
+
+![Impact Hall host and join menu](online.png)
+
+The host listens on UDP port 29760 on all IPv4 interfaces. Use a trusted
+local network and allow inbound UDP on that port if needed. Direct addresses
+can include a port. There is no account service, encryption, relay, NAT
+traversal or host migration. Everyone needs the same game build. Closing the
+host ends the room. Solo play stays in memory while you are online.
+
+![Two players in the shared physics arena](arena.png)
+
+- **WASD**, mouse and **Space** move, aim and jump. The coloured squares
+  show occupied player slots.
+- **Left click** fires a ball. Aim at the articulated mannequin to knock it
+  down and watch it recover. **Right click** grabs or drops a prop. Left
+  click throws a held object.
+- **E** fires a pulse. Aim at a crate stack to try a historical hit and
+  watch the rewind counter. A busy stack may receive a live impulse instead.
+- **V** takes or releases the shared car from anywhere. The driver operates
+  it remotely. **WASD** drives, **Space** brakes and **Backspace** resets
+  the car. Other players can take control after release or disconnect.
+- **F3** toggles statistics. Ping is transport RTT. TX and RX count
+  transport bytes per simulation second. Error is the latest local position
+  correction in millimetres. Replayed counts pending commands reapplied on
+  reconciliation. Rewinds counts successful crate replays on the host.
+  Dropped counts locally discarded application messages and send failures.
+- **F7** cycles added outbound delay from 0 to 200 ms in 50 ms steps.
+  **F8** cycles outbound loss from 0 to 20% in 5% steps. These affect game
+  messages, including input and snapshot acknowledgements. They leave
+  transport pings and the connection handshake alone. Set both windows to
+  50 ms for roughly 100 ms added round trip.
+- **Tab** releases the mouse while the game continues. Click to resume.
+  **F11** toggles fullscreen. **F6** or **Escape** leaves the room, then
+  closes the network menu on a second press.
+
+For scripts, start the executable with `--online`, `--host` or
+`--join 127.0.0.1`. Run the four-player test without a display from the
+repository root with `./build/marvin run examples/playground/network_test.marv`.
+
+The host steps physics at 120 Hz, processes inputs at 60 Hz and sends
+per-player snapshots at 30 Hz. Clients predict walking and jumping, then
+replay unacknowledged input after each correction. Other bodies, including
+the car, interpolate about four game ticks behind the latest snapshot.
+The host limits historical pulse queries to about 200 ms. Only isolated
+crate groups are resimulated. The other solo rooms remain single-player.
+See [std.physics_net](../../docs/std/physics_net.md) for the reusable pieces.
 
 ## Ragdoll lab
 

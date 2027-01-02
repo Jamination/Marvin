@@ -3,6 +3,7 @@
 `use std.physics` for experimental 3D rigid-body solvers and
 kinematic capsule movement on static meshes and moving platforms. The game owns the arrays and decides when to step them.
 For collision tests alone see [std.geometry](geometry.md).
+For replication, prediction and historical hit tests see [std.physics_net](physics_net.md).
 
 Try [Impact Hall](../../examples/playground/) to walk, ride a lift, push a hinged door and break hanging targets.
 

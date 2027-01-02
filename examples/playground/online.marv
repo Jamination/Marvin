@@ -1,0 +1,316 @@
+use "session.marv"
+use "draw.marv"
+use std.window
+
+fn network_menu(v: *View, address: str, status: str, editing: bool) {
+    v.rect(0, 0, W, H, 0x0e1e2c)
+    for k in 0..30 { v.rect(32 * k, 0, 1, H, 0x172c3c) }
+    for k in 0..17 { v.rect(0, 32 * k, W, 1, 0x172c3c) }
+    v.rect(52, 52, 8, 64, ORANGE)
+    v.label(78, 54, "IMPACT HALL", 5, WHITE)
+    v.label(78, 102, "NETWORK PLAY   /   SHARED TEST FLOOR", 2, ICE)
+    v.label(688, 65, "01 - 04 PLAYERS", 2, GOLD)
+    v.label(688, 94, "UDP   /   29760", 2, ICE)
+    v.rect(52, 161, 410, 241, 0x203b4c)
+    v.rect(478, 161, 430, 241, 0x203b4c)
+    v.label(76, 188, "CREATE ROOM", 3, WHITE)
+    v.label(76, 238, "HOST A SHARED ARENA", 2, ICE)
+    v.label(76, 266, "ON YOUR LOCAL NETWORK", 2, ICE)
+    v.label(502, 188, "JOIN ROOM", 3, WHITE)
+    v.label(502, 234, "HOST IPV4 ADDRESS", 1, ICE)
+    v.rect(502, 252, 380, 42, if editing { 0x102431 } else { DARK })
+    v.label(514, 266, address, 2, WHITE)
+    if editing { v.rect(515 + 12 * len(address), 283, 10, 2, GOLD) }
+    v.rect(76, 329, 362, 49, ORANGE)
+    v.rect(502, 329, 380, 49, 0x54deca)
+    v.label(193, 346, "H   HOST", 2, INK)
+    v.label(609, 346, "ENTER   JOIN", 2, INK)
+    v.label(54, 429, status, 2, GOLD)
+    v.label(54, 486, "F6 BACK     J EDIT ADDRESS     127.0.0.1 FOR A SECOND LOCAL WINDOW", 2, ICE)
+}
+
+fn online_state(m: *MatchRoom, dt: f32) {
+    if m.server {
+        m.view_tick = m.clock
+        for i in 0..SLOTS {
+            m.display[i] = if i < BALLS { net_pose(m.hall.balls[i]) } else { net_pose(m.hall.boxes[i - BALLS]) }
+            if i >= PEOPLE {
+                m.display[i].active = m.players[i - PEOPLE].active
+                m.display[i].rotation = quat_axis_angle(vec3(0, 1, 0), m.players[i - PEOPLE].current.yaw)
+            }
+            m.display[i].owner = m.leases[i].controller(m.clock)
+        }
+        return
+    }
+    latest := m.streams[0].tick
+    m.view_tick = max(0, min(latest, latest - 4 + m.clock - m.last_snapshot))
+    m.history.sample_poses(f64(m.view_tick), m.display)
+    m.display[PEOPLE + m.local] = m.predicted.presentation(dt, 12, 1.5)
+    h := &m.hall
+    for i, p in m.display {
+        if !p.active { continue }
+        if i < BALLS { h.balls[i].apply_pose(p) }
+        else { h.boxes[i - BALLS].apply_pose(p) }
+    }
+    car := m.display[AUTO]
+    dir := normalize(car.rotation) * vec3(0, 0, 1)
+    for k in 0..4 {
+        tire := &h.car.wheels[k]
+        tire.mount = vec3(if k % 2 == 0 { -0.82 } else { 0.82 }, 0.10, if k < 2 { 1.3 } else { -1.3 })
+        tire.extension = 0.38
+        tire.angle += dot(dir, car.velocity) * dt / 0.34
+    }
+}
+
+fn pilot_color(i: i64) -> i64 { return [4]i64{0xff9a38, 0x43e8d9, 0xbb94ff, 0xf7d94a}[i] }
+fn draw_floor(v: *View, m: *MatchRoom) {
+    h := &m.hall
+    for i in 0..W * H { v.depth[i] = 0; v.pixels[i] = rgba8(0x162c3a) }
+    for i in 0..5 { v.solid(h.boxes[i].shape, if i == 0 { 0x314d5b } else { 0x263e50 }) }
+    for x in -7..7 {
+        for z in -8..8 {
+            v.panel(vec3(f32(x * 2 + 1), 0.003, f32(z * 2 + 1)), vec3(0.987, 0, 0), vec3(0, 0, 0.987), if (x + z) % 2 == 0 { 0x496671 } else { 0x48616e })
+        }
+    }
+    for s in [2]f32{-1, 1} {
+        v.box(vec3(0, 4.3, 15.83 * s), vec3(13.9, 0.048, 0.055), 0x53dcca)
+        v.box(vec3(13.83 * s, 4.3, 0), vec3(0.055, 0.048, 15.8), 0x53dcca)
+        v.panel(vec3(6 * s, 0.01, 0), vec3(0.045, 0, 0), vec3(0, 0, 15.9), GOLD)
+        for k in -3..4 {
+            v.box(vec3(13.7 * s, 3, f32(k) * 4), vec3(0.18, 3, 0.22), DARK)
+            v.box(vec3(f32(k) * 4, 3, 15.7 * s), vec3(0.22, 3, 0.18), DARK)
+        }
+    }
+    for k in -3..4 {
+        v.box(vec3(0, 6, f32(k) * 4), vec3(14, 0.22, 0.18), DARK)
+        v.box(vec3(0, 5.76, f32(k) * 4), vec3(5, 0.02, 0.08), ICE)
+    }
+    v.panel(vec3(0, 3, 15.42), vec3(7, 0, 0), vec3(0, 1.02, 0), INK)
+    v.sign(vec3(0, 3.15, 15.35), "IMPACT   /   ONLINE", 0.1, ICE)
+    for i in 0..3 {
+        r := 2.0 - f32(i) * 0.06
+        v.disc(vec3(0, 0.01 + f32(i) * 0.001, 0), vec3(r, 0, 0), vec3(0, 0, r), [3]i64{GOLD, DARK, 0x246074}[i])
+    }
+    if m.display[RIG].active { v.mannequin(h.boxes[RIG - BALLS..STACK - BALLS]) }
+    for id in STACK..AUTO {
+        if !m.display[id].active { continue }
+        shape := h.boxes[id - BALLS].shape
+        v.crate(shape, if id < STACK + 6 { ORANGE } else { 0x1bbabe })
+        v.disc(vec3(shape.center.x, 0.018, shape.center.z), vec3(0.46, 0, 0), vec3(0, 0, 0.46), 0x293f50)
+    }
+    for i in 0..BALLS {
+        if !m.display[i].active { continue }
+        p := m.display[i].position
+        v.disc(p, v.right * 0.22, v.up * 0.22, GOLD)
+        v.disc(p - v.forward * 0.08 + v.up * 0.055, v.right * 0.11, v.up * 0.11, 0xffed99)
+    }
+    h.camera_dir = m.display[AUTO].rotation * vec3(0, 0, 1)
+    v.coupe(h)
+    for i in 0..PILOTS {
+        p := m.display[PEOPLE + i]
+        if !p.active || i == m.local { continue }
+        b := Obb{p.position, vec3(0.245, 0.33, 0.17), p.rotation}
+        v.solid(b, pilot_color(i))
+        v.trim_box(b, vec3(0, 0.54, 0), vec3(0.195, 0.185, 0.18), WHITE)
+        v.trim_box(b, vec3(0, 0.56, 0.14), vec3(0.2, 0.074, 0.065), INK)
+        v.trim_box(b, vec3(0, 0.56, 0.21), vec3(0.14, 0.016, 0.008), ICE)
+        for s in [2]f32{-1, 1} {
+            v.trim_box(b, vec3(s * 0.13, -0.59, 0), vec3(0.109, 0.27, 0.115), INK)
+            v.trim_box(b, vec3(s * 0.32, 0.11, 0.05), vec3(0.07, 0.23, 0.1), WHITE)
+        }
+        v.sign(p.position + vec3(0, 1, 0), [4]str{"P1", "P2", "P3", "P4"}[i], 0.022, pilot_color(i))
+    }
+}
+
+fn online_view(v: *View, m: *MatchRoom, c: Move, dt: f32, stats: bool, paused: bool) {
+    m.online_state(dt)
+    v.warehouse = true
+    car := m.display[AUTO]
+    driving := car.owner == u16(m.local + 1)
+    if driving {
+        dir := car.rotation * vec3(0, 0, 1)
+        dir.y = 0
+        if length_sq(dir) < 0.01 { dir = vec3(0, 0, 1) }
+        dir = normalize(dir)
+        v.pos = car.position - dir * 6 + vec3(0, 2.9, 0)
+        v.pos.x = clamp(v.pos.x, -13.45, 13.45); v.pos.z = clamp(v.pos.z, -15.45, 15.45)
+        v.forward = normalize(car.position + dir * 3 - v.pos)
+        v.right = normalize(cross(vec3(0, 1, 0), v.forward))
+    } else {
+        v.pos = m.display[PEOPLE + m.local].position + vec3(0, 0.7, 0)
+        v.forward = looking(c)
+        v.right = vec3(cos(c.yaw), 0, -sin(c.yaw))
+    }
+    v.up = cross(v.forward, v.right)
+    v.draw_floor(m)
+    v.rect(16, 16, 252, 51, INK)
+    v.rect(16, 16, 5, 51, pilot_color(m.local))
+    v.label(33, 26, if m.server { "HOST" } else { "CLIENT" }, 2, WHITE)
+    v.label(33, 49, "IMPACT HALL   /   UDP 29760", 1, ICE)
+    v.label(153, 26, "P", 2, pilot_color(m.local)); v.number(166, 26, m.local + 1)
+    for k in 0..PILOTS { v.rect(197 + 14 * k, 27, 10, 11, if m.display[PEOPLE + k].active { pilot_color(k) } else { 0x395267 }) }
+    v.rect(690, 16, 254, 51, INK)
+    v.label(706, 26, if driving { "V  EXIT CAR" } else if car.owner == 0 { "V  DRIVE" } else { "DRIVER   P" }, 2, GOLD)
+    if !driving && car.owner != 0 { v.number(830, 26, i64(car.owner)) }
+    v.label(706, 49, if m.hall.recovery > 0 { "MANNEQUIN   /   DOWN" } else { "MANNEQUIN   /   ACTIVE" }, 1, ICE)
+    if stats {
+        v.rect(16, 79, 200, 180, INK)
+        names := [7]str{"PING MS", "TX BYTES/S", "RX BYTES/S", "ERROR MM", "REPLAYED", "REWINDS", "DROPPED"}
+        ping := 0
+        for peer in m.host.peers { if peer.state == RudpConnected { ping = max(ping, i64(peer.stats.rtt_ms)) } }
+        values := [7]i64{ping, m.tx_rate, m.rx_rate, i64(m.predicted.error * 1000), m.predicted.replayed, m.rewinds, m.dropped}
+        for i, x in values { v.label(30, 96 + i * 23, names[i], 1, ICE); v.number(190, 92 + i * 23, x) }
+    }
+    if !driving { v.rect(473, 269, 15, 2, WHITE); v.rect(479, 263, 2, 15, WHITE); v.rect(478, 268, 4, 4, ORANGE) }
+    v.rect(16, 466, 928, 58, INK)
+    v.label(30, 478, if driving { "WASD DRIVE     SPACE BRAKE     BACKSPACE RECOVER     V EXIT     F6 LEAVE" } else { "WASD MOVE   LMB FIRE   RMB GRAB   E PULSE   SPACE JUMP   V CAR   F6 LEAVE" }, 2, WHITE)
+    v.label(30, 505, "F3 STATS       F7 OUTBOUND DELAY  MS             F8 OUTBOUND LOSS  %", 1, ICE)
+    v.number(303, 502, m.delay * 1000 / 60); v.number(479, 502, m.loss)
+    v.label(765, 505, "TAB RELEASE MOUSE", 1, ICE)
+    if paused { v.rect(313, 244, 334, 52, INK); v.label(334, 262, "CLICK TO RESUME", 3, GOLD) }
+}
+
+fn online_input(c: *Move, input: *Input) {
+    delta := mouse_delta(input)
+    c.yaw = wrap_angle(c.yaw + delta.x * 0.0025)
+    c.pitch = clamp(c.pitch - delta.y * 0.0025, -1.48, 1.48)
+    c.axes = vec2(0)
+    if key_down(input, KEY_W) { c.axes.y += 1 }
+    if key_down(input, KEY_S) { c.axes.y -= 1 }
+    if key_down(input, KEY_A) { c.axes.x -= 1 }
+    if key_down(input, KEY_D) { c.axes.x += 1 }
+    if mouse_pressed(input, MOUSE_LEFT) { c.buttons |= FIRE }
+    if mouse_pressed(input, MOUSE_RIGHT) { c.buttons |= GRAB }
+    if key_pressed(input, KEY_E) { c.buttons |= PULSE }
+    if key_pressed(input, KEY_V) { c.buttons |= DRIVE }
+    if key_down(input, KEY_SPACE) { c.buttons |= HOP }
+    if key_pressed(input, KEY_BACKSPACE) { c.buttons |= RESCUE }
+}
+
+fn pace_online(start: i64) {
+    remaining := 16666667 - (time_ns() - start)
+    if remaining > 0 { sleep_ns(remaining) }
+}
+
+// Return true when the whole application should close.
+fn play_online(w: *Window, v: *View, m: *MatchRoom, smoke: bool) -> bool {
+    last := time_ns()
+    lag: f32 = 0
+    c := Move{pitch: -0.065}
+    stats := true
+    paused := false
+    w.set_cursor_locked(true)
+    while !w.closing {
+        now := time_ns()
+        elapsed := clamp(f32(now - last) * 0.000000001, 0.0, 0.1)
+        last = now
+        w.poll()
+        input := &w.input
+        if w.closing { return true }
+        if key_pressed(input, KEY_ESCAPE) || key_pressed(input, KEY_F6) { return false }
+        if key_pressed(input, KEY_F11) { w.set_fullscreen(!w.fullscreen) }
+        if key_pressed(input, KEY_F3) { stats = !stats }
+        if key_pressed(input, KEY_F7) { m.delay = (m.delay + 3) % 15 }
+        if key_pressed(input, KEY_F8) { m.loss = (m.loss + 5) % 25 }
+        if !smoke && !paused && (!input.focused || key_pressed(input, KEY_TAB)) { paused = true; w.set_cursor_locked(false) }
+        if paused {
+            c.axes = vec2(0); c.buttons = 0
+            if input.focused && mouse_pressed(input, MOUSE_LEFT) { paused = false; w.set_cursor_locked(true) }
+        } else if !smoke && m.local >= 0 { online_input(&c, input) }
+        lag = min(lag + elapsed, NET_DT * 4)
+        while lag >= NET_DT {
+            lag -= NET_DT
+            if smoke && !m.server {
+                c.yaw = 0.31
+                if m.clock == 50 || m.clock == 90 { c.buttons = FIRE }
+                if m.clock == 120 || m.clock == 210 { c.buttons = DRIVE }
+                c.axes.y = if m.clock > 125 && m.clock < 190 { 1.0 } else { 0.0 }
+            }
+            m.online_tick(c)
+            c.buttons = 0
+            if m.ended { return false }
+            if smoke && m.clock >= if m.server { 420 } else { 260 } {
+                print("network smoke", m.server, m.shots, m.drives, m.packets, m.tx_rate, m.rx_rate)
+                assert m.shots == 2 && (if m.server { m.drives == 1 } else { m.packets > 40 && m.predicted.ack > 180 })
+                return true
+            }
+        }
+        if m.local < 0 {
+            v.rect(0, 0, W, H, INK); v.label(287, 237, "CONNECTING", 5, ICE); v.label(332, 309, "ESC CANCEL", 2, GOLD)
+        } else { v.online_view(m, c, elapsed, stats, paused) }
+        w.present(v.image.pix, W, H)
+        pace_online(now)
+    }
+    return true
+}
+
+fn network_screen(w: *Window, v: *View, initial: i64, target: str, smoke: bool) -> bool {
+    buf: [21]u8
+    n := min(len(target), len(buf))
+    for i in 0..n { buf[i] = target[i] }
+    mode := initial
+    status := "HOST OR JOIN A TRUSTED LAN"
+    editing := false
+    w.set_cursor_locked(false)
+    w.set_text_input(true)
+    defer { w.set_text_input(false) }
+    while !w.closing {
+        start := time_ns()
+        if mode == 0 {
+            w.poll()
+            input := &w.input
+            if w.closing { return true }
+            if key_pressed(input, KEY_ESCAPE) || key_pressed(input, KEY_F6) { return false }
+            mouse := mouse_pos(input)
+            x := mouse.x * f32(W) / f32(max(1, w.width))
+            y := mouse.y * f32(H) / f32(max(1, w.height))
+            click := mouse_pressed(input, MOUSE_LEFT)
+            if key_pressed(input, KEY_J) || (click && x >= 502 && x < 882 && y >= 252 && y < 294) { editing = true; n = 0 }
+            if key_pressed(input, KEY_BACKSPACE) && n > 0 { n -= 1; editing = true }
+            for ch in text(input) {
+                if ch == 46 || ch == 58 || (ch >= 48 && ch <= 57) {
+                    if !editing { editing = true; n = 0 }
+                    if n < len(buf) { buf[n] = u8(ch); n += 1 }
+                }
+            }
+            if key_pressed(input, KEY_H) || (click && y >= 329 && y < 378 && x >= 76 && x < 438) { mode = 1 }
+            if key_pressed(input, KEY_ENTER) || (click && y >= 329 && y < 378 && x >= 502 && x < 882) { mode = 2 }
+        }
+        address: str = buf[..n]
+        if mode != 0 {
+            addr := any4(PORT)
+            if mode == 2 {
+                dest, ok := parse_addr(address)
+                if !ok || dest.v6 {
+                    if smoke { panic("bad test address") }
+                    mode = 0; status = "ENTER AN IPV4 ADDRESS"; continue
+                }
+                addr = dest
+                if addr.port == 0 { addr.port = PORT }
+            }
+            block := mark()
+            room := new[MatchRoom]()
+            ok := room.open_room(mode == 1, addr)
+            if ok {
+                if smoke { room.delay = 3; room.loss = 10 }
+                w.set_text_input(false)
+                quit := play_online(w, v, room, smoke)
+                status = if room.ended { "CONNECTION LOST OR ROOM UNAVAILABLE" } else { "DISCONNECTED" }
+                room.close_room()
+                release(block)
+                if smoke && !quit { panic("network smoke disconnected") }
+                if quit { return true }
+                w.set_cursor_locked(false); w.set_text_input(true)
+            } else {
+                release(block)
+                if smoke { panic("network bind failed") }
+                status = "SOCKET UNAVAILABLE   /   CHECK PORT 29760"
+            }
+            mode = 0
+        }
+        v.network_menu(address, status, editing)
+        w.present(v.image.pix, W, H)
+        pace_online(start)
+    }
+    return true
+}

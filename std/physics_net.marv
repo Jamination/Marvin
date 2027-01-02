@@ -1,0 +1,413 @@
+// Transport-independent physics replication. A game assigns stable array
+// slots and supplies collision geometry separately on each machine.
+use std.binary
+use std.physics
+use std.spatial
+
+struct NetPose {
+    active: bool, sleeping: bool, owner: u16
+    position: vec3, rotation: quat, velocity: vec3, spin: vec3
+}
+fn net_pose(b: BoxBody) -> NetPose {
+    return NetPose{active: true, sleeping: b.sleeping, position: b.shape.center, rotation: normalize(b.shape.rotation), velocity: b.velocity, spin: b.spin}
+}
+fn net_pose(b: BallBody) -> NetPose {
+    return NetPose{active: true, sleeping: b.sleeping, position: b.shape.center, rotation: normalize(b.rotation), velocity: b.velocity, spin: b.spin}
+}
+fn apply_pose(b: *BoxBody, p: NetPose) {
+    assert p.active
+    b.shape.center = p.position
+    b.shape.rotation = normalize(p.rotation)
+    b.velocity = p.velocity
+    b.spin = p.spin
+    b.sleeping = p.sleeping
+    b.quiet_time = 0
+}
+fn apply_pose(b: *BallBody, p: NetPose) {
+    assert p.active
+    b.shape.center = p.position
+    b.rotation = normalize(p.rotation)
+    b.velocity = p.velocity
+    b.spin = p.spin
+    b.sleeping = p.sleeping
+    b.quiet_time = 0
+}
+
+// Populate a priority mask from the game's spatial index. Zero means absent.
+fn net_interest(index: *SpatialIndex, area: Sphere, ids: []i64, priority: []u8, weight: u8) -> i64 {
+    assert len(ids) >= index.count
+    for i in 0..len(priority) { priority[i] = 0 }
+    count := index.query(area, ids)
+    for id in ids[..count] { priority[id] = weight }
+    return count
+}
+
+priv struct WirePose { flags: u8, owner: u16, p: [3]i32, q: [4]i16, v: [3]i16, w: [3]i16 }
+priv fn compact(p: NetPose) -> WirePose {
+    b: WirePose
+    if !p.active { return b }
+    b.flags = if p.sleeping { 3 } else { 1 }
+    b.owner = p.owner
+    q := normalize(p.rotation)
+    if q.w < 0 { q = quat(-vec4(q)) }
+    for i in 0..4 { b.q[i] = i16(round(vec4(q)[i] * 32767)) }
+    for i in 0..3 {
+        b.p[i] = i32(round(clamp(p.position[i], -2000000.0, 2000000.0) * 1000))
+        if !p.sleeping {
+            b.v[i] = i16(round(clamp(p.velocity[i] * 64, -32767.0, 32767.0)))
+            b.w[i] = i16(round(clamp(p.spin[i] * 64, -32767.0, 32767.0)))
+        }
+    }
+    return b
+}
+priv fn expand_pose(b: WirePose) -> NetPose {
+    if b.flags == 0 { return NetPose{} }
+    p := NetPose{active: true, sleeping: b.flags == 3, owner: b.owner}
+    for i in 0..3 {
+        p.position[i] = f32(b.p[i]) / 1000
+        p.velocity[i] = f32(b.v[i]) / 64
+        p.spin[i] = f32(b.w[i]) / 64
+    }
+    p.rotation = normalize(quat(vec4(f32(b.q[0]), f32(b.q[1]), f32(b.q[2]), f32(b.q[3]))))
+    return p
+}
+priv fn changes(a: WirePose, b: WirePose) -> u8 {
+    if a == b { return 0 }
+    if b.flags == 0 { return 32 }
+    mask: u8
+    if a.flags != b.flags || a.owner != b.owner { mask |= 1 }
+    if a.p != b.p { mask |= 2 }
+    if a.q != b.q { mask |= 4 }
+    if a.v != b.v { mask |= 8 }
+    if a.w != b.w { mask |= 16 }
+    return mask
+}
+priv fn record_bytes(mask: u8) -> i64 {
+    n := 3
+    if mask & 1 != 0 { n += 3 }
+    if mask & 2 != 0 { n += 12 }
+    if mask & 4 != 0 { n += 8 }
+    if mask & 8 != 0 { n += 6 }
+    if mask & 16 != 0 { n += 6 }
+    return n
+}
+priv fn write_change(w: *BinaryWriter, id: i64, mask: u8, b: WirePose) {
+    w.write_u16(u16(id))
+    w.write_u8(mask)
+    if mask & 1 != 0 { w.write_u8(b.flags); w.write_u16(b.owner) }
+    if mask & 2 != 0 { for x in b.p { w.write_i32(x) } }
+    if mask & 4 != 0 { for x in b.q { w.write_i16(x) } }
+    if mask & 8 != 0 { for x in b.v { w.write_i16(x) } }
+    if mask & 16 != 0 { for x in b.w { w.write_i16(x) } }
+}
+priv fn read_change(r: *BinaryReader, mask: u8, b: *WirePose) -> bool {
+    if mask == 32 { *b = WirePose{}; return true }
+    if mask == 0 || mask > 31 || record_bytes(mask) - 3 > len(r.data) - r.offset { return false }
+    if mask & 1 != 0 { b.flags, _ = r.read_u8(); b.owner, _ = r.read_u16() }
+    if b.flags != 1 && b.flags != 3 { return false }
+    if mask & 2 != 0 { for i in 0..3 { b.p[i], _ = r.read_i32() } }
+    if mask & 4 != 0 { for i in 0..4 { b.q[i], _ = r.read_i16() } }
+    if mask & 8 != 0 { for i in 0..3 { b.v[i], _ = r.read_i16() } }
+    if mask & 16 != 0 { for i in 0..3 { b.w[i], _ = r.read_i16() } }
+    norm := 0
+    for x in b.q { norm += i64(x) * i64(x) }
+    if norm < 1073500000 || norm > 1073900000 { return false }
+    for i in 0..3 {
+        if b.p[i] < -2000000000 || b.p[i] > 2000000000 { return false }
+        if b.flags == 3 && (b.v[i] != 0 || b.w[i] != 0) { return false }
+    }
+    return true
+}
+
+priv const NET_MAGIC: u32 = 0x31504e4d
+priv struct PosePage { seq: i64, tick: i64, bodies: []WirePose }
+struct PoseStream {
+    sequence: i64, tick: i64, records: i64, deferred: i64
+    pages: []PosePage, work: []WirePose, target: []WirePose
+    order: []u64, last: []i64, seen: []bool
+}
+// One stream per direction per peer. Keep enough pages for the round trip.
+fn pose_stream(slots: i64, pages: i64) -> PoseStream {
+    assert slots > 0 && slots <= 65535 && pages >= 2
+    s := PoseStream{pages: alloc[PosePage](pages), work: alloc[WirePose](slots), target: alloc[WirePose](slots), order: alloc[u64](slots), last: alloc[i64](slots), seen: alloc[bool](slots)}
+    for i in 0..pages { s.pages[i].bodies = alloc[WirePose](slots) }
+    return s
+}
+fn reset(s: *PoseStream) {
+    s.sequence = 0; s.tick = 0; s.records = 0; s.deferred = 0
+    for i in 0..len(s.pages) { s.pages[i].seq = 0 }
+    for i in 0..len(s.last) { s.last[i] = 0 }
+}
+priv fn baseline(s: *PoseStream, seq: i64) -> bool {
+    if seq == 0 {
+        for i in 0..len(s.work) { s.work[i] = WirePose{} }
+        return true
+    }
+    page := &s.pages[seq % len(s.pages)]
+    if page.seq != seq { return false }
+    copy(s.work, page.bodies)
+    return true
+}
+priv fn commit_page(s: *PoseStream, seq: i64, tick: i64, n: i64) {
+    page := &s.pages[seq % len(s.pages)]
+    old := page.bodies
+    page.bodies = s.work
+    s.work = old
+    page.seq = seq; page.tick = tick
+    s.sequence = seq; s.tick = tick; s.records = n
+}
+
+// Return bytes used. Echo the receiver's last successfully decoded sequence
+// as ack. The page saved here includes only changes that fit the byte budget.
+fn encode_poses(s: *PoseStream, tick: i64, ack: i64, poses: []NetPose, priority: []u8, out: []u8) -> i64 {
+    assert len(s.pages) > 0 && len(poses) == len(s.work) && len(priority) == len(poses)
+    if len(out) < 20 || tick <= s.tick || tick > 0xffffffff || s.sequence >= 0xffffffff { return 0 }
+    seq := s.sequence + 1
+    base := ack
+    if base <= 0 || base >= seq || seq - base >= len(s.pages) || !baseline(s, base) { base = 0; baseline(s, 0) }
+    changed := 0
+    for i, p in poses {
+        current := if priority[i] > 0 { compact(p) } else { WirePose{} }
+        if current == s.work[i] { continue }
+        s.target[i] = current
+        // Age prevents a stream of high-priority changes starving distant IDs.
+        score := seq - s.last[i] + i64(priority[i])
+        s.order[changed] = (u64(0x1ffffffff - score) << 16) | u64(i)
+        changed += 1
+    }
+    sort(s.order[..changed])
+    w := binary_writer(out, LittleEndian)
+    w.write_u32(NET_MAGIC); w.write_u32(u32(seq)); w.write_u32(u32(base)); w.write_u32(u32(tick))
+    w.write_u16(u16(len(poses))); w.write_u16(0)
+    count := 0
+    for key in s.order[..changed] {
+        id := i64(key & 65535)
+        b := s.target[id]
+        mask := changes(s.work[id], b)
+        if record_bytes(mask) > len(out) - w.offset { continue }
+        write_change(&w, id, mask, b)
+        s.work[id] = b
+        s.last[id] = seq
+        count += 1
+    }
+    header := binary_writer(out[18..], LittleEndian)
+    header.write_u16(u16(count))
+    commit_page(s, seq, tick, count)
+    s.deferred = changed - count
+    return w.offset
+}
+
+// Validate into scratch before publishing anything. Reject stale or missing
+// baselines so a lost datagram never poisons the next acknowledged state.
+fn decode_poses(s: *PoseStream, data: []u8, out: []NetPose) -> bool {
+    if len(s.pages) == 0 || len(data) < 20 || len(out) != len(s.work) { return false }
+    r := binary_reader(data, LittleEndian)
+    magic, _ := r.read_u32()
+    seq, _ := r.read_u32()
+    base, _ := r.read_u32()
+    tick, _ := r.read_u32()
+    slots, _ := r.read_u16()
+    count, _ := r.read_u16()
+    if magic != NET_MAGIC || i64(slots) != len(out) || count > slots || base >= seq || i64(seq) <= s.sequence || i64(tick) <= s.tick { return false }
+    if !baseline(s, i64(base)) { return false }
+    for i in 0..len(out) { s.seen[i] = false }
+    for _i in 0..i64(count) {
+        key, ok := r.read_u16()
+        mask, valid := r.read_u8()
+        id := i64(key)
+        if !ok || !valid || id >= len(out) || s.seen[id] || !read_change(&r, mask, &s.work[id]) { return false }
+        s.seen[id] = true
+    }
+    if r.offset != len(data) { return false }
+    for i, b in s.work { out[i] = expand_pose(b) }
+    commit_page(s, i64(seq), i64(tick), i64(count))
+    return true
+}
+
+// Fixed tick samples. Keep the tick origin integral even in long sessions.
+struct PoseHistory { ticks: []i64, frames: []NetPose, slots: i64, head: i64, count: i64 }
+fn pose_history(slots: i64, capacity: i64) -> PoseHistory {
+    assert slots > 0 && capacity >= 2
+    return PoseHistory{slots: slots, ticks: alloc[i64](capacity), frames: alloc[NetPose](capacity * slots)}
+}
+fn record(h: *PoseHistory, tick: i64, poses: []NetPose) -> bool {
+    if len(h.ticks) == 0 || tick < 0 || len(poses) != h.slots || (h.count > 0 && tick <= h.ticks[h.head]) { return false }
+    h.head = (h.head + 1) % len(h.ticks)
+    h.ticks[h.head] = tick
+    begin := h.head * h.slots
+    copy(h.frames[begin..begin + h.slots], poses)
+    h.count = min(h.count + 1, len(h.ticks))
+    return true
+}
+fn blend_net_pose(a: NetPose, b: NetPose, t: f32) -> NetPose {
+    if t >= 1 { return b }
+    if !a.active || !b.active || t <= 0 { return a }
+    p := a
+    p.position = lerp(a.position, b.position, t)
+    p.rotation = slerp(normalize(a.rotation), normalize(b.rotation), t)
+    p.velocity = lerp(a.velocity, b.velocity, t)
+    p.spin = lerp(a.spin, b.spin, t)
+    return p
+}
+// Sample an absolute tick. Hold at either end, and report if the tick was in range.
+fn sample_poses(h: *PoseHistory, tick: f64, out: []NetPose) -> bool {
+    if h.count == 0 || len(out) != h.slots { return false }
+    right := h.head
+    left := right
+    for _i in 1..h.count {
+        if f64(h.ticks[left]) <= tick { break }
+        right = left
+        left = (left + len(h.ticks) - 1) % len(h.ticks)
+    }
+    span := h.ticks[right] - h.ticks[left]
+    t := if span > 0 { f32((tick - f64(h.ticks[left])) / f64(span)) } else { 0.0 }
+    for i in 0..h.slots { out[i] = blend_net_pose(h.frames[left * h.slots + i], h.frames[right * h.slots + i], t) }
+    return tick >= f64(h.ticks[left]) && tick <= f64(h.ticks[right])
+}
+
+// Game-defined commands replay through the same fixed-step movement function.
+struct NetPrediction[C] {
+    current: NetPose, commands: []C, latest: i64, ack: i64, correction: vec3, error: f32, replayed: i64
+}
+fn prediction[C](initial: NetPose, capacity: i64) -> NetPrediction[C] {
+    assert capacity > 0
+    return NetPrediction[C]{current: initial, commands: alloc[C](capacity)}
+}
+// A full window applies backpressure rather than discarding pending inputs.
+fn predict[C](p: *NetPrediction[C], command: C, ctx: *void, step: fn(*void, NetPose, C) -> NetPose) -> bool {
+    if p.latest - p.ack >= len(p.commands) { return false }
+    p.latest += 1
+    p.commands[p.latest % len(p.commands)] = command
+    p.current = step(ctx, p.current, command)
+    return true
+}
+fn reconcile[C](p: *NetPrediction[C], ack: i64, state: NetPose, ctx: *void, step: fn(*void, NetPose, C) -> NetPose) -> bool {
+    if ack < p.ack || ack > p.latest || !state.active || len(p.commands) == 0 { return false }
+    next := state
+    for seq in ack + 1..=p.latest { next = step(ctx, next, p.commands[seq % len(p.commands)]) }
+    p.replayed = p.latest - ack
+    d := p.current.position - next.position
+    p.error = length(d)
+    p.correction += d
+    p.current = next
+    p.ack = ack
+    return true
+}
+// Decay only the visual error. Never feed this offset into collision tests.
+fn presentation[C](p: *NetPrediction[C], dt: f32, decay: f32, snap: f32) -> NetPose {
+    assert dt >= 0 && decay >= 0 && snap >= 0
+    if length(p.correction) > snap { p.correction = vec3(0) }
+    p.correction *= max(0.0, 1 - dt * decay)
+    pose := p.current
+    pose.position += p.correction
+    return pose
+}
+
+struct NetShape { half: vec3, radius: f32 }
+struct RewindHit { hit: bool, id: i64, point: vec3, normal: vec3, fraction: f32 }
+// Query historical boxes and spheres without modifying the live physics world.
+// A zero shape opts out. Refuse ticks outside the retained history.
+fn rewind_cast(h: *PoseHistory, tick: f64, shapes: []NetShape, scratch: []NetPose, origin: vec3, motion: vec3, skip: i64) -> RewindHit {
+    best := RewindHit{id: -1}
+    if len(shapes) != h.slots || !h.sample_poses(tick, scratch) { return best }
+    for i, p in scratch {
+        if !p.active || i == skip { continue }
+        shape := shapes[i]
+        point := Sphere{origin, 0}
+        hit: SweepHit
+        if shape.radius > 0 { hit = sweep(point, motion, Sphere{p.position, shape.radius}) }
+        else if min_component(shape.half) > 0 { hit = sweep(point, motion, Obb{p.position, shape.half, p.rotation}) }
+        if hit.hit && (!best.hit || hit.fraction < best.fraction) {
+            best = RewindHit{true, i, origin + motion * hit.fraction, hit.normal, hit.fraction}
+        }
+    }
+    return best
+}
+
+// The host grants temporary control, never the right to upload transforms.
+// Generation prevents a delayed release from clearing a later grant.
+struct ControlLease { owner: u16, until: i64, generation: i64 }
+fn controller(l: ControlLease, tick: i64) -> u16 { return if tick < l.until { l.owner } else { u16(0) } }
+fn transfer(l: *ControlLease, expected: u16, next: u16, tick: i64, duration: i64) -> bool {
+    if l.controller(tick) != expected || tick < 0 || (next != 0 && duration <= 0) { return false }
+    l.owner = next
+    l.until = if next == 0 { 0 } else { tick + duration }
+    l.generation += 1
+    return true
+}
+fn relinquish(l: *ControlLease, owner: u16, generation: i64) -> bool {
+    if generation != l.generation || owner == 0 || owner != l.owner { return false }
+    l.owner = 0; l.until = 0; l.generation += 1
+    return true
+}
+
+// Replay a connected group in an isolated world. The caller can extend the
+// contact graph with events observed since the checkpoint. Static scenery
+// remains in the replay but never connects two independent groups.
+struct IslandReplay {
+    solver: BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Joint
+    selected: []bool, ready: bool
+}
+fn island_replay(w: PhysicsWorld, joints: []Joint) -> IslandReplay {
+    s := w.solver
+    return IslandReplay{solver: box_solver(len(s.filters), len(s.last_joints), len(s.children), len(s.touches)), balls: alloc[BallBody](len(w.balls)), boxes: alloc[BoxBody](len(w.boxes)), joints: alloc[Joint](len(joints)), selected: alloc[bool](len(w.balls) + len(w.boxes))}
+}
+fn replay_world(r: *IslandReplay) -> PhysicsWorld { return physics_world(&r.solver, r.balls, r.boxes) }
+priv fn dynamic_id(r: *IslandReplay, id: i64) -> bool {
+    if id < 0 || id >= len(r.selected) { return false }
+    return if id < len(r.balls) { r.balls[id].inverse_mass > 0 } else { r.boxes[id - len(r.balls)].inverse_mass > 0 }
+}
+priv fn connect_replay(r: *IslandReplay, a: i64, b: i64) -> bool {
+    if !dynamic_id(r, a) || !dynamic_id(r, b) || r.selected[a] == r.selected[b] { return false }
+    r.selected[a] = true; r.selected[b] = true
+    return true
+}
+fn begin_replay(r: *IslandReplay, snapshot: *PhysicsSnapshot, seed: i64, additional: []CollisionEvent) -> bool {
+    r.ready = false
+    if !snapshot.restore(r.replay_world(), r.joints) || !dynamic_id(r, seed) { return false }
+    for i in 0..len(r.selected) { r.selected[i] = i == seed }
+    loop {
+        changed := false
+        for j in r.joints { if j.kind != JointOff && connect_replay(r, j.a, j.b) { changed = true } }
+        for e in r.solver.events[..r.solver.event_count] {
+            if !e.trigger && e.phase != CollisionEnd && connect_replay(r, e.a, e.b) { changed = true }
+        }
+        for e in additional { if !e.trigger && connect_replay(r, e.a, e.b) { changed = true } }
+        if !changed { break }
+    }
+    for i, j in r.joints {
+        if j.kind != JointOff && !r.selected[j.a] && !r.selected[j.b] { r.joints[i].kind = JointOff }
+    }
+    for i, chosen in r.selected {
+        if chosen || !dynamic_id(r, i) { continue }
+        r.solver.filters[i].disabled = true
+        if i < len(r.balls) { r.balls[i].inverse_mass = 0 }
+        else { r.boxes[i - len(r.balls)].inverse_mass = 0 }
+    }
+    for i, c in r.solver.children {
+        if c.body < 0 || c.body >= len(r.selected) || r.selected[c.body] { continue }
+        dynamic := if c.body < len(r.balls) { snapshot.balls[c.body].inverse_mass > 0 } else { snapshot.boxes[c.body - len(r.balls)].inverse_mass > 0 }
+        if dynamic { r.solver.children[i].filter.disabled = true }
+    }
+    r.ready = true
+    return true
+}
+fn replay_step(r: *IslandReplay, dt: f32) {
+    assert r.ready
+    r.solver.step_mixed(r.balls, r.boxes, r.joints, dt)
+}
+// Merge only the replayed bodies and joints. The next live step detects
+// the edits and rebuilds contact caches. Game event effects stay caller-owned.
+fn commit_replay(r: *IslandReplay, live: PhysicsWorld, joints: []Joint) -> bool {
+    if !r.ready || len(live.balls) != len(r.balls) || len(live.boxes) != len(r.boxes) || len(joints) != len(r.joints) { return false }
+    for i, chosen in r.selected {
+        if !chosen { continue }
+        if i < len(r.balls) { live.balls[i] = r.balls[i] }
+        else { live.boxes[i - len(r.balls)] = r.boxes[i - len(r.balls)] }
+    }
+    for i, j in joints {
+        if j.kind != JointOff && (r.selected[j.a] || r.selected[j.b]) { joints[i] = r.joints[i] }
+    }
+    r.ready = false
+    return true
+}

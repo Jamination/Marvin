@@ -1,0 +1,118 @@
+use std.physics_net
+
+fn move(_ctx: *void, p: NetPose, delta: vec3) -> NetPose {
+    result := p
+    result.position += delta
+    return result
+}
+fn main() {
+    tx := pose_stream(12, 8)
+    rx := pose_stream(12, 8)
+    bodies := alloc[NetPose](12)
+    out := alloc[NetPose](12)
+    priority := alloc[u8](12)
+    bytes := alloc[u8](1024)
+    ids := alloc[i64](12)
+    tree := octree(Aabb{vec3(-20), vec3(20)}, 12, 5)
+    for i in 0..12 {
+        p := vec3(f32(i), 0, 0)
+        bodies[i] = NetPose{active: true, position: p, velocity: vec3(1, 2, -1), spin: vec3(0, 0.5, 0), rotation: quat_axis_angle(vec3(0, 1, 0), f32(i)), owner: u16(i)}
+        tree.update(i, Aabb{p, p})
+    }
+    history := pose_history(12, 3)
+    shapes := alloc[NetShape](12)
+    scratch := alloc[NetPose](12)
+    pred := prediction[vec3](bodies[0], 3)
+    when MEMORY_COUNTING { start := memory_stats() }
+    assert net_interest(&tree, Sphere{vec3(0), 5}, ids, priority, 1) == 6
+    n := tx.encode_poses(1, 0, bodies, priority, bytes)
+    assert n > 20 && tx.records == 6
+    for cut in 0..n { assert !rx.decode_poses(bytes[..cut], out) && rx.sequence == 0 && !out[0].active }
+    assert !rx.decode_poses(bytes[..n + 1], out)
+    mask := bytes[22]
+    bytes[22] = 64
+    assert !rx.decode_poses(bytes[..n], out)
+    bytes[22] = mask
+    // The origin needs no position group, so the first record takes 26 bytes.
+    second := bytes[46]
+    bytes[46] = bytes[20]
+    assert !rx.decode_poses(bytes[..n], out) && rx.sequence == 0
+    bytes[46] = second
+    assert rx.decode_poses(bytes[..n], out)
+    assert !rx.decode_poses(bytes[..n], out)
+    for i in 0..6 {
+        assert out[i].active && out[i].position == bodies[i].position && out[i].velocity == bodies[i].velocity && out[i].owner == u16(i)
+        assert abs(dot(out[i].rotation, bodies[i].rotation)) > 0.9999
+    }
+    assert !out[6].active
+    assert history.record(1, out)
+    // Discard one delta. The next one must still use the last ack.
+    bodies[0].position.y = 2.0001
+    assert tx.encode_poses(2, 1, bodies, priority, bytes) == 35
+    bytes[8] = 2
+    assert !rx.decode_poses(bytes[..35], out) && rx.sequence == 1
+    bytes[8] = 1
+    bodies[1].sleeping = true
+    priority[2] = 0
+    n = tx.encode_poses(3, 1, bodies, priority, bytes)
+    bytes[8] = 2
+    assert !rx.decode_poses(bytes[..n], out) && rx.sequence == 1 && out[0].position.y == 0
+    bytes[8] = 1
+    assert rx.decode_poses(bytes[..n], out) && out[0].position.y == 2 && out[1].sleeping && out[1].spin == vec3(0) && !out[2].active
+    assert history.record(3, out)
+    assert history.sample_poses(2, scratch) && scratch[0].position.y == 1
+    shapes[0].half = vec3(0.25)
+    hit := history.rewind_cast(2, shapes, scratch, vec3(0, 1, -2), vec3(0, 0, 4), -1)
+    assert hit.hit && hit.id == 0 && abs(hit.fraction - 0.4375) < 0.0001
+    assert !history.rewind_cast(0, shapes, scratch, vec3(0), vec3(1), -1).hit
+    assert tx.encode_poses(4, 3, bodies, priority, bytes) == 20
+    assert rx.decode_poses(bytes[..20], out)
+    // An old baseline expires. A limited packet still converges over time.
+    for tick in 5..14 { tx.encode_poses(tick, 3, bodies, priority, bytes) }
+    priority[5] = 10
+    n = tx.encode_poses(14, 3, bodies, priority, bytes[..60])
+    assert tx.deferred > 0 && rx.decode_poses(bytes[..n], out) && out[5].active
+    for tick in 15..23 {
+        n = tx.encode_poses(tick, rx.sequence, bodies, priority, bytes[..60])
+        assert rx.decode_poses(bytes[..n], out)
+    }
+    assert tx.deferred == 0 && out[0].active && out[1].active
+    for _i in 0..3 { assert pred.predict(vec3(1, 0, 0), nil, move) }
+    assert !pred.predict(vec3(1), nil, move)
+    assert pred.reconcile(1, bodies[0], nil, move) && pred.replayed == 2
+    assert pred.current.position == bodies[0].position + vec3(2, 0, 0)
+    assert !pred.reconcile(0, bodies[0], nil, move)
+    assert pred.presentation(0, 10, 10).position == vec3(3, 0, 0)
+    assert pred.presentation(0.1, 10, 10).position == pred.current.position
+    lease: ControlLease
+    assert lease.transfer(0, 1, 1, 10)
+    assert !lease.transfer(0, 2, 2, 10)
+    assert lease.transfer(1, 2, 2, 10) && !lease.relinquish(1, 1)
+    assert lease.controller(12) == 0
+    when MEMORY_COUNTING { assert memory_since(start).allocations == 0 }
+    rollback_check()
+    print("physics net ok")
+}
+
+fn rollback_check() {
+    boxes := alloc[BoxBody](4)
+    for i in 0..4 { boxes[i] = BoxBody{shape: Obb{center: vec3(f32(i), 0, 0), half: vec3(0.5)}, inverse_mass: 1} }
+    boxes[3].shape.center.x = 8
+    joints := []Joint{Joint{kind: DistanceJoint, a: 0, b: 1, distance: 1}}
+    s := box_solver(4, 1, 0, 16)
+    w := physics_world(&s, []BallBody{}, boxes)
+    replay := island_replay(w, joints)
+    snap := physics_snapshot(w, joints)
+    s.step_boxes(boxes, joints, 0.01)
+    assert snap.capture(w, joints)
+    boxes[3].velocity.y = 50
+    before := boxes[3]
+    when MEMORY_COUNTING { start := memory_stats() }
+    assert replay.begin_replay(&snap, 0, []CollisionEvent{})
+    assert replay.selected[0] && replay.selected[1] && replay.selected[2] && !replay.selected[3]
+    replay.boxes[0].apply_impulse(vec3(4, 0, 0), vec3(0))
+    for _i in 0..5 { replay.replay_step(0.01) }
+    assert replay.commit_replay(w, joints)
+    assert boxes[0].shape.center.x > 0 && boxes[3] == before
+    when MEMORY_COUNTING { assert memory_since(start).allocations == 0 }
+}

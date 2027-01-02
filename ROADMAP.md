@@ -21,6 +21,12 @@ to the documentation or a runnable example.
 
 ## Completed milestones
 
+- [x] [Networked physics](docs/std/physics_net.md) with per-peer pose deltas,
+  prediction, interpolation, historical queries, control leases and selective
+  replay in [four-player Impact Hall](examples/playground/#network-play).
+  A [loopback test](examples/playground/network_test.marv) covers loss, delay,
+  vehicle contention, disconnects and slot reuse.
+
 - [x] [Loose octrees, quadtrees and spatial hash grids](docs/std/spatial.md)
   with incremental updates, spatial queries and a
   [2D and 3D comparison](examples/spatial.marv).

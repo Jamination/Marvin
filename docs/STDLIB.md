@@ -22,6 +22,7 @@ See [Zero Is Initialised](ZERO_STATE.md) for types you can use immediately and t
 
 | Module | What it gives | Links against | Reference |
 |--------|---------------|---------------|-----------|
+| `std.physics_net` | Pose replication, prediction, lag compensation and selective replay | std.physics, std.spatial, std.binary | [std/physics_net.md](std/physics_net.md) |
 | `std.physics_jobs` | Synchronous worker pool adapter for contact islands | std.physics, std.jobs | [std/physics_jobs.md](std/physics_jobs.md) |
 | `std.physics` | rigid bodies, ragdolls, physical animation, vehicles, dynamic capsules, hulls, compound mass, filters, triggers, events, sleeping, joints and character movement | nothing | [std/physics.md](std/physics.md) |
 | `std.spatial` | loose octrees and quadtrees, 2D and 3D hash grids, nearest objects, picking, culling and overlap pairs | std.geometry | [std/spatial.md](std/spatial.md) |

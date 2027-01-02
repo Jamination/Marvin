@@ -1,0 +1,92 @@
+// Four participants over ephemeral loopback UDP. Drive the game clock by hand.
+use "session.marv"
+
+fn main() {
+    s := new[MatchRoom]()
+    c := new[MatchRoom]()
+    a := new[MatchRoom]()
+    b := new[MatchRoom]()
+    assert s.open_room(true, ipv4(127, 0, 0, 1, 0))
+    dest := ipv4(127, 0, 0, 1, s.host.addr.port)
+    assert c.open_room(false, dest)
+    defer { s.close_room(); c.close_room(); a.close_room(); b.close_room() }
+    s.delay = 4; c.delay = 4; s.loss = 10; c.loss = 10
+    moved := false
+    down := false
+    // Compare identical poses and visibility on the last peer, with a fixed
+    // five-snapshot acknowledgement lag and no transport headers.
+    full := pose_stream(SLOTS, 32)
+    delta := pose_stream(SLOTS, 32)
+    packets := 0
+    total := 0
+    raw := 0
+    buf: [2048]u8
+    for i in 0..480 {
+        if i == 20 { assert a.open_room(false, dest) }
+        if i == 40 { assert b.open_room(false, dest) }
+        s.online_tick(Move{})
+        if i >= 60 && s.clock % 2 == 0 {
+            packets += 1
+            raw += full.encode_poses(s.clock, 0, s.poses, s.priority, buf[..])
+            total += delta.encode_poses(s.clock, max(0, packets - 5), s.poses, s.priority, buf[..])
+            assert delta.deferred == 0
+        }
+        cmd := Move{yaw: 0.31, pitch: -0.05}
+        if i == 55 || i == 130 { cmd.buttons = FIRE }
+        if i == 160 || i == 320 { cmd.buttons = DRIVE }
+        if i > 180 && i < 280 { cmd.axes.y = 1 }
+        if i == 380 { cmd.yaw = -0.24; cmd.pitch = -0.07; cmd.buttons = PULSE }
+        c.online_tick(cmd)
+        if c.local >= 0 { c.view_tick = c.streams[0].tick - 4 }
+        if i >= 20 { a.online_tick(Move{buttons: if i == 200 { DRIVE } else { 0 }}) }
+        if i >= 40 { b.online_tick(Move{}) }
+        if i == 240 { assert s.leases[AUTO].controller(s.clock) == 2 && a.poses[AUTO].owner == 2 }
+        if s.hall.car.speed > 5 { moved = true }
+        if b.hall.recovery > 0 { down = true }
+    }
+    print("snapshot comparison", packets, raw, total)
+    assert packets == 210 && total > 0 && total < raw
+    print("hall network", c.local, a.local, b.local, s.shots, s.drives, s.pulses, s.rewinds, c.packets, c.tx_rate, c.rx_rate)
+    assert c.local == 1 && a.local == 2 && b.local == 3
+    assert s.shots == 2 && c.shots == 2 && down && moved && s.drives == 1
+    assert s.pulses == 1 && s.rewinds == 1 && b.rewinds == 1
+    assert c.packets > 150 && c.predicted.ack > 400 && c.dropped > 0 && s.dropped > 0
+    assert s.leases[AUTO].controller(s.clock) == 0
+    for i in 0..25 {
+        a.online_tick(Move{buttons: if i == 0 { DRIVE } else { 0 }})
+        s.online_tick(Move{})
+        c.online_tick(Move{})
+        b.online_tick(Move{})
+    }
+    assert s.leases[AUTO].controller(s.clock) == 3 && c.poses[AUTO].owner == 3
+    a.close_room()
+    for _i in 0..10 { s.online_tick(Move{}) }
+    assert !s.players[2].active && s.leases[AUTO].controller(s.clock) == 0
+    fresh := new[MatchRoom]()
+    assert fresh.open_room(false, dest)
+    defer { fresh.close_room() }
+    for _i in 0..30 { s.online_tick(Move{}); fresh.online_tick(Move{}) }
+    assert fresh.local == 2 && fresh.packets > 0 && fresh.predicted.ack > 0
+
+    // Put a box in the new pilot's reach. The host sees the grab, and
+    // disconnecting clears the lease before its normal timeout.
+    target := &s.hall.boxes[STACK - BALLS]
+    target.shape.center = spawn_point(2) + vec3(0, 0.7, 3)
+    target.shape.rotation = quat(0, 0, 0, 1)
+    target.velocity = vec3(0)
+    target.spin = vec3(0)
+    target.sleeping = false
+    for i in 0..18 {
+        fresh.online_tick(Move{buttons: if i == 0 { GRAB } else { 0 }})
+        s.online_tick(Move{})
+    }
+    assert s.players[2].held.active && fresh.poses[STACK].owner == 3
+    fresh.close_room()
+    for _i in 0..8 { s.online_tick(Move{}) }
+    assert s.leases[STACK].controller(s.clock) == 0 && !s.players[2].held.active
+    // Stop injecting delay and check that movement catches up.
+    c.delay = 0; c.loss = 0; s.delay = 0; s.loss = 0
+    for _i in 0..45 { c.online_tick(Move{axes: vec2(0, -1)}); s.online_tick(Move{}) }
+    assert c.predicted.latest - c.predicted.ack < 10
+    assert s.poses[PEOPLE + 1].position.z < -6
+}

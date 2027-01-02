@@ -81,7 +81,7 @@ done
 
 echo "== standard library: tests, documentation, static linking =="
 # every module has at least one test and a documentation page
-for m in math geometry spatial physics rand property text binary time mem storage input window audio image asset os wayland font net shaderc libc crypto cli rudp; do
+for m in math geometry spatial physics physics_net rand property text binary time mem storage input window audio image asset os wayland font net shaderc libc crypto cli rudp; do
   n=$(ls tests/std/${m}*.marv tests/sys/${m}*.marv 2>/dev/null | wc -l)
   [[ $n -gt 0 ]] || { echo "FAIL: no test for module $m"; fail=1; }
   [[ -s docs/std/$m.md ]] || { echo "FAIL: docs/std/$m.md is missing"; fail=1; }
@@ -148,6 +148,7 @@ done
 
 echo "== game performance budgets =="
 $MARVIN run examples/playground/test.marv -o tmp/verify_hall || fail=1
+$MARVIN run examples/playground/network_test.marv -o tmp/verify_hall_network || fail=1
 $MARVIN run examples/playground/stress.marv --count-memory -o tmp/verify_hall_stress || fail=1
 python3 bench/game/check.py --allow-missing-reference || fail=1
 

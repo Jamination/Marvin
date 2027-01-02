@@ -1,3 +1,4 @@
+use "online.marv"
 use "inspect.marv"
 use std.window
 use std.time
@@ -24,7 +25,13 @@ fn main() -> i64 {
     snapshot := false
     smoke := false
     comparison := false
-    for arg in args() {
+    network := -1
+    address := "127.0.0.1"
+    params := args()
+    for i, arg in params {
+        if arg == "--online" { network = 0 }
+        if arg == "--host" { network = 1 }
+        if arg == "--join" { network = 2; if i + 1 < len(params) { address = params[i + 1] } }
         if arg == "--ragdoll" { dummy = true }
         if arg == "--drive" { driving = true }
         if arg == "--warehouse" { crates = 240 }
@@ -43,6 +50,11 @@ fn main() -> i64 {
     h: Hall
     debug := PhysicsDebug{lines: alloc[PhysicsLine](8192), contacts: true, joints: true, velocities: true, shapes: true}
     mode := 0
+    if snapshot && network >= 0 {
+        v.network_menu(address, "HOST OR JOIN A TRUSTED LAN", false)
+        assert png_save("playground.png", v.image)
+        return 0
+    }
     if snapshot {
         h.load_room(crates, pool, comparison, driving, dummy)
         if driving {
@@ -74,6 +86,7 @@ fn main() -> i64 {
     w, ok := window_open(WindowDesc{title: "Marvin / Impact Hall", width: W, height: H, resizable: true})
     if !ok { print("Could not open window"); return 1 }
     defer { w.close() }
+    if network >= 0 && network_screen(w, &v, network, address, smoke) { return 0 }
     base := mark()
     h.load_room(crates, pool, comparison, driving, dummy)
     slow := false
@@ -89,6 +102,13 @@ fn main() -> i64 {
         w.poll()
         input := &w.input
         if w.closing || key_pressed(input, KEY_ESCAPE) { break }
+        if key_pressed(input, KEY_F6) {
+            if network_screen(w, &v, 0, address, false) { break }
+            paused = false
+            w.set_cursor_locked(true)
+            last = time_ns(); lag = 0; pending = command(&h)
+            continue
+        }
         now := time_ns()
         elapsed := clamp(f32(now - last) * 0.000000001, 0.0, 0.1)
         last = now
