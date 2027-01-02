@@ -479,6 +479,7 @@ struct BoxSolver {
     impacts: i64
     unspent_time: f32
     sleep_speed: f32, sleep_delay: f32, sleeping_count: i64, warm_contacts: i64
+    broken_count: i64, broken_joints: []i64, joint_steps: []JointStep
     last_balls: []BallBody, last_boxes: []BoxBody, last_joints: []Joint
     ball_count: i64, box_count: i64, joint_count: i64, tick: i64
     last_friction: f32, last_restitution: f32
@@ -492,6 +493,7 @@ fn box_solver(capacity: i64) -> BoxSolver {
 
 fn box_solver(capacity: i64, joint_capacity: i64) -> BoxSolver {
     return BoxSolver{iterations: 6, index: box_index(capacity), sleep_speed: 0.05, sleep_delay: 0.5,
+        broken_joints: alloc[i64](joint_capacity), joint_steps: alloc[JointStep](joint_capacity),
         last_balls: alloc[BallBody](capacity), last_boxes: alloc[BoxBody](capacity), last_joints: alloc[Joint](joint_capacity),
         patches: alloc[SavedPatch](capacity * 8), parent: alloc[i64](capacity), dirty: alloc[bool](capacity), supported: alloc[bool](capacity), quiet: alloc[f32](capacity)}
 }
@@ -607,8 +609,20 @@ priv fn dormant(p: RigidPart) -> bool { return p.mass_inv == 0 || *p.sleeping }
 priv fn begin_groups(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Joint, dt: f32) -> bool {
     n := len(balls) + len(boxes)
     reset := s.last_friction != s.friction || s.last_restitution != s.restitution || s.ball_count != len(balls) || s.box_count != len(boxes) || s.last_dt != dt || s.last_gravity != s.gravity || s.joint_count != len(joints) || s.last_speed != s.sleep_speed || s.last_delay != s.sleep_delay
+    for i in 0..n { s.dirty[i] = false }
     for i, j in joints {
-        if j != s.last_joints[i] { reset = true }
+        old := s.last_joints[i]
+        if !reset && j != old {
+            // A control change only wakes the old and new endpoint groups.
+            if old.kind != JointOff {
+                s.dirty[group_root(s, old.a)] = true
+                s.dirty[group_root(s, old.b)] = true
+            }
+            if j.kind != JointOff {
+                s.dirty[group_root(s, j.a)] = true
+                s.dirty[group_root(s, j.b)] = true
+            }
+        }
         s.last_joints[i] = j
     }
     s.last_friction = s.friction
@@ -620,7 +634,6 @@ priv fn begin_groups(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints:
     s.last_gravity = s.gravity
     s.last_speed = s.sleep_speed
     s.last_delay = s.sleep_delay
-    for i in 0..n { s.dirty[i] = false }
     if !reset {
         for i in 0..n {
             different := if i < len(balls) { balls[i] != s.last_balls[i] } else { boxes[i - len(balls)] != s.last_boxes[i - len(balls)] }
@@ -889,17 +902,25 @@ fn step_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Join
         b := &boxes[i]
         assert min_component(b.shape.half) > 0.0 && b.inverse_mass >= 0.0, "invalid cuboid"
     }
+    s.broken_count = 0
     for j in joints {
         if j.kind == JointOff { continue }
         assert j.a >= 0 && j.a < n && j.b >= 0 && j.b < n && j.a != j.b, "invalid joint endpoints"
         if j.kind == DistanceJoint || j.kind == RopeJoint { assert j.distance > 0, "expected positive joint distance" }
-        if j.kind == HingeJoint { assert length_sq(j.axis_a) > 0 && length_sq(j.axis_b) > 0, "expected nonzero hinge axes" }
+        assert j.break_force >= 0 && j.break_torque >= 0, "negative joint breaking threshold"
+        if j.kind == SpringJoint { assert j.stiffness > 0 && j.damping >= 0 && j.distance >= 0, "invalid spring settings" }
+        if j.kind == HingeJoint {
+            assert length_sq(j.axis_a) > 0 && length_sq(j.axis_b) > 0, "expected nonzero hinge axes"
+            assert j.motor_torque >= 0, "negative motor torque"
+            if j.limits { assert j.min_angle >= -PI && j.min_angle <= j.max_angle && j.max_angle <= PI, "invalid hinge limits" }
+        }
     }
     if !begin_groups(s, balls, boxes, joints, dt) { return }
     for i in 0..len(balls) {
         b := &balls[i]
         if !b.sleeping && b.inverse_mass > 0 { b.rotation = normalize(b.rotation) }
     }
+    prepare_joints(s, balls, boxes, joints, dt)
     advance_mixed(s, balls, boxes, dt)
     warm_patches(s, balls, boxes)
     for _pass in 0..s.iterations {
@@ -924,7 +945,13 @@ fn step_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Join
             slot := if a.mass_inv == 0 { patch_slot(s, j, i) } else { patch_slot(s, i, j) }
             solve_patch(s, a, b, m, slot)
         }
-        for j in joints { solve_joint(s, balls, boxes, j) }
+        for id, j in joints {
+            if j.kind == JointOff || j.kind == SpringJoint { continue }
+            state := &s.joint_steps[id]
+            if j.break_force > 0 || j.break_torque > 0 {
+                solve_breakable(s, balls, boxes, joints, id, state)
+            } else { solve_joint(s, balls, boxes, j, state) }
+        }
     }
     finish_groups(s, balls, boxes, dt)
 }
@@ -964,13 +991,172 @@ fn move_capsule(mesh: *TriangleMesh, c: *Capsule, motion: vec3, min_ground_y: f3
     return result
 }
 
-enum JointKind { JointOff, PinJoint, DistanceJoint, RopeJoint, HingeJoint }
+enum JointKind { JointOff, PinJoint, DistanceJoint, RopeJoint, HingeJoint, SpringJoint }
 struct Joint {
     kind: JointKind
     a: i64, b: i64
     anchor_a: vec3, anchor_b: vec3
     distance: f32
     axis_a: vec3, axis_b: vec3
+    limits: bool, min_angle: f32, max_angle: f32, reference_angle: f32
+    motor_speed: f32, motor_torque: f32
+    stiffness: f32, damping: f32
+    break_force: f32, break_torque: f32
+}
+
+// Per-step impulse totals. These are solver scratch, separate from the
+// joint definitions so an unchanged joint can sleep across ticks.
+priv struct JointStep {
+    linear: vec3, angular: vec3
+    motor: f32, start_angle: f32, lower: bool, upper: bool
+    broken: bool
+}
+
+priv fn accepts_load(j: Joint, state: *JointStep, linear: vec3, angular: vec3, dt: f32) -> bool {
+    state.linear += linear
+    state.angular += angular
+    state.broken = (j.break_force > 0 && length(state.linear) > j.break_force * dt) ||
+        (j.break_torque > 0 && length(state.angular) > j.break_torque * dt)
+    return !state.broken
+}
+
+// Roll back the triggering pass as a unit. In particular, a diagonal
+// impact must not lose its X component when the Y row breaks a pin.
+priv struct JointPose { center: vec3, rotation: quat, velocity: vec3, spin: vec3 }
+priv fn save_pose(p: RigidPart) -> JointPose {
+    return JointPose{*p.center, *p.rotation, *p.velocity, *p.spin}
+}
+priv fn restore_pose(p: RigidPart, v: JointPose) {
+    if p.mass_inv == 0 { return }
+    *p.center = v.center
+    *p.rotation = v.rotation
+    *p.velocity = v.velocity
+    *p.spin = v.spin
+    *p.sleeping = false
+    *p.quiet = 0
+}
+priv fn solve_breakable(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Joint, id: i64, state: *JointStep) {
+    j := joints[id]
+    a := part(balls, boxes, j.a)
+    b := part(balls, boxes, j.b)
+    x := save_pose(a)
+    y := save_pose(b)
+    solve_joint(s, balls, boxes, j, state)
+    if state.broken {
+        restore_pose(a, x)
+        restore_pose(b, y)
+        detach(s, joints, id)
+    }
+}
+
+priv fn detach(s: *BoxSolver, joints: []Joint, id: i64) {
+    j := &joints[id]
+    s.dirty[j.a] = true
+    s.dirty[j.b] = true
+    j.kind = JointOff
+    s.last_joints[id] = *j
+    s.broken_joints[s.broken_count] = id
+    s.broken_count += 1
+}
+
+// Construct a repeatable zero-angle ray in each body's local frame.
+priv fn hinge_ray(axis: vec3) -> vec3 {
+    basis := if abs(axis.x) < 0.8 { vec3(1, 0, 0) } else { vec3(0, 1, 0) }
+    return normalize(cross(axis, basis))
+}
+
+// Signed rotation of B relative to A, about A's hinge axis.
+fn hinge_angle(j: Joint, rotation_a: quat, rotation_b: quat) -> f32 {
+    qa := normalize(rotation_a)
+    u := normalize(j.axis_a)
+    a := qa * hinge_ray(u)
+    b := normalize(rotation_b) * hinge_ray(normalize(j.axis_b))
+    return wrap_angle(atan2(dot(qa * u, cross(a, b)), dot(a, b)) - j.reference_angle)
+}
+
+// Backward Euler along the line of the two anchors. Solve once before
+// motion so spring strength is independent of the contact pass count.
+priv fn spring_step(a: RigidPart, b: RigidPart, j: Joint, state: *JointStep, dt: f32) {
+    x := anchor(a, j.anchor_a)
+    y := anchor(b, j.anchor_b)
+    d := length(x - y)
+    n := if d > 0 { (x - y) / d } else { vec3(1, 0, 0) }
+    k := impulse_mass(a, x, n) + impulse_mass(b, y, n)
+    v := dot(velocity_at(a, x) - velocity_at(b, y), n)
+    drag := j.damping + dt * j.stiffness
+    impulse := n * (-dt * (j.stiffness * (d - j.distance) + drag * v) / (1 + dt * drag * k))
+    if !accepts_load(j, state, impulse, vec3(0), dt) { return }
+    rigid_push(a, impulse, x)
+    rigid_push(b, -impulse, y)
+}
+
+priv fn prepare_joints(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Joint, dt: f32) {
+    for id, j in joints {
+        if j.kind == JointOff { continue }
+        state := &s.joint_steps[id]
+        *state = JointStep{}
+        a := part(balls, boxes, j.a)
+        b := part(balls, boxes, j.b)
+        if dormant(a) && dormant(b) { continue }
+        if j.kind == SpringJoint {
+            spring_step(a, b, j, state, dt)
+            if state.broken { detach(s, joints, id) }
+            else { connect_parts(s, j.a, j.b, a, b) }
+        } else if j.kind == HingeJoint && j.limits {
+            mid := (j.min_angle + j.max_angle) * 0.5
+            state.start_angle = mid + wrap_angle(hinge_angle(j, *a.rotation, *b.rotation) - mid)
+        }
+    }
+}
+
+priv fn drive_hinge(s: *BoxSolver, a: RigidPart, b: RigidPart, j: Joint, state: *JointStep) {
+    n := normalize(*a.rotation) * normalize(j.axis_a)
+    da := angular_response(a, n)
+    db := angular_response(b, n)
+    k := dot(n, da + db)
+    speed := dot(angular(b) - angular(a), n)
+    target := j.motor_speed
+    error: f32
+    stop := false
+    if j.limits {
+        // Keep the same branch across the signed-angle seam during a tick.
+        angle := state.start_angle + wrap_angle(hinge_angle(j, *a.rotation, *b.rotation) - state.start_angle)
+        error = angle - clamp(angle, j.min_angle, j.max_angle)
+        if angle <= j.min_angle + 0.0001 { state.lower = true }
+        if state.lower {
+            target = fmax(target, 0)
+            if speed < 0 { stop = true }
+        }
+        if angle >= j.max_angle - 0.0001 { state.upper = true }
+        if state.upper {
+            target = fmin(target, 0)
+            if speed > 0 { stop = true }
+        }
+    }
+    delta: f32
+    if stop { delta = -speed / k }
+    else if j.motor_torque > 0 {
+        cap := j.motor_torque * s.last_dt
+        next := clamp(state.motor + (target - speed) / k, -cap, cap)
+        delta = next - state.motor
+        state.motor = next
+    }
+    if !accepts_load(j, state, vec3(0), -n * delta, s.last_dt) { return }
+    if a.mass_inv > 0 { *a.spin -= da * delta }
+    if b.mass_inv > 0 { *b.spin += db * delta }
+    if error != 0 {
+        // Rotate about the hinge anchors so the pin solve cannot undo the stop.
+        x := anchor(a, j.anchor_a)
+        y := anchor(b, j.anchor_b)
+        turn_part(a, n * (dot(da, n) * error / k))
+        turn_part(b, -n * (dot(db, n) * error / k))
+        if a.mass_inv > 0 { *a.center += x - anchor(a, j.anchor_a) }
+        if b.mass_inv > 0 { *b.center += y - anchor(b, j.anchor_b) }
+    }
+    if j.motor_torque > 0 && target != 0 {
+        s.dirty[j.a] = true
+        s.dirty[j.b] = true
+    }
 }
 
 // Local anchors and axes follow each body's orientation. A static body
@@ -991,11 +1177,12 @@ priv fn shift_part(p: RigidPart, x: vec3, impulse: vec3) {
     *p.center += impulse * p.mass_inv
 }
 
-priv fn solve_axis(a: RigidPart, b: RigidPart, x: vec3, y: vec3, n: vec3, error: f32, rope: bool) {
+priv fn solve_axis(a: RigidPart, b: RigidPart, x: vec3, y: vec3, n: vec3, error: f32, rope: bool, j: Joint, state: *JointStep, dt: f32) {
     k := impulse_mass(a, x, n) + impulse_mass(b, y, n)
     speed := dot(velocity_at(a, x) - velocity_at(b, y), n)
     if !rope || speed > 0 {
         impulse := n * (-speed / k)
+        if !accepts_load(j, state, impulse, vec3(0), dt) { return }
         rigid_push(a, impulse, x)
         rigid_push(b, -impulse, y)
     }
@@ -1004,7 +1191,7 @@ priv fn solve_axis(a: RigidPart, b: RigidPart, x: vec3, y: vec3, n: vec3, error:
     shift_part(b, y, -shift)
 }
 
-priv fn solve_hinge(a: RigidPart, b: RigidPart, j: Joint) {
+priv fn solve_hinge(a: RigidPart, b: RigidPart, j: Joint, state: *JointStep, dt: f32) {
     u := normalize(*a.rotation) * normalize(j.axis_a)
     v := normalize(*b.rotation) * normalize(j.axis_b)
     basis := if abs(u.x) < 0.8 { vec3(1, 0, 0) } else { vec3(0, 1, 0) }
@@ -1019,6 +1206,7 @@ priv fn solve_hinge(a: RigidPart, b: RigidPart, j: Joint) {
         db := angular_response(b, n)
         k := dot(n, da + db)
         impulse := dot(angular(b) - angular(a), n) / k
+        if !accepts_load(j, state, vec3(0), n * impulse, dt) { return }
         if a.mass_inv > 0 { *a.spin += da * impulse }
         if b.mass_inv > 0 { *b.spin -= db * impulse }
         shift := dot(correction, n) / k
@@ -1027,8 +1215,7 @@ priv fn solve_hinge(a: RigidPart, b: RigidPart, j: Joint) {
     }
 }
 
-priv fn solve_joint(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, j: Joint) {
-    if j.kind == JointOff { return }
+priv fn solve_joint(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, j: Joint, state: *JointStep) {
     a := part(balls, boxes, j.a)
     b := part(balls, boxes, j.b)
     if a.mass_inv + b.mass_inv == 0 { return }
@@ -1040,18 +1227,24 @@ priv fn solve_joint(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, j: Joint
         connect_parts(s, j.a, j.b, a, b)
         if dormant(a) && dormant(b) { return }
         n := if d > 0 { (x - y) / d } else { vec3(1, 0, 0) }
-        solve_axis(a, b, x, y, n, d - j.distance, j.kind == RopeJoint)
+        solve_axis(a, b, x, y, n, d - j.distance, j.kind == RopeJoint, j, state, s.last_dt)
         return
     }
     connect_parts(s, j.a, j.b, a, b)
     if dormant(a) && dormant(b) { return }
-    if j.kind == HingeJoint { solve_hinge(a, b, j) }
+    if j.kind == HingeJoint {
+        solve_hinge(a, b, j, state, s.last_dt)
+        if state.broken { return }
+        if j.limits || j.motor_torque > 0 { drive_hinge(s, a, b, j, state) }
+        if state.broken { return }
+    }
     for i in 0..3 {
         x := anchor(a, j.anchor_a)
         y := anchor(b, j.anchor_b)
         n: vec3
         n[i] = 1
-        solve_axis(a, b, x, y, n, x[i] - y[i], false)
+        solve_axis(a, b, x, y, n, x[i] - y[i], false, j, state, s.last_dt)
+        if state.broken { return }
     }
 }
 

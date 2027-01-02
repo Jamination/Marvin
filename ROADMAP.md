@@ -21,6 +21,11 @@ to the documentation or a runnable example.
 
 ## Completed milestones
 
+- [x] [Hinge limits and motors](docs/std/physics.md#powered-hinges-and-angle-limits),
+  [damped springs](docs/std/physics.md#damped-springs) and
+  [breakable constraints](docs/std/physics.md#breakable-constraints)
+  with a [powered door example](examples/physics_door.marv).
+
 - [x] [Mixed contact warm starts and group sleeping](docs/std/physics.md#mixed-contacts-and-sleeping)
   with a [32-stack benchmark](examples/physics_mixed.marv).
 - [x] [Pin, distance, rope and hinge constraints](docs/std/physics.md#joints-and-constraints)

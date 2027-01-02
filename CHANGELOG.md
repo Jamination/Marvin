@@ -9,6 +9,7 @@ can break a program is listed under **Breaking**. A patch version never breaks o
 ## [Unreleased]
 
 ### Breaking
+- `Joint` and `BoxSolver` gain fields. Update positional literals and rebuild code that relies on their layout. The new joint controls default to inactive.
 - `BoxBody` gains `sleeping` and `quiet_time`. Update positional literals and rebuild code that depends on the layout. Mixed and box solvers now sleep quiet groups by default. Set `sleep_delay = 0` to keep them active.
 - C `void *` parameters, results and fields now use `*void` across libc, Vulkan, Direct3D, Wayland, Metal,
   ALSA and shaderc. Update comparator, listener, audio stream and RUDP context
@@ -24,6 +25,8 @@ can break a program is listed under **Breaking**. A patch version never breaks o
   See the [migration examples](docs/std/sdl3.md#migrating-from-080).
 
 ### Added
+
+- [Hinge limits, torque-limited motors, damped springs and breakable constraints](docs/std/physics.md#powered-hinges-and-angle-limits) with per-step break events.
 
 - [Mixed-body contact caching and group sleeping](docs/std/physics.md#mixed-contacts-and-sleeping)
   and [pin, distance, rope and hinge joints](docs/std/physics.md#joints-and-constraints).

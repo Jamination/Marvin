@@ -1,0 +1,27 @@
+// A powered door swings open, sleeps at the stop and breaks under a hit.
+use std.physics
+
+fn main() {
+    boxes := []BoxBody{
+        BoxBody{shape: Obb{half: vec3(0.1)}},
+        BoxBody{shape: Obb{center: vec3(2, 0, 0), half: vec3(0.75, 1, 0.1)}, inverse_mass: 1},
+    }
+    up := vec3(0, 1, 0)
+    joints := []Joint{Joint{
+        kind: HingeJoint, a: 0, b: 1, anchor_a: vec3(1, 0, 0), anchor_b: vec3(-1, 0, 0),
+        axis_a: up, axis_b: up, limits: true, max_angle: PI / 2,
+        motor_speed: 1.5, motor_torque: 10, break_force: 500,
+    }}
+    solver := box_solver(2, 1)
+    dt: f32 = 1.0 / 120.0
+    for _tick in 0..300 { solver.step_boxes(boxes, joints, dt) }
+    door := &boxes[1]
+    angle := hinge_angle(joints[0], boxes[0].shape.rotation, door.shape.rotation)
+    print("open angle in radians", angle, "sleeping", door.sleeping)
+    assert abs(angle - PI / 2) < 0.001 && door.sleeping
+
+    door.apply_impulse(vec3(0, 10, 0), door.shape.center)
+    solver.step_boxes(boxes, joints, dt)
+    for id in solver.broken_joints[..solver.broken_count] { print("broken joint", id) }
+    assert solver.broken_count == 1 && joints[0].kind == JointOff
+}

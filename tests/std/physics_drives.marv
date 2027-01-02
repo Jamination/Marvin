@@ -1,0 +1,78 @@
+use std.physics
+
+fn main() {
+    s := box_solver(3)
+    dt: f32 = 1.0 / 120.0
+    axis := vec3(0, 1, 0)
+    boxes := []BoxBody{BoxBody{shape: Obb{half: vec3(0.1)}}, BoxBody{shape: Obb{center: vec3(2, 0, 0), half: vec3(0.75, 1, 0.1)}, inverse_mass: 1}}
+    joints := []Joint{Joint{kind: HingeJoint, b: 1, anchor_a: vec3(1, 0, 0), anchor_b: vec3(-1, 0, 0), axis_a: axis, axis_b: axis, limits: true, min_angle: -0.75, max_angle: 1.2, motor_speed: 2, motor_torque: 10}}
+    when MEMORY_COUNTING { start := memory_stats() }
+    for i in 0..600 {
+        if i == 280 {
+            assert boxes[1].sleeping
+            joints[0].motor_speed = -2
+        }
+        s.step_boxes(boxes, joints, dt)
+        angle := hinge_angle(joints[0], boxes[0].shape.rotation, boxes[1].shape.rotation)
+        assert angle >= -0.751 && angle <= 1.201
+        assert length(boxes[1].shape.center + boxes[1].shape.rotation * joints[0].anchor_b - joints[0].anchor_a) < 0.001
+        if i == 279 { assert abs(angle - 1.2) < 0.0002 }
+        if i == 280 { assert !boxes[1].sleeping && boxes[1].spin.y < 0 }
+        if i == 599 { assert boxes[1].sleeping && abs(angle + 0.75) < 0.0002 }
+    }
+    when MEMORY_COUNTING {
+        work := memory_since(start)
+        assert work.allocations == 0 && work.copies == 0
+    }
+    // Centre pivot. Unit cube inertia about Y is 1/6.
+    motor := Joint{kind: HingeJoint, b: 1, anchor_a: vec3(2, 0, 0), axis_a: axis, axis_b: axis, motor_speed: 4, motor_torque: 2}
+    cube := BoxBody{shape: Obb{center: vec3(2, 0, 0), half: vec3(0.5)}, inverse_mass: 1}
+    for passes in []i64{1, 12} {
+        s.iterations = passes
+        joints[0] = motor
+        boxes[1] = cube
+        s.step_boxes(boxes, joints, dt)
+        assert abs(boxes[1].spin.y - 0.1) < 0.00001
+        joints[0].motor_speed = 0
+        s.step_boxes(boxes, joints, dt)
+        assert abs(boxes[1].spin.y) < 0.00001
+    }
+    // A locked hinge can be offset from its local zero.
+    joints[0] = motor
+    joints[0].limits = true
+    joints[0].reference_angle = 0.6
+    boxes[1] = cube
+    s.step_boxes(boxes, joints, dt)
+    assert abs(hinge_angle(joints[0], boxes[0].shape.rotation, boxes[1].shape.rotation)) < 0.0001
+    // Crossing the signed-angle seam must hit the nearby stop.
+    joints[0].reference_angle = 0
+    joints[0].min_angle = -3.12
+    joints[0].max_angle = 3.12
+    boxes[1].shape.rotation = quat_axis_angle(axis, 3.11)
+    boxes[1].spin = axis * 10
+    s.step_boxes(boxes, joints, dt)
+    assert abs(hinge_angle(joints[0], boxes[0].shape.rotation, boxes[1].shape.rotation) - 3.12) < 0.0001
+    // The failing motor impulse is rejected and the event lasts one tick.
+    joints[0] = motor
+    joints[0].break_torque = 1
+    boxes[1] = cube
+    s.step_boxes(boxes, joints, dt)
+    assert s.broken_count == 1 && s.broken_joints[0] == 0 && joints[0].kind == JointOff && boxes[1].spin.y == 0
+    s.step_boxes(boxes, joints, dt)
+    assert s.broken_count == 0
+    joints[0] = motor
+    joints[0].break_torque = 3
+    s.step_boxes(boxes, joints, dt)
+    assert s.broken_count == 0 && boxes[1].spin.y > 0
+    // Editing a drive on one hinge leaves the other body asleep.
+    row := []BoxBody{boxes[0], cube, cube}
+    row[2].shape.center.x = 4
+    joints[0] = motor
+    joints[0].motor_speed = 0
+    for _tick in 0..120 { s.step_boxes(row, joints, dt) }
+    assert s.sleeping_count == 2
+    joints[0].motor_speed = 1
+    s.step_boxes(row, joints, dt)
+    assert s.sleeping_count == 1 && row[2].sleeping && row[1].spin.y > 0
+    print("drives ok")
+}

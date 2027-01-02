@@ -1,0 +1,59 @@
+use std.physics
+fn main() {
+    dt: f32 = 1.0 / 120.0
+    s := box_solver(3)
+    s.gravity = vec3(0, -10, 0)
+    balls := []BallBody{BallBody{shape: Sphere{vec3(0, -2, 0), 0.1}, inverse_mass: 1}}
+    boxes := []BoxBody{BoxBody{shape: Obb{half: vec3(0.1)}}}
+    spring := Joint{kind: SpringJoint, b: 1, distance: 1, stiffness: 100, damping: 20}
+    joints := []Joint{spring}
+    when MEMORY_COUNTING { start := memory_stats() }
+    for _tick in 0..360 { s.step_mixed(balls, boxes, joints, dt) }
+    // Static extension is weight divided by stiffness.
+    assert abs(balls[0].shape.center.y + 1.1) < 0.001 && balls[0].sleeping
+    joints[0].break_force = 5
+    s.step_mixed(balls, boxes, joints, dt)
+    assert !balls[0].sleeping && s.broken_count == 1 && joints[0].kind == JointOff
+    assert abs(balls[0].velocity.y + 10 * dt) < 0.00001
+    when MEMORY_COUNTING {
+        work := memory_since(start)
+        assert work.allocations == 0 && work.copies == 0
+    }
+    // Stiff enough to destabilise an explicit force update.
+    joints[0] = spring
+    joints[0].stiffness = 1000000
+    joints[0].damping = 0
+    s.gravity = vec3(0)
+    balls[0].shape.center = vec3(0, -3, 0)
+    for _tick in 0..30 { s.step_mixed(balls, boxes, joints, dt) }
+    assert abs(balls[0].shape.center.y + 1) < 0.0001 && length(balls[0].velocity) < 0.0001
+    // A compressed spring pushes apart. Both endpoints receive opposite impulses.
+    boxes[0].inverse_mass = 0.5
+    balls[0].shape.center = vec3(0, -0.5, 0)
+    balls[0].velocity = vec3(0)
+    joints[0] = spring
+    s.step_mixed(balls, boxes, joints, dt)
+    assert balls[0].velocity.y < 0 && length(balls[0].velocity + 2 * boxes[0].velocity) < 0.00001
+    // Two independent break events. A disabled slot remains untouched.
+    loads := []BallBody{BallBody{shape: Sphere{vec3(0, -1, 0), 0.1}, inverse_mass: 1}, BallBody{shape: Sphere{vec3(2, -1, 0), 0.1}, inverse_mass: 1}}
+    boxes[0] = BoxBody{shape: Obb{half: vec3(0.1)}}
+    links := []Joint{Joint{kind: PinJoint, b: 2, anchor_b: vec3(0, -1, 0), break_force: 11}, Joint{}, Joint{kind: RopeJoint, a: 1, b: 2, anchor_b: vec3(2, 0, 0), distance: 1, break_force: 11}}
+    s.gravity = vec3(0, -10, 0)
+    for _tick in 0..100 { s.step_mixed(loads, boxes, links, dt) }
+    assert s.sleeping_count == 2 && s.broken_count == 0
+    for i in 0..2 { loads[i].apply_impulse(vec3(0, -2, 0), loads[i].shape.center) }
+    s.step_mixed(loads, boxes, links, dt)
+    assert s.broken_count == 2 && s.broken_joints[0] == 0 && s.broken_joints[1] == 2
+    assert links[0].kind == JointOff && links[2].kind == JointOff && s.sleeping_count == 0
+    assert loads[0].velocity.y < -2 && loads[1].velocity.y < -2
+    s.step_mixed(loads, boxes, links, dt)
+    assert s.broken_count == 0
+    // Reuse a slot. The combined load exceeds the threshold even though
+    // each component alone is below it. No partial pin impulse may remain.
+    s.gravity = vec3(0)
+    loads[0].velocity = vec3(1, 1, 0)
+    links[0] = Joint{kind: PinJoint, b: 2, anchor_b: loads[0].shape.center, break_force: 150}
+    s.step_mixed(loads, boxes, links, dt)
+    assert s.broken_count == 1 && loads[0].velocity == vec3(1, 1, 0)
+    print("springs ok")
+}

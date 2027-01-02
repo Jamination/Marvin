@@ -167,7 +167,8 @@ Set `solver.sleep_delay = 0` to keep all bodies active.
 Calling `body.wake()` or `body.apply_impulse(impulse, point)` wakes that
 dynamic body immediately. The next step wakes its previous group and
 discards that group's cached impulses. Direct body edits also trigger
-this check. Changes to a static body, body counts, joint definitions,
+this check. Editing a joint wakes its old and new endpoint groups.
+Changes to a static body, body counts, joint count,
 gravity, material, sleep settings or step length reset all groups.
 
 The [mixed example](../../examples/physics_mixed.marv) drops 32 ball and
@@ -200,6 +201,7 @@ body for a fixed endpoint.
 | `PinJoint` | Keep both anchors together while allowing free rotation |
 | `DistanceJoint` | Keep anchors a positive `distance` apart |
 | `RopeJoint` | Limit separation to a positive `distance`, allowing slack |
+| `SpringJoint` | Push or pull along the line between two anchors with optional damping |
 | `HingeJoint` | Pin the anchors and align the nonzero local vectors `axis_a` and `axis_b`, allowing rotation about the common axis |
 
 The [pendulum example](../../examples/physics_joints.marv) connects a
@@ -226,20 +228,98 @@ fn main() {
 }
 ```
 
-Each pass solves contacts and then joints in slice order. Constraint
+Each pass solves contacts and then rigid joints in slice order. Constraint
 impulses adjust velocity and spin. A separate position correction reduces
 anchor drift. Contact impulses are cached across ticks. Joint impulses are
 recomputed each pass. Linked shapes still collide, so choose anchors
-that allow the shapes to fit. Joint corrections run after swept motion
+that allow the shapes to fit. Rigid joint corrections run after swept motion
 and can cross thin geometry if the initial error is large. Start near a
 valid pose, use short fixed ticks and increase `iterations` for long chains
-or large mass ratios. Hinges rotate freely without angle limits or motors.
+or large mass ratios. Hinges rotate freely by default.
 
 For example, in a 120 Hz test with eight unit-length distance joints,
 equal masses, a fixed top endpoint and gravity of 9.81 units/s², the chain
 remained awake after five seconds at 16 passes. At 32 passes all eight
 moving bodies slept. Check both anchor error and `sleeping_count` when
 tuning a chain.
+
+### Powered hinges and angle limits
+
+The [powered door](../../examples/physics_door.marv) opens to a quarter
+turn, sleeps against the stop and breaks away when hit. Run it with
+`./build/marvin run examples/physics_door.marv`.
+
+```marvin
+up := vec3(0, 1, 0)
+door := Joint{
+    kind: HingeJoint, a: 0, b: 1,
+    anchor_a: vec3(1, 0, 0), anchor_b: vec3(-1, 0, 0),
+    axis_a: up, axis_b: up,
+    limits: true, min_angle: 0, max_angle: PI / 2,
+    motor_speed: 1.5, motor_torque: 10, break_force: 500,
+}
+```
+
+All angles use radians. `hinge_angle(j, rotation_a, rotation_b)` returns
+the signed rotation of B relative to A about A's world hinge axis, minus
+`reference_angle`, wrapped to [−π, π). With identical local axes, equal
+orientations give zero before the offset. To make the current pose zero
+with arbitrary aligned axes, set `reference_angle` to zero, read
+`hinge_angle` and assign that reading to `reference_angle`.
+
+- Set `limits` to enforce `-PI <= min_angle <= max_angle <= PI`. Equal
+  bounds lock the hinge. Stops allow movement back into the interval.
+  Keep rotation below half a turn per tick so the solver can follow
+  the signed angle across the wrap point.
+- Set `motor_torque` to a positive maximum torque to drive B towards
+  `motor_speed` radians per second relative to A. Negative speed reverses
+  direction. Zero speed brakes. Zero torque disables the motor.
+  The maximum motor impulse is torque times the tick duration across
+  all passes. Hard stops can exert additional reaction torque.
+- A powered hinge can sleep against a stop. Changing speed or direction
+  wakes its group. The drive changes velocity during the constraint
+  passes, so a stationary hinge starts moving on the next integration.
+
+### Damped springs
+
+```marvin
+suspension := Joint{kind: SpringJoint, a: 0, b: 1,
+    distance: 1, stiffness: 100, damping: 20}
+```
+
+`distance` is the nonnegative rest length between the local anchors.
+Positive `stiffness` is force per unit of extension or compression.
+Nonnegative `damping` is force per unit of relative speed along the
+spring. A unit mass hanging from this spring under gravity of 10 units/s²
+settles 0.1 units beyond its rest length.
+
+Each spring applies equal and opposite impulses once per tick before
+swept motion. The solver uses backward Euler along the anchor line,
+including the rotational response of off-centre anchors. This introduces
+some numerical damping even with `damping = 0`. Use shorter ticks to
+resolve rapid oscillations or coupled springs.
+
+### Breakable constraints
+
+Set `break_force` on any joint to limit the linear reaction at the
+anchors. A hinge also accepts `break_torque` for angular alignment,
+motor and stop reactions. Each threshold defaults to zero (disabled).
+The solver compares the magnitude of the accumulated reaction impulse
+against the threshold times the tick duration. Geometric position
+corrections do not contribute. A large impact can therefore break a
+joint even if its steady load is small.
+
+When a threshold is exceeded, the solver discards that joint's triggering
+pass, keeps earlier passes and changes the caller's `kind` to `JointOff`.
+The other fields remain available. Read the affected indices before the
+next step resets `broken_count`. The solver reserves the event array at
+construction. A slot can be reused by assigning a fresh `Joint`.
+
+```marvin
+for id in solver.broken_joints[..solver.broken_count] {
+    print("broken joint", id)
+}
+```
 
 ## Character movement
 

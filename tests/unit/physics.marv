@@ -76,3 +76,41 @@ test "mixed distance constraints preserve momentum and enforce length" {
         return abs(length(delta) - d) < 0.00001 && length(momentum) < 0.0001 && abs(dot(normalize(delta), balls[0].velocity - boxes[0].velocity)) < 0.00001
     })
 }
+
+test "spring impulses conserve momentum and dissipate mechanical energy" {
+    property("mixed spring", fn(c: *PropertyCase) -> bool {
+        ma := f32(c.integer(1, 10))
+        mb := f32(c.integer(1, 10))
+        speed := f32(c.integer(-20, 20))
+        length0 := f32(c.integer(10, 40)) * 0.1
+        k := f32(c.integer(1, 10000))
+        drag := f32(c.integer(0, 500))
+        balls := []BallBody{BallBody{shape: Sphere{vec3(length0, 0, 0), 0.1}, inverse_mass: 1 / ma, velocity: vec3(speed, 0, 0)}}
+        boxes := []BoxBody{BoxBody{shape: Obb{half: vec3(0.1)}, inverse_mass: 1 / mb}}
+        links := []Joint{Joint{kind: SpringJoint, b: 1, distance: 2, stiffness: k, damping: drag}}
+        s := box_solver(2)
+        s.step_mixed(balls, boxes, links, 1.0 / 120.0)
+        a := balls[0]
+        b := boxes[0]
+        stretch := length(a.shape.center - b.shape.center) - 2
+        energy := ma * length_sq(a.velocity) + mb * length_sq(b.velocity) + k * stretch * stretch
+        initial := ma * speed * speed + k * (length0 - 2) * (length0 - 2)
+        return abs(ma * a.velocity.x + mb * b.velocity.x - ma * speed) < 0.0002 && energy <= initial * 1.00001 + 0.00001
+    })
+}
+
+test "hinge motors respect the per-tick torque budget on arbitrary axes" {
+    property("hinge drive", fn(c: *PropertyCase) -> bool {
+        axis := normalize(vec3(f32(c.integer(-10, 10)), f32(c.integer(1, 10)), f32(c.integer(-10, 10))))
+        torque := f32(c.integer(1, 100))
+        speed := f32(c.integer(-100, 100)) * 0.01
+        s := box_solver(2)
+        s.iterations = c.integer(1, 10)
+        boxes := []BoxBody{BoxBody{shape: Obb{half: vec3(0.1)}}, BoxBody{shape: Obb{center: vec3(2, 0, 0), half: vec3(0.5)}, inverse_mass: 1}}
+        joints := []Joint{Joint{kind: HingeJoint, b: 1, anchor_a: vec3(2, 0, 0), axis_a: axis, axis_b: axis, motor_speed: speed, motor_torque: torque}}
+        dt: f32 = 1.0 / 120.0
+        s.step_boxes(boxes, joints, dt)
+        cap := 6 * dt * torque
+        return length(boxes[1].spin - axis * clamp(speed, -cap, cap)) < 0.00001
+    })
+}
