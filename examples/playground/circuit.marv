@@ -1,0 +1,92 @@
+use "hall.marv"
+
+struct Gate { p: vec3, dir: vec3 }
+fn gate(i: i64) -> Gate {
+    gates := [8]Gate{
+        Gate{vec3(-26, 0, -36), vec3(0, 0, 1)}, Gate{vec3(-26, 0, 0), vec3(0, 0, 1)},
+        Gate{vec3(-26, 0, 40), vec3(0, 0, 1)}, Gate{vec3(0, 0, 66), vec3(1, 0, 0)},
+        Gate{vec3(26, 0, 40), vec3(0, 0, -1)}, Gate{vec3(26, 0, 0), vec3(0, 0, -1)},
+        Gate{vec3(26, 0, -40), vec3(0, 0, -1)}, Gate{vec3(0, 0, -66), vec3(-1, 0, 0)}
+    }
+    return gates[i]
+}
+
+fn circuit(h: *Hall) {
+    *h = Hall{next_gate: 1}
+    v := vec[BoxBody]()
+    block(&v, vec3(0, -1, 0), vec3(90, 1, 115), 0)
+    // A thin raised skid pad on the return straight and a jump ramp.
+    block(&v, vec3(26, 0, 13), vec3(7, 0.015, 11), 0)
+    block(&v, vec3(-27.8, 0.38, 14), vec3(3.4, 0.10, 4), 0)
+    v.items()[2].shape.rotation = quat_axis_angle(vec3(1, 0, 0), -0.12)
+    for side in [2]f32{-1, 1} {
+        block(&v, vec3(42 * side, 1, 0), vec3(0.4, 1, 79), 0)
+        block(&v, vec3(0, 1, 79 * side), vec3(42, 1, 0.4), 0)
+        block(&v, vec3(15 * side, 0.58, 0), vec3(0.4, 0.58, 38), 0)
+    }
+    for i in 0..8 {
+        g := gate(i)
+        for side in [2]f32{-1, 1} {
+            offset := vec3(g.dir.z, 0, -g.dir.x) * side * 7.8
+            block(&v, g.p + offset + vec3(0, 2.7, 0), vec3(0.16, 2.7, 0.16), 0)
+        }
+    }
+    h.racks = len(v.items())
+    for i in 0..10 {
+        block(&v, vec3(26 + if i % 2 == 0 { -2.5 } else { 2.5 }, 0.44, 36 - f32(i) * 7), vec3(0.26, 0.44, 0.26), 7)
+    }
+    h.player = len(v.items())
+    block(&v, gate(0).p + vec3(0, 0.625, 0), vec3(0.93, 0.26, 2.04), 1100)
+    h.boxes = v.items()
+    h.solver = box_solver(len(h.boxes), 0, 0, 128)
+    h.solver.gravity.y = -9.81
+    h.solver.friction = 0.48
+    h.solver.materials[1] = PhysicsMaterial{friction: 0.24}
+    h.car = vehicle(h.player)
+    h.camera_dir = gate(0).dir
+}
+
+fn drive_tick(h: *Hall, controls: VehicleControl, recover: bool) {
+    h.ticks += 1
+    b := &h.boxes[h.player]
+    if recover {
+        g := gate((h.next_gate + 7) % 8)
+        b.shape.center = g.p + vec3(0, 0.8, 0)
+        b.shape.rotation = quat_axis_angle(vec3(0, 1, 0), atan2(g.dir.x, g.dir.z))
+        b.velocity = vec3(0)
+        b.spin = vec3(0)
+        h.camera_dir = g.dir
+        h.car = vehicle(h.player)
+        h.lap_ticks += 360
+    }
+    last := b.shape.center
+    input := controls
+    // Limit keyboard steering at speed but leave full lock for tight turns.
+    input.steering /= 1 + abs(h.car.speed) * 0.064
+    h.world().drive_vehicle(&h.car, input, DT)
+    h.braking = controls.brake > 0 || controls.handbrake > 0 || controls.throttle * h.car.speed < -0.45
+    h.solver.step_boxes(h.boxes, DT)
+    h.hit_age += 1
+    for e in h.solver.events[..h.solver.event_count] {
+        if e.b == h.player && e.normal_impulse > 350 && (h.hit_age > 0 || e.normal_impulse > h.hit_impulse) {
+            h.hit_age = 0
+            h.hit_impulse = e.normal_impulse
+            h.hit_speed = abs(dot(e.normal, e.relative_velocity))
+            h.hit_point = e.point
+        }
+    }
+    dir := normalize(b.shape.rotation) * vec3(0, 0, 1)
+    dir.y = 0
+    if length_sq(dir) > 0.01 { h.camera_dir = normalize(lerp(h.camera_dir, normalize(dir), 0.07)) }
+    if h.laps > 0 || h.lap_ticks > 0 || controls.throttle != 0 { h.lap_ticks += 1 }
+    g := gate(h.next_gate)
+    now := b.shape.center
+    if dot(last - g.p, g.dir) < 0 && dot(now - g.p, g.dir) >= 0 && abs(dot(now - g.p, vec3(g.dir.z, 0, -g.dir.x))) < 7.8 {
+        if h.next_gate == 0 {
+            h.laps += 1
+            if h.best == 0 || h.lap_ticks < h.best { h.best = h.lap_ticks }
+            h.lap_ticks = 0
+        }
+        h.next_gate = (h.next_gate + 1) % 8
+    }
+}

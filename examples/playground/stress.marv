@@ -10,6 +10,7 @@ fn main() {
     replay(190, 960, true)
     replay(42, 4800, false)
     recording_budget()
+    driving_budget()
 }
 
 fn replay(seed: u64, ticks: i64, original: bool) {
@@ -89,4 +90,30 @@ fn recording_budget() {
     when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 }
     print("recording ticks", h.ticks, "worst window p95 ns", peak, "ticks over budget", missed)
     assert peak <= budget.limit_ns
+}
+
+// Include wheel sweeps, drivetrain, the jump and landing, plus the chassis step.
+fn driving_budget() {
+    h: Hall
+    h.circuit()
+    budget := frame_budget(8333333, 240)
+    peak := 0
+    missed := 0
+    flight := 0
+    when MEMORY_COUNTING { start := memory_stats() }
+    for i in 0..720 {
+        now := time_ns()
+        h.drive_tick(if i < 520 { VehicleControl{throttle: 1} } else { VehicleControl{brake: 1} }, false)
+        budget.record_ns(time_ns() - now)
+        if h.car.grounded == 0 { flight += 1 }
+        assert !h.car.limited && h.solver.unspent_time == 0 && !h.solver.event_overflow
+        if (i + 1) % 240 == 0 {
+            stats := budget.frame_stats()
+            peak = max(peak, stats.p95_ns)
+            missed += stats.missed
+        }
+    }
+    when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 && work.copies == 0 }
+    assert flight > 0 && h.car.grounded == 4 && peak <= budget.limit_ns
+    print("driving ticks", h.ticks, "airborne", flight, "worst window p95 ns", peak, "ticks over budget", missed)
 }

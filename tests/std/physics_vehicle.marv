@@ -1,0 +1,79 @@
+use std.physics
+
+const DT: f32 = 1.0 / 120.0
+fn chassis() -> BoxBody {
+    return BoxBody{shape: Obb{center: vec3(0, 0.62, 0), half: vec3(0.92, 0.25, 2)}, inverse_mass: 1.0 / 1100}
+}
+fn run_car(w: PhysicsWorld, v: *Vehicle, input: VehicleControl, steps: i64) {
+    for _i in 0..steps {
+        w.drive_vehicle(v, input, DT)
+        w.solver.step_boxes(w.boxes, DT)
+        assert w.solver.unspent_time == 0 && !v.limited
+        for tire in v.wheels {
+            assert tire.extension >= 0 && tire.extension <= v.settings.travel && tire.load >= 0
+            normal := tire.hit.normal
+            tangent := tire.impulse - normal * dot(normal, tire.impulse)
+            assert length(tangent) <= v.settings.grip * tire.load * DT + 0.0001
+        }
+    }
+}
+
+fn main() {
+    boxes := []BoxBody{BoxBody{shape: Obb{center: vec3(0, -1, 0), half: vec3(500, 1, 500)}}, chassis()}
+    s := box_solver(2)
+    s.gravity.y = -9.81
+    w := physics_world(&s, []BallBody{}, boxes)
+    v: Vehicle
+    idle: VehicleControl
+    drive := VehicleControl{throttle: 1}
+    when MEMORY_COUNTING { start := memory_stats() }
+    w.drive_vehicle(&v, drive, DT)
+    assert boxes[1] == chassis()
+    v = vehicle(1)
+    run_car(w, &v, idle, 120)
+    assert v.grounded == 4 && abs(boxes[1].shape.center.y - 0.623) < 0.001
+    run_car(w, &v, drive, 600)
+    assert v.gear >= 2 && v.speed > 25 && abs(boxes[1].shape.center.x) < 0.001
+    pos := boxes[1].shape.center.z
+    run_car(w, &v, VehicleControl{brake: 1}, 480)
+    assert abs(v.speed) < 0.01 && boxes[1].shape.center.z - pos < 45
+    run_car(w, &v, VehicleControl{throttle: -1}, 120)
+    assert v.gear == -1 && v.speed < -5
+    boxes[1] = chassis()
+    v = vehicle(1)
+    run_car(w, &v, VehicleControl{throttle: 0.5, steering: 0.65}, 240)
+    assert v.wheels[1].steer > v.wheels[0].steer && v.wheels[2].steer == 0 && boxes[1].shape.center.x > 1
+    run_car(w, &v, VehicleControl{handbrake: 1}, 20)
+    assert abs(v.wheels[2].spin) < 1
+    boxes[1] = chassis()
+    v = vehicle(1)
+    s.materials[0] = PhysicsMaterial{friction: 0.1}
+    run_car(w, &v, drive, 120)
+    assert v.speed > 0 && v.speed < 1.1
+    s.materials[0] = PhysicsMaterial{}
+    boxes[1] = chassis()
+    boxes[1].shape.center.y = 4
+    v = vehicle(1)
+    run_car(w, &v, drive, 30)
+    assert v.grounded == 0 && v.wheels[0].spin > 0 && boxes[1].velocity.z == 0
+    run_car(w, &v, idle, 300)
+    assert v.grounded == 4 && abs(boxes[1].shape.center.y - 0.623) < 0.005
+    boxes[1] = chassis()
+    boxes[0].kinematic = true
+    boxes[0].velocity.x = 2
+    v = vehicle(1)
+    run_car(w, &v, idle, 120)
+    assert boxes[1].velocity.x > 1.9
+    boxes[0].kinematic = false
+    boxes[0].velocity = vec3(0)
+    boxes[0].inverse_mass = 1.0 / 2000
+    boxes[1] = chassis()
+    v = vehicle(1)
+    w.drive_vehicle(&v, drive, DT)
+    assert boxes[0].velocity.z < 0 && length(boxes[0].velocity * 2000 + boxes[1].velocity * 1100) < 0.01
+    s.filters[0].trigger = true
+    w.drive_vehicle(&v, idle, DT)
+    assert v.grounded == 0
+    when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 && work.copies == 0 }
+    print("vehicle ok")
+}

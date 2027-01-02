@@ -1,7 +1,8 @@
-use "hall.marv"
+use "circuit.marv"
 
 // One command per fixed tick, independent of the display refresh rate.
 struct Command {
+    controls: VehicleControl, recover: bool
     blast: bool
     yaw: f32, pitch: f32, selected: i64, twist: f32, wheel: f32
     movement: vec2, grab: bool, launch: bool, push: bool, jump: bool
@@ -10,6 +11,7 @@ struct Command {
 fn command(h: *Hall) -> Command { return Command{yaw: h.yaw, pitch: h.pitch, selected: h.selected} }
 
 fn simulate(h: *Hall, c: Command) {
+    if h.car.chassis_plus_one > 0 { h.drive_tick(c.controls, c.recover); return }
     h.yaw = c.yaw
     h.pitch = c.pitch
     h.selected = c.selected

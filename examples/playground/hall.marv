@@ -15,6 +15,7 @@ fn coating(kind: i64) -> PhysicsMaterial {
 }
 
 struct Hall {
+    car: Vehicle, camera_dir: vec3, braking: bool, next_gate: i64, laps: i64, lap_ticks: i64, best: i64
     crates: i64, lanes: i64
     selected: i64, finish: [BALLS]i64, comparing: bool
     hit_speed: f32, hit_impulse: f32, hit_age: i64, hit_kind: i64, hit_point: vec3

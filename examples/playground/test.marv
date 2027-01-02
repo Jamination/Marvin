@@ -5,6 +5,7 @@ use std.physics_jobs
 fn main() {
     timeline_checks()
     warehouse_checks()
+    circuit_checks()
     h: Hall
     h.setup()
     h.actor.a += vec3(-7, 0, 6.5)
@@ -144,5 +145,41 @@ fn warehouse_checks() {
     for i, b in h.balls { assert b == end.balls[i] }
     assert h.solver.event_count == end.state.event_count
     for i in 0..h.solver.event_count { assert h.solver.events[i] == end.state.events[i] }
+    when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 }
+}
+
+// Follow the centre line with a nine-metre lookahead using the same
+// steering and throttle inputs as the player. Cross every gate in order.
+fn circuit_checks() {
+    h: Hall
+    h.circuit()
+    t := timeline(&h)
+    airborne := false
+    skid := false
+    when MEMORY_COUNTING { start := memory_stats() }
+    for _i in 0..3600 {
+        b := h.boxes[h.player]
+        p := b.shape.center
+        d := normalize(b.shape.rotation) * vec3(0, 0, 1)
+        goal := p + d * 9
+        axis := vec3(0, 0, clamp(goal.z, -40.0, 40.0))
+        goal.y = 0
+        target := axis + normalize(goal - axis) * 26
+        side := dot(target - p, vec3(d.z, 0, -d.x))
+        u := VehicleControl{throttle: if h.car.speed < 12 { 1.0 } else { 0.0 }, steering: clamp(side * 0.3, -1.0, 1.0)}
+        t.record(&h, Command{controls: u})
+        if h.car.grounded == 0 { airborne = true }
+        if h.car.wheels[0].hit.body == 1 && h.car.wheels[0].load > 0 { skid = true }
+        assert !h.car.limited && h.solver.unspent_time == 0 && !h.solver.event_overflow
+        if h.laps > 0 { break }
+    }
+    assert h.laps == 1 && h.best == h.ticks && h.next_gate == 1 && airborne && skid
+    body := h.boxes[h.player]
+    car := h.car
+    t.seek(&h, h.ticks - 715)
+    while h.ticks < t.latest { t.playback(&h) }
+    assert h.boxes[h.player] == body && h.car == car && h.laps == 1
+    t.record(&h, Command{recover: true})
+    assert h.lap_ticks == 361 && h.car.speed == 0
     when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 }
 }

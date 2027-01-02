@@ -719,6 +719,93 @@ for id in solver.broken_joints[..solver.broken_count] {
 }
 ```
 
+## Vehicles
+
+A `Vehicle` drives one dynamic box in a `PhysicsWorld`. Local +Z points
+forward, +Y up and +X right. The chassis handles collisions and can have
+child colliders. Each wheel uses a sphere cast from its suspension mount.
+The cast skips the entire chassis and triggers, and respects the base
+collision filter. It can hit moving platforms, dynamic bodies, hulls and
+static meshes.
+
+```marvin
+use std.physics
+
+fn main() {
+    boxes := []BoxBody{
+        BoxBody{shape: Obb{center: vec3(0, -1, 0), half: vec3(30, 1, 100)}},
+        BoxBody{shape: Obb{center: vec3(0, 0.62, 0), half: vec3(0.93, 0.26, 2.04)},
+            inverse_mass: 1.0 / 1100},
+    }
+    solver := box_solver(len(boxes), 0)
+    solver.gravity.y = -9.81
+    world := physics_world(&solver, []BallBody{}, boxes)
+    car := vehicle(1)
+    dt: f32 = 1.0 / 120.0
+    for _tick in 0..240 {
+        world.drive_vehicle(&car, VehicleControl{throttle: 0.6}, dt)
+        solver.step_boxes(boxes, dt)
+    }
+    assert car.grounded == 4 && car.speed > 0
+}
+```
+
+Pass the **world body ID** to `vehicle`. When balls precede boxes the ID
+is `len(balls) + box_index`. The constructor stores it plus one, leaving
+a zero vehicle inactive. Call `drive_vehicle` once per fixed tick before
+`step_boxes` or `step_mixed`. The call applies impulses without advancing
+time or allocating. Keep an independent `Vehicle` per car. Save it by
+value alongside a [world snapshot](#snapshots-and-replay) so replay
+restores wheel rotation, steering and transmission state.
+
+### Controls and tuning
+
+| Field of `VehicleControl` | Range and meaning |
+| --- | --- |
+| `throttle` | −1 through 1. Opposite input brakes until speed falls below 0.45 m/s, then selects the requested direction. |
+| `steering` | −1 left through 1 right. The front wheels follow different inside and outside angles. |
+| `brake` | 0 through 1. Applies the service brakes to all wheels and reduces drive torque. |
+| `handbrake` | 0 through 1. Adds rear brake torque. |
+
+The starting setup assumes a roughly 1,100 kg chassis and a 120 Hz step.
+Change `car.settings` after construction. Use metres, seconds, kilograms
+and radians. `wheelbase`, `track` and `mount_y` locate the four mounts.
+`travel` is full extension. At rest on flat ground, estimate compression
+as mass times gravity divided by four times `spring` (N/m). Allow room
+for both compression and rebound. The damping coefficients are in N·s/m.
+`steer_rate` limits the rate of change of the central steering angle.
+The demo also reduces keyboard steering at speed.
+
+The automatic gearbox uses five overall forward `ratios`, `reverse_ratio`,
+an idle speed and a rev limiter. `gear` is −1 in reverse, 0 in neutral and
+1 through 5 in forward drive. `front_drive` splits torque between the
+axles. Set it to 0 for rear drive or 1 for front drive. Engine and brake
+torques are in N·m. Wheel `inertia` is in kg·m².
+
+Longitudinal and lateral impulses share a friction limit proportional to
+normal load. An empty surface material gives full configured tyre grip.
+An explicit surface multiplies `grip` by its friction coefficient. Wheel
+kinematics use the relative velocity at the contact point. A dynamic
+support receives an equal and opposite impulse. All four wheels sample
+the scene before any suspension or tyre impulses are applied.
+
+### Inspecting a vehicle
+
+`speed` is signed forward speed in m/s sampled before tyre impulses.
+`grounded` counts loaded wheels. Wheel order is front left, front right,
+rear left, rear right. Each wheel reports its local mount, suspension
+extension, steering angle, spin in rad/s, rotation angle, world hit,
+load in newtons, lateral and longitudinal slip speeds, and total
+world-space impulse. An inconclusive cast sets `limited` and contributes
+no support for that wheel.
+
+This is a game vehicle model. Suspension casts only probe along local
+down, so the chassis handles side impacts. The wheels have no separate
+rigid bodies. The drivetrain approximates clutch slip and torque delivery.
+It has no differential simulation, ABS or traction control. The solver
+profile starts after vehicle input. Use the [driving workload](../../examples/playground/stress.marv)
+to include suspension queries and input processing.
+
 ## Character movement
 
 ```marvin
@@ -923,7 +1010,8 @@ decisions.
 
 The [Impact Hall replays](../../examples/playground/stress.marv) check
 two previously stalled impact sequences, the current interactive hall and a
-1,200-tick recording with profiling enabled. Run them with
+1,200-tick recording with profiling enabled. A 720-tick drive also covers
+the jump, landing and service brakes. Run them with
 `./build/marvin run examples/playground/stress.marv --count-memory`.
 [Verification](../../verify.sh) requires no incomplete steps, event
 overflow or tick allocations. Only the recording run permits slice copies

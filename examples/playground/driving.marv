@@ -1,0 +1,237 @@
+// The car and the track use the hall's reciprocal-depth software renderer.
+const TAR = 0x414653
+const PAINT = 0xff5428
+const INK = 0x132234
+const WHITE = 0xfff9e4
+
+fn ribbon(v: *View, a: vec3, b: vec3, x: vec3, y: vec3, lo: f32, hi: f32, col: i64) {
+    v.quad(a + x * lo, b + y * lo, b + y * hi, a + x * hi, col)
+}
+
+fn road(v: *View, a: vec3, b: vec3, x: vec3, y: vec3, i: i64) {
+    v.ribbon(a, b, x, y, -7, 7, TAR)
+    lift := vec3(0, 0.008, 0)
+    for side in [2]f32{-1, 1} {
+        v.ribbon(a, b, x * side, y * side, 7, 7.65, if i % 2 == 0 { WHITE } else { 0xe64736 })
+        v.ribbon(a + lift, b + lift, x * side, y * side, 6.65, 6.78, WHITE)
+        v.ribbon(a + lift, b + lift, x * side, y * side, 2.5, 3.45, 0x3b404b)
+    }
+    if i % 2 == 0 { v.ribbon(a + lift, b + lift, x, y, -0.08, 0.08, 0xffdf87) }
+}
+
+fn banner(v: *View, g: Gate, s: str, scale: f32) {
+    right := vec3(g.dir.z, 0, -g.dir.x)
+    up := vec3(0, 1, 0)
+    for i, ch in s {
+        cx, cy := cell(Font{}, ch)
+        for r in 0..7 {
+            for k in 0..5 {
+                if v.atlas.get(cx + k, cy + r, 3) > 0 {
+                    p := g.p + up * 5.35 - g.dir * 0.24 + (right * f32(6 * i + k - 3 * len(s) + 1) + up * f32(3 - r)) * scale
+                    v.panel(p, right * (scale * 0.51), up * (scale * 0.51), WHITE)
+                }
+            }
+        }
+    }
+}
+
+fn track(v: *View, h: *Hall) {
+    up := vec3(0, 1, 0)
+    // Low polygon ridges behind the circuit.
+    for band in 0..2 {
+        for i in 0..48 {
+            a := f32(i) * PI / 24
+            p := vec3(sin(a), 0, cos(a)) * (if band == 0 { 180.0 } else { 135.0 })
+            height := if band == 0 { 27.0 } else { 14.0 }
+            y := height + f32((i * 73 + band * 5) % 13)
+            peak := p + up * y
+            along := vec3(cos(a), 0, -sin(a)) * 36
+            base := p - normalize(p) * 12 - up * 3
+            v.quad(p - along - up * 3, base, peak, peak, if band == 0 { 0x8995ad } else { 0x476877 })
+            v.quad(base, p + along - up * 3, peak, peak, if band == 0 { 0x9facbe } else { 0x5e7c87 })
+        }
+    }
+    v.panel(vec3(0, 0, 0), vec3(110, 0, 0), vec3(0, 0, 116), 0x709774)
+    for side in [2]f32{-1, 1} {
+        dir := vec3(side, 0, 0)
+        for i in 0..32 {
+            a := vec3(26 * side, 0.014, f32(i) * 2.5 - 40)
+            v.road(a, a + vec3(0, 0, 2.5), dir, dir, i)
+            angle := f32(i) * PI / 32
+            x := vec3(cos(angle), 0, sin(angle)) * side
+            y := vec3(cos(angle + PI / 32), 0, sin(angle + PI / 32)) * side
+            center := vec3(0, 0.014, 40 * side)
+            v.road(center + x * 26, center + y * 26, x, y, i)
+        }
+    }
+    for i, b in h.boxes[1..h.player] {
+        id := i + 1
+        if id == 1 {
+            v.solid(b.shape, 0x459abd)
+            v.panel(vec3(26, 0.027, 13), vec3(7, 0, 0), vec3(0, 0, 11), 0x3487a7)
+        } else if id == 2 {
+            v.solid(b.shape, 0xf99827)
+            for j in 0..5 { v.trim_box(b.shape, vec3(0, 0.105, f32(j) * 1.55 - 3), vec3(3.4, 0.01, 0.18), INK) }
+        } else if id < h.racks {
+            v.solid(b.shape, if id < 9 { 0xc1ccd0 } else { INK })
+            if id >= 9 { v.trim_box(b.shape, vec3(0, 1.2, 0), vec3(0.18, 0.82, 0.18), GOLD) }
+        } else {
+            v.solid(b.shape, PAINT)
+            v.trim_box(b.shape, vec3(0, 0.18, 0), vec3(0.27, 0.08, 0.27), WHITE)
+            v.trim_box(b.shape, vec3(0, -0.39, 0), vec3(0.31, 0.05, 0.31), INK)
+        }
+    }
+    signs := [8]str{"IMPACT   /   START", "01   /   JUMP", "02   /   RIGHT", "03   /   APEX", "04   /   SKID PAN", "05   /   SLALOM", "06   /   RIGHT", "07   /   APEX"}
+    for i in 0..8 {
+        g := gate(i)
+        right := vec3(g.dir.z, 0, -g.dir.x)
+        active := h.next_gate == i
+        v.box(g.p + up * 5.35, abs(right) * 7.96 + abs(g.dir) * 0.22 + up * 0.67, if active { 0x067f82 } else { INK })
+        v.box(g.p + up * 4.67, abs(right) * 7.96 + abs(g.dir) * 0.23 + up * 0.07, if active { 0x54ffbc } else { ORANGE })
+        if dot(g.p - v.pos, g.dir) > 7 {
+            v.banner(g, signs[i], 0.128)
+        }
+        for j in 0..16 {
+            v.panel(g.p + right * (f32(j) - 7.5) * 0.86 + up * 0.036, right * 0.43, g.dir * 0.2, if j % 2 == 0 { WHITE } else { INK })
+        }
+    }
+    for side in [2]f32{-1, 1} {
+        for i in 0..15 {
+            z := f32(i) * 5 - 35
+            x := side * 37
+            v.box(vec3(x, 2, z), vec3(0.09, 2, 0.09), INK)
+            v.box(vec3(x, 3.65, z), vec3(0.16, 0.76, 0.52), if i % 2 == 0 { PAINT } else { WHITE })
+            v.box(vec3(side * 15, 0.92, z), vec3(0.46, 0.34, 2.43), if i % 2 == 0 { PAINT } else { WHITE })
+        }
+        for i in 0..5 {
+            v.box(vec3(side * (38 + f32(i)), f32(i) * 0.51, 3), vec3(0.51, 0.53, 25), if i % 2 == 0 { 0x375276 } else { 0x69b5bc })
+        }
+        v.box(vec3(side * 39, 6.5, 3), vec3(3.8, 0.16, 26), 0xe4e5dc)
+        for i in 0..6 { v.box(vec3(side * 40, 3.25, f32(i) * 10 - 22), vec3(0.14, 3.25, 0.14), INK) }
+    }
+}
+
+fn tire_mesh(v: *View, b: Obb, t: VehicleWheel, radius: f32) {
+    q := normalize(b.rotation)
+    center := b.center + q * (t.mount - vec3(0, t.extension, 0))
+    spin := q * quat_axis_angle(vec3(0, 1, 0), t.steer) * quat_axis_angle(vec3(1, 0, 0), t.angle)
+    x := spin * vec3(0.165, 0, 0)
+    y := spin * vec3(0, radius, 0)
+    z := spin * vec3(0, 0, radius)
+    last := center + y
+    for j in 1..17 {
+        a := f32(j) * PI / 8
+        next := center + y * cos(a) + z * sin(a)
+        v.quad(last - x, last + x, next + x, next - x, if j % 2 == 0 { 0x141922 } else { 0x1e242d })
+        last = next
+    }
+    side := if t.mount.x < 0 { -1.0 } else { 1.0 }
+    v.disc(center + x * side, y, z, 0x151a23)
+    v.disc(center + x * side * 1.01, y * 0.63, z * 0.63, 0x97adc0)
+    for j in 0..3 {
+        a := f32(j) * PI / 3
+        v.panel(center + x * side * 1.03, (y * cos(a) + z * sin(a)) * 0.54, (z * cos(a) - y * sin(a)) * 0.07, INK)
+    }
+}
+
+fn coupe(v: *View, h: *Hall) {
+    b := h.boxes[h.player].shape
+    q := normalize(b.rotation)
+    axis := h.camera_dir
+    side := vec3(axis.z, 0, -axis.x)
+    v.panel(vec3(b.center.x, 0.044, b.center.z), side * 1.04, axis * 2.18, 0x252934)
+    for tire in h.car.wheels { v.tire_mesh(b, tire, h.car.settings.radius) }
+    v.trim_box(b, vec3(0, 0.04, 0), vec3(0.89, 0.19, 2.02), PAINT)
+    v.trim_box(b, vec3(0, 0.19, 0), vec3(0.95, 0.11, 1.97), 0xff753a)
+    v.trim_box(b, vec3(0, 0.48, -0.22), vec3(0.79, 0.21, 0.91), 0x142a40)
+    v.trim_box(b, vec3(0, 0.715, -0.22), vec3(0.82, 0.045, 0.94), PAINT)
+    glass := Obb{b.center + q * vec3(0, 0.51, -1.29), vec3(0.77, 0.26, 0.03), q * quat_axis_angle(vec3(1, 0, 0), 0.61)}
+    v.solid(glass, 0x345b73)
+    for i in 0..3 { v.trim_box(glass, vec3(0, -0.13 + f32(i) * 0.11, -0.035), vec3(0.73, 0.009, 0.012), INK) }
+    for s in [2]f32{-1, 1} {
+        v.trim_box(glass, vec3(0.77 * s, 0, 0), vec3(0.036, 0.275, 0.04), PAINT)
+        for end in [2]f32{-1, 1} {
+            v.trim_box(b, vec3(s * 0.9, 0.12, end * 1.3), vec3(0.13, 0.09, 0.48), PAINT)
+        }
+        v.trim_box(b, vec3(0.15 * s, 0.77, -0.22), vec3(0.095, 0.012, 0.95), WHITE)
+        v.trim_box(b, vec3(0.15 * s, 0.31, 1.32), vec3(0.095, 0.012, 0.66), WHITE)
+        v.trim_box(b, vec3(0.99 * s, 0.46, 0.56), vec3(0.12, 0.062, 0.08), PAINT)
+        v.trim_box(b, vec3(s * 0.8, 0.5, -0.91), vec3(0.044, 0.21, 0.074), PAINT)
+        v.trim_box(b, vec3(s * 0.6, 0.41, -1.78), vec3(0.04, 0.14, 0.1), INK)
+        v.trim_box(b, vec3(s * 0.61, 0.1, -2.04), vec3(0.28, 0.105, 0.035), 0x270f17)
+        v.trim_box(b, vec3(s * 0.61, 0.1, -2.08), vec3(0.245, 0.06, 0.015), if h.braking { 0xff8888 } else { 0xef172b })
+        v.trim_box(b, vec3(s * 0.64, 0.09, 2.04), vec3(0.22, 0.08, 0.035), WHITE)
+    }
+    v.trim_box(b, vec3(0, 0.565, -1.8), vec3(1.01, 0.039, 0.15), INK)
+    v.trim_box(b, vec3(0, -0.125, -2.01), vec3(0.9, 0.058, 0.09), INK)
+    v.trim_box(b, vec3(0, 0.035, -2.04), vec3(0.225, 0.072, 0.024), GOLD)
+    for s in [2]f32{-1, 1} {
+        v.disc(b.center + q * vec3(0.6 * s, -0.22, -2.13), q * vec3(0.08, 0, 0), q * vec3(0, 0.08, 0), 0x080c12)
+    }
+}
+
+fn car_instruments(v: *View, h: *Hall, slow: bool, paused: bool, help: bool) {
+    car := &h.car
+    v.rect(20, 18, 205, 65, INK)
+    v.rect(20, 18, 6, 65, PAINT)
+    v.label(39, 31, "IMPACT  /  05", 2, WHITE)
+    v.label(39, 59, if paused { "PAUSED" } else if slow { "SLOW MOTION" } else { "PROVING GROUND" }, 1, ICE)
+    v.rect(737, 18, 203, 89, INK)
+    v.label(753, 31, "LAP", 2, WHITE)
+    v.number(810, 31, h.laps + 1)
+    v.meter(912, 31, f32(h.lap_ticks) * DT)
+    v.label(753, 58, "BEST / SEC", 1, ICE)
+    v.meter(912, 54, f32(h.best) * DT)
+    for i in 0..8 {
+        v.rect(752 + i * 22, 84, 18, 6, if i == (h.next_gate + 7) % 8 { GOLD } else if h.next_gate == 0 || i < h.next_gate - 1 { 0x54ffbc } else { 0x395069 })
+    }
+    v.rect(20, 370, 237, 90, INK)
+    v.rect(32, 383, 50, 39, PAINT)
+    gear := if car.gear < 0 { "R" } else if car.gear == 0 { "N" } else { "12345"[car.gear - 1..car.gear] }
+    v.label(50, 392, gear, 3, WHITE)
+    v.number(140, 394, i64(abs(car.speed) * 3.6 + 0.5))
+    v.label(167, 394, "KM/H", 2, ICE)
+    for i in 0..26 {
+        v.rect(35 + i * 8, 434, 6, 11, if f32(i) / 26 < car.rpm / car.settings.redline { if i >= 22 { PAINT } else { GOLD } } else { 0x395069 })
+    }
+    v.rect(836, 276, 104, 184, INK)
+    for i in 0..160 {
+        angle := f32(i) * PI / 80
+        x := i64(cos(angle) * 26)
+        y := i64(sin(angle) * 26)
+        v.rect(885 + x, 365 + y + if i < 80 { 40 } else { -40 }, 6, 6, 0x728798)
+    }
+    for x in [2]i64{859, 911} { v.rect(x, 328, 6, 80, 0x728798) }
+    target := gate(h.next_gate).p
+    v.rect(884 + i64(target.x), 364 - i64(target.z), 8, 8, GOLD)
+    p := h.boxes[h.player].shape.center
+    v.rect(884 + clamp(i64(p.x), -43, 43), 364 - clamp(i64(p.z), -80, 80), 8, 8, WHITE)
+    v.label(850, 285, "GATE", 1, ICE)
+    v.number(910, 283, (h.next_gate + 7) % 8 + 1)
+    if help {
+        v.rect(20, 480, 920, 40, INK)
+        v.label(33, 493, "W S DRIVE   A D STEER   SPACE BRAKE   SHIFT SLIDE   C CAM   BACKSPACE RESET", 2, ICE)
+    }
+    if paused { v.rect(325, 245, 310, 50, INK); v.label(350, 262, "CLICK TO RESUME", 3, GOLD) }
+}
+
+fn render_drive(v: *View, h: *Hall, help: bool, slow: bool, paused: bool) {
+    b := h.boxes[h.player].shape
+    dir := h.camera_dir
+    up := vec3(0, 1, 0)
+    v.pos = b.center - dir * 6.5 + up * 2.46
+    v.forward = normalize(dir - up * 0.193)
+    if v.hood {
+        v.pos = b.center + normalize(b.rotation) * vec3(0, 0.91, 0.84)
+        v.forward = normalize(b.rotation) * normalize(vec3(0, -0.13, 1))
+    }
+    v.right = if v.hood { normalize(b.rotation) * vec3(1, 0, 0) } else { normalize(vec3(dir.z, 0, -dir.x)) }
+    v.up = cross(v.forward, v.right)
+    for y in 0..H {
+        c := rgba8(0x6dbbdc + 0x080400 * min(12, y / 12))
+        for x in y * W..(y + 1) * W { v.depth[x] = 0; v.pixels[x] = c }
+    }
+    v.track(h)
+    v.coupe(h)
+    if !v.inspecting { v.car_instruments(h, slow, paused, help) }
+}

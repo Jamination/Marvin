@@ -3,7 +3,8 @@ use std.window
 use std.time
 use std.physics_jobs
 
-fn load_room(h: *Hall, count: i64, pool: *ThreadPool[*PhysicsBatch], compare: bool) {
+fn load_room(h: *Hall, count: i64, pool: *ThreadPool[*PhysicsBatch], compare: bool, driving: bool) {
+    if driving { h.circuit(); return }
     if count > 0 {
         h.warehouse(count)
         h.solver.physics_workers(pool)
@@ -15,18 +16,21 @@ fn load_room(h: *Hall, count: i64, pool: *ThreadPool[*PhysicsBatch], compare: bo
 }
 
 fn main() -> i64 {
+    driving := false
     crates := 0
     inspect := false
     snapshot := false
     smoke := false
     comparison := false
     for arg in args() {
+        if arg == "--drive" { driving = true }
         if arg == "--warehouse" { crates = 240 }
         if arg == "--debug" { inspect = true }
         if arg == "--compare" { comparison = true }
         if arg == "--snapshot" { snapshot = true }
         if arg == "--smoke" { smoke = true }
     }
+    if driving { crates = 0; comparison = false }
     if crates > 0 { comparison = false }
     pool: *ThreadPool[*PhysicsBatch]
     if crates > 0 { pool = jobs_open[*PhysicsBatch](4) }
@@ -36,8 +40,14 @@ fn main() -> i64 {
     debug := PhysicsDebug{lines: alloc[PhysicsLine](8192), contacts: true, joints: true, velocities: true, shapes: true}
     mode := 0
     if snapshot {
-        h.load_room(crates, pool, comparison)
-        if inspect {
+        h.load_room(crates, pool, comparison, driving)
+        if driving {
+            t := timeline(&h)
+            for _i in 0..530 { t.record(&h, Command{controls: VehicleControl{throttle: 1}}) }
+            t.seek(&h, if inspect { 461 } else { 294 })
+            if inspect { t.frozen = true; v.inspect(&h, &t, &debug, mode, false, false) }
+            else { v.render(&h, true, false, false) }
+        } else if inspect {
             t := timeline(&h)
             first_hit := 0
             for i in 0..180 {
@@ -61,7 +71,7 @@ fn main() -> i64 {
     if !ok { print("Could not open window"); return 1 }
     defer { w.close() }
     base := mark()
-    h.load_room(crates, pool, comparison)
+    h.load_room(crates, pool, comparison, driving)
     slow := false
     help := true
     paused := false
@@ -83,7 +93,8 @@ fn main() -> i64 {
         if smoke {
             for i in 0..2 {
                 c := command(&h)
-                c.launch = frames == 0 && i == 0 && !comparison && crates == 0
+                if driving { c.controls.throttle = 1 }
+                c.launch = !driving && frames == 0 && i == 0 && !comparison && crates == 0
                 c.blast = crates > 0 && frames == 30 && i == 0
                 t.record(&h, c)
             }
@@ -97,13 +108,17 @@ fn main() -> i64 {
             if key_pressed(input, KEY_F4) { inspect = true; mode = (mode + 1) % 3 }
             compare := key_pressed(input, KEY_F)
             spawn := key_pressed(input, KEY_G)
-            if key_pressed(input, KEY_R) || compare || spawn {
+            drive := key_pressed(input, KEY_V)
+            if key_pressed(input, KEY_C) && driving { v.hood = !v.hood }
+            if key_pressed(input, KEY_R) || compare || spawn || drive {
+                driving = drive
+                v.hood = false
                 crates = if spawn { crates % 240 + 80 } else { 0 }
                 release(base)
                 // The pool must outlive every room allocated after this mark.
                 if crates > 0 && pool == nil { pool = jobs_open[*PhysicsBatch](4) }
                 base = mark()
-                h.load_room(crates, pool, compare)
+                h.load_room(crates, pool, compare, driving)
                 t = timeline(&h)
                 lag = 0
                 pending = command(&h)
@@ -139,7 +154,16 @@ fn main() -> i64 {
                 if t.playing && h.ticks == t.latest { t.seek(&h, t.latest - 360) }
                 lag = 0
             }
-            if !t.frozen {
+            if !t.frozen && driving {
+                pending.controls = VehicleControl{}
+                if key_down(input, KEY_W) { pending.controls.throttle += 1 }
+                if key_down(input, KEY_S) { pending.controls.throttle -= 1 }
+                if key_down(input, KEY_A) { pending.controls.steering -= 1 }
+                if key_down(input, KEY_D) { pending.controls.steering += 1 }
+                if key_down(input, KEY_SPACE) { pending.controls.brake = 1 }
+                if shift_down(input) { pending.controls.handbrake = 1 }
+                pending.recover = pending.recover || key_pressed(input, KEY_BACKSPACE)
+            } else if !t.frozen {
                 delta := mouse_delta(input)
                 pending.yaw += delta.x * 0.0025
                 pending.pitch = clamp(pending.pitch - delta.y * 0.0025, -1.48, 1.48)
@@ -173,6 +197,7 @@ fn main() -> i64 {
                         if !t.playing { lag = 0; break }
                     } else {
                         t.record(&h, pending)
+                        pending.recover = false
                         pending.blast = false
                         pending.jump = false
                         pending.grab = false
@@ -188,15 +213,17 @@ fn main() -> i64 {
         w.present(v.image.pix, W, H)
         frames += 1
         if smoke && frames == 60 {
-            assert h.ticks == 120 && (crates > 0 || h.hit_impulse > 0) && !h.solver.event_overflow
-            if crates > 0 { assert h.solver.stats.fallbacks == 0 && h.boxes[h.racks].shape.center.y > 0.6 }
+            assert h.ticks == 120 && (driving || crates > 0 || h.hit_impulse > 0) && !h.solver.event_overflow
+            if driving { assert h.car.grounded == 4 && h.car.speed > 6 }
+            else if crates > 0 { assert h.solver.stats.fallbacks == 0 && h.boxes[h.racks].shape.center.y > 0.6 }
             else if comparison { assert h.balls[1].shape.center.y > 1 && h.balls[2].shape.center.z > h.balls[3].shape.center.z }
             else { assert h.joints[2].kind == JointOff }
             crate := h.boxes[h.racks]
-            ball := h.balls[0]
+            car := h.car
+            ball := if driving { BallBody{} } else { h.balls[0] }
             t.seek(&h, 19)
             while h.ticks < t.latest { t.playback(&h) }
-            assert h.balls[0] == ball && h.boxes[h.racks] == crate
+            assert (driving || h.balls[0] == ball) && h.car == car && h.boxes[h.racks] == crate
             print("60 frames", h.ticks, "ticks"); break
         }
         remaining := 16666667 - (time_ns() - now)

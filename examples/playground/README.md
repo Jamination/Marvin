@@ -42,6 +42,42 @@ A short flash marks the contact. Close hits within 20 ticks favour the
 stronger impulse. All balls have the same mass, radius and starting speed
 in the comparison. The coefficients are illustrative game settings.
 
+## Proving ground
+
+Press **V** to enter or restart the driving course. You can also start
+directly on the grid.
+
+```sh
+./build/marvin run examples/playground/main.marv -- --drive
+```
+
+![Driving towards the jump on the Impact Hall circuit](drive.png)
+
+| Key | Action |
+| --- | --- |
+| **W / S** | Accelerate forward or in reverse. Hold the opposite direction to brake first. |
+| **A / D** | Steer left or right |
+| **Space** | Brake all four wheels |
+| **Shift** | Apply the rear handbrake |
+| **C** | Switch between chase and bonnet cameras |
+| **Backspace** | Recover at the last gate with a three-second penalty |
+| **F3** | Inspect suspension compression, wheel loads and contact impulses |
+| **P**, **← / →**, **Enter** | Pause, step and replay the drive |
+| **R** | Return to the original hall |
+
+The clock starts on throttle input. Follow the highlighted gate and the
+gold marker on the map. Drive through all eight gates in order and in
+the correct direction to record a lap. Try the striped ramp on the first
+straight, then brake before the right turn. The blue skid pad on the
+return straight has reduced grip. Try a second lap with a different
+braking point. Restarting clears the session best.
+
+The [course](circuit.marv) uses [standard library vehicles](../../docs/std/physics.md#vehicles).
+A test driver follows the centre line with steering and throttle inputs,
+checks the jump and skid pad, then rewinds and replays the final bend.
+Use `--drive --snapshot` for a chase camera still or add `--debug`
+to inspect the suspension on the ramp.
+
 ## Warehouse
 
 Press **G** to load 80 crates. Press it again for 160, then 240.
@@ -118,7 +154,7 @@ a PNG in the current directory, or exercise a real window for 60 frames.
 The window check fires a scripted shot and requires the centre pin to break.
 Add `--compare` to run the four-ball trial instead. The stress test checks
 the 120 Hz simulation budget across two original replays, a trial with
-the player and a trial that includes profiling and checkpoint recording.
+the player, a recording trial and a drive over the jump.
 
 ```sh
 ./build/marvin run examples/playground/test.marv

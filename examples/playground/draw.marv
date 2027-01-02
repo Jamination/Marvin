@@ -1,3 +1,4 @@
+use "driving.marv"
 use "replay.marv"
 use "../gamekit/font.marv"
 
@@ -9,6 +10,7 @@ const DARK = 0x182936
 const GOLD = 0xffc14a
 
 struct View {
+    hood: bool
     inspecting: bool
     image: Image, atlas: Image, pixels: []u32, depth: []f32
     pos: vec3, right: vec3, up: vec3, forward: vec3
@@ -23,7 +25,7 @@ fn view() -> View {
 
 fn rgba8(c: i64) -> u32 { return u32(0xff000000 | (c >> 16) | (c & 0xff00) | ((c & 255) << 16)) }
 fn shade(c: i64, k: f32) -> i64 {
-    return (i64(f32(c >> 16) * k) << 16) | (i64(f32((c >> 8) & 255) * k) << 8) | i64(f32(c & 255) * k)
+    return (min(255, i64(f32(c >> 16) * k)) << 16) | (min(255, i64(f32((c >> 8) & 255) * k)) << 8) | min(255, i64(f32(c & 255) * k))
 }
 
 // Clip a convex face against the eye plane, then interpolate reciprocal
@@ -278,6 +280,7 @@ fn instruments(v: *View, h: *Hall) {
 }
 
 fn render(v: *View, h: *Hall, help: bool, slow: bool, paused: bool) {
+    if h.car.chassis_plus_one > 0 { v.render_drive(h, help, slow, paused); return }
     v.pos = h.eye()
     v.forward = h.aim()
     v.right = vec3(cos(h.yaw), 0, -sin(h.yaw))
@@ -399,7 +402,7 @@ fn render(v: *View, h: *Hall, help: bool, slow: bool, paused: bool) {
     }
     if help {
         v.rect(20, 481, 920, 40, DARK)
-        v.label(27, 494, if h.crates > 0 { "G CYCLE LOAD    B BLAST   LMB THROW   F3 DEBUG   P PAUSE   T SLOW   R HALL" } else { "WASD  LMB THROW  RMB GRAB  G WAREHOUSE  F COMPARE  F3 DEBUG  P PAUSE  R RESET" }, 2, ICE)
+        v.label(27, 494, if h.crates > 0 { "G CYCLE LOAD    B BLAST   LMB THROW   F3 DEBUG   P PAUSE   T SLOW   R HALL" } else { "WASD  LMB THROW  RMB GRAB  V DRIVE  G WAREHOUSE  F COMPARE  F3 DEBUG  P PAUSE" }, 2, ICE)
     }
     if paused { v.rect(325, 245, 310, 50, DARK); v.label(350, 262, "CLICK TO RESUME", 3, GOLD) }
 }

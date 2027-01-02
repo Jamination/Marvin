@@ -75,8 +75,9 @@ fn inspect(v: *View, h: *Hall, t: *Timeline, d: *PhysicsDebug, mode: i64, paused
     h.world().debug_lines(h.joints, d)
     for i in 0..d.count {
         l := d.lines[d.count - 1 - i]
-        if l.body != BALLS + h.player { v.trace_line(l) }
+        if h.car.chassis_plus_one > 0 || l.body != BALLS + h.player { v.trace_line(l) }
     }
+    if h.car.chassis_plus_one > 0 { v.wheel_readout(h) }
     impact := h.hit_age == 0 && h.hit_impulse > 0
     delta := h.hit_point - v.pos
     if impact && dot(delta, v.forward) > 0.045 {
@@ -153,4 +154,27 @@ fn inspect(v: *View, h: *Hall, t: *Timeline, d: *PhysicsDebug, mode: i64, paused
     v.rect(33 + width, 478, 6, 14, GOLD)
     v.label(36, 503, "P PAUSE / RESUME     ARROWS STEP     SHIFT 1 SEC     HOME / END SEEK     ENTER REPLAY     I IMPACT     T SLOW     F3 DEBUG", 1, ICE)
     if paused { v.rect(325, 245, 310, 50, DARK); v.label(350, 262, "CLICK TO RESUME", 3, GOLD) }
+}
+
+fn wheel_readout(v: *View, h: *Hall) {
+    b := h.boxes[h.player].shape
+    q := normalize(b.rotation)
+    v.rect(20, 263, 184, 146, DARK)
+    v.label(33, 276, "SUSPENSION", 2, ICE)
+    names := [4]str{"FL", "FR", "RL", "RR"}
+    for i, tire in h.car.wheels {
+        mount := b.center + q * tire.mount
+        hub := mount - q * vec3(0, tire.extension, 0)
+        v.trace_line(PhysicsLine{mount, hub, LineJoint, h.player})
+        if tire.load > 0 {
+            v.trace_line(PhysicsLine{hub, tire.hit.point, LineNormal, h.player})
+            v.trace_line(PhysicsLine{tire.hit.point, tire.hit.point + tire.impulse * 0.05, LineImpulse, h.player})
+        }
+        y := 304 + i * 24
+        v.label(33, y, names[i], 1, WHITE)
+        v.rect(54, y, 58, 7, 0x415865)
+        v.rect(54, y, i64(58 * (1 - tire.extension / h.car.settings.travel)), 7, MINT)
+        if tire.load > 0 { v.number(181, y - 3, i64(tire.load)) } else { v.label(156, y, "AIR", 1, GOLD) }
+    }
+    v.label(33, 397, "COMPRESSION      LOAD / N", 1, ICE)
 }
