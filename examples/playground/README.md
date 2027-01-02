@@ -113,7 +113,7 @@ to resume after switching focus.
 The host listens on UDP port 29760 on all IPv4 interfaces. Use a trusted
 local network and allow inbound UDP on that port if needed. Direct addresses
 can include a port. There is no account service, encryption, relay, NAT
-traversal or host migration. Everyone needs the same game build. Closing the
+traversal or host migration. Use matching builds. Updated hosts also accept older HAL1 clients. Closing the
 host ends the room. Solo play stays in memory while you are online.
 
 ![Two players in the shared physics arena](arena.png)
@@ -133,6 +133,9 @@ host ends the room. Solo play stays in memory while you are online.
   correction in millimetres. Replayed counts pending commands reapplied on
   reconciliation. Rewinds counts successful crate replays on the host.
   Dropped counts locally discarded application messages and send failures.
+  On clients, Game RTT includes artificial delay. Buffer shows the adaptive
+  interpolation delay. Holds counts samples that ran out of snapshots.
+  Prop Err shows the latest car or held body correction in millimetres.
 - **F7** cycles added outbound delay from 0 to 200 ms in 50 ms steps.
   **F8** cycles outbound loss from 0 to 20% in 5% steps. These affect game
   messages, including input and snapshot acknowledgements. They leave
@@ -147,9 +150,17 @@ For scripts, start the executable with `--online`, `--host` or
 repository root with `./build/marvin run examples/playground/network_test.marv`.
 
 The host steps physics at 120 Hz, processes inputs at 60 Hz and sends
-per-player snapshots at 30 Hz. Clients predict walking and jumping, then
-replay unacknowledged input after each correction. Other bodies, including
-the car, interpolate about four game ticks behind the latest snapshot.
+per-player snapshots at 30 Hz. Clients predict walking and jumping. Once
+the host confirms control, they also predict driving, grabbing motion,
+drops and throws. The host sends steering, gear and wheel speeds or the
+local grab point alongside the pose. Clients replay pending inputs against
+the floor and walls, then smooth small position and rotation corrections.
+The host resolves collisions with moving objects and mannequin joints.
+Those contacts can still produce visible corrections.
+
+Remote bodies interpolate with a buffer of 2–8 game ticks (33–133 ms)
+adjusted for packet timing. Try turning the car or swinging a crate with
+50 ms of delay on each end, then vary the host delay and watch F3.
 The host limits historical pulse queries to about 200 ms. Only isolated
 crate groups are resimulated. The other solo rooms remain single-player.
 See [std.physics_net](../../docs/std/physics_net.md) for the reusable pieces.

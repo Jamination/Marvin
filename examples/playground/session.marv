@@ -13,7 +13,8 @@ const AUTO = STACK + 12
 const PEOPLE = AUTO + 1
 const SLOTS = PEOPLE + PILOTS
 const PORT = 29760
-const PROTOCOL: u32 = 0x48414c31
+const LEGACY: u32 = 0x48414c31
+const PROTOCOL: u32 = 0x48414c32
 const FIRE = 1
 const GRAB = 2
 const PULSE = 4
@@ -22,9 +23,10 @@ const HOP = 16
 const RESCUE = 32
 const NET_DT: f32 = 1.0 / 60.0
 
-struct Move { axes: vec2, yaw: f32, pitch: f32, buttons: i64, view_tick: i64, seated: bool }
+struct Move { axes: vec2, yaw: f32, pitch: f32, buttons: i64, view_tick: i64 }
 struct Pilot {
     active: bool, received: i64, processed: i64, ack: i64, quiet: i64
+    legacy: bool, sent: i64, arrived: i64
     pending: [128]Move, current: Move, held: GrabConstraint, cooldown: i64
 }
 struct Delayed { peer: *RudpPeer, connection: u64, when_due: i64, n: i64, bytes: [2048]u8 }
@@ -33,7 +35,7 @@ struct MatchRoom {
     players: [PILOTS]Pilot, leases: [SLOTS]ControlLease
     streams: []PoseStream, poses: []NetPose, display: []NetPose, shapes: []NetShape
     history: PoseHistory, interest: SpatialIndex, priority: []u8, ids: []i64
-    predicted: NetPrediction[Move], view_tick: i64, clock: i64, last_snapshot: i64
+    predicted: NetPrediction[Move], view_tick: i64, clock: i64, timeline: SnapshotClock, control: LocalControl
     changed: [SLOTS]i64, contacts: [12][12]i64, edges: [144]CollisionEvent
     adaptive: AdaptiveStep, retries: i64, missed_steps: i64
     saved: []PhysicsSnapshot, replay: IslandReplay, rewinds: i64
@@ -86,6 +88,7 @@ fn make_room(m: *MatchRoom) {
     m.seed = 42
     m.local = -1
     m.predicted = prediction[Move](NetPose{}, 128)
+    if !m.server { m.control.prepare(h) }
     if m.server {
         h.solver.accelerate(1024, 0.06)
         h.solver.isolate_motion(0.08)
@@ -127,10 +130,10 @@ fn stride(c: Move) -> vec3 {
 
 // The prediction model has the same free movement, floor and boundaries.
 // The server corrects player-to-prop collisions on the next snapshot.
-fn free_move(_ctx: *void, p: NetPose, c: Move) -> NetPose {
+fn free_move(p: NetPose, c: Move, seated: bool) -> NetPose {
     next := p
-    next.velocity = if c.seated { vec3(0) } else { stride(c) }
-    next.velocity.y = if !c.seated && c.buttons & HOP != 0 && p.position.y < 0.91 { 5.5 } else { p.velocity.y }
+    next.velocity = if seated { vec3(0) } else { stride(c) }
+    next.velocity.y = if !seated && c.buttons & HOP != 0 && p.position.y < 0.91 { 5.5 } else { p.velocity.y }
     for _i in 0..2 {
         next.velocity.y -= 9.81 * DT
         next.position += next.velocity * DT
@@ -227,7 +230,7 @@ fn action(m: *MatchRoom, i: i64, c: Move) {
             if hit.hit && !hit.limited && hit.body < AUTO {
                 g := h.world().grab(hit)
                 if g.active && m.leases[hit.body].transfer(0, user, m.clock, 45) {
-                    p.held = g; p.held.stiffness = 850; p.held.damping = 60; p.held.max_force = 500
+                    p.held = hall_grab(g.body, g.local_anchor)
                     m.grabs += 1
                 }
             }
@@ -299,7 +302,7 @@ fn server_substep(m: *MatchRoom, sub: i64) {
         b := &h.boxes[PEOPLE + i - BALLS]
         velocity := stride(c)
         if m.leases[AUTO].controller(m.clock) == u16(i + 1) {
-            controls = VehicleControl{throttle: c.axes.y, steering: c.axes.x, brake: if c.buttons & HOP != 0 { 1.0 } else { 0.0 }}
+            controls = drive_input(c)
             velocity = vec3(0)
         }
         velocity.y = if m.leases[AUTO].controller(m.clock) != u16(i + 1) && sub == 0 && c.buttons & HOP != 0 && b.shape.center.y < 0.91 { 5.5 } else { b.velocity.y }
@@ -392,6 +395,7 @@ fn send_inputs(m: *MatchRoom) {
     data: [1024]u8
     w := binary_writer(data[..], LittleEndian)
     w.write_u32(PROTOCOL)
+    w.write_u32(u32(m.clock))
     w.write_u32(u32(m.streams[0].sequence))
     w.write_u32(u32(pred.ack + 1))
     count := min(64, pred.latest - pred.ack)
@@ -411,11 +415,17 @@ fn receive_inputs(m: *MatchRoom, id: i64, data: []u8) {
     if len(data) < 13 { return }
     r := binary_reader(data, LittleEndian)
     protocol, _ := r.read_u32()
+    p := &m.players[id]
+    if !p.active || protocol != (if p.legacy { LEGACY } else { PROTOCOL }) { return }
+    stamp: u32
+    if !p.legacy {
+        if len(data) < 17 { return }
+        stamp, _ = r.read_u32()
+    }
     ack, _ := r.read_u32()
     first, _ := r.read_u32()
     count, _ := r.read_u8()
-    p := &m.players[id]
-    if !p.active || protocol != PROTOCOL || first == 0 || count > 64 || len(data) != 13 + 11 * i64(count) || i64(first) > p.received + 1 || i64(first) + i64(count) > p.processed + 129 || i64(ack) > m.streams[id].sequence { return }
+    if first == 0 || count > 64 || len(data) != r.offset + 11 * i64(count) || i64(first) > p.received + 1 || i64(first) + i64(count) > p.processed + 129 || i64(ack) > m.streams[id].sequence { return }
     commands: [64]Move
     for k in 0..i64(count) {
         x, _ := r.read_i8()
@@ -425,12 +435,13 @@ fn receive_inputs(m: *MatchRoom, id: i64, data: []u8) {
         buttons, _ := r.read_u8()
         tick, _ := r.read_u32()
         if x < -1 || x > 1 || y < -1 || y > 1 || pitch < -14800 || pitch > 14800 || buttons > 63 { return }
-        commands[k] = Move{vec2(f32(x), f32(y)), f32(yaw) / 10000, f32(pitch) / 10000, i64(buttons), i64(tick), false}
+        commands[k] = Move{vec2(f32(x), f32(y)), f32(yaw) / 10000, f32(pitch) / 10000, i64(buttons), i64(tick)}
     }
     for k in 0..i64(count) {
         seq := i64(first) + k
         if seq > p.received { p.pending[seq % 128] = commands[k]; p.received = seq }
     }
+    if i64(stamp) > p.sent { p.sent = i64(stamp); p.arrived = m.clock }
     p.ack = max(p.ack, i64(ack))
 }
 
@@ -444,12 +455,27 @@ fn send_state(m: *MatchRoom, peer: *RudpPeer, id: i64) {
         if k >= AUTO || m.poses[k].owner != 0 { m.priority[k] = 12 }
     }
     m.priority[PEOPLE + id] = 255
+    if m.poses[AUTO].owner == u16(id + 1) { m.priority[AUTO] = 255 }
+    if p.held.active { m.priority[p.held.body] = 255 }
     data: [2048]u8
     w := binary_writer(data[..], LittleEndian)
-    w.write_u32(PROTOCOL); w.write_u8(u8(id)); w.write_u32(u32(p.processed))
+    w.write_u32(if p.legacy { LEGACY } else { PROTOCOL }); w.write_u8(u8(id)); w.write_u32(u32(p.processed))
     w.write_u16(u16(min(65535, m.rewinds)))
     w.write_u16(u16(m.hall.recovery))
     w.write_u16(u16(min(65535, m.shots)))
+    if !p.legacy {
+        w.write_u32(u32(p.sent)); w.write_u32(u32(p.arrived))
+        if m.poses[AUTO].owner == u16(id + 1) {
+            w.write_u8(u8(AUTO + 1))
+            w.write_i8(i8(m.hall.car.gear))
+            w.write_i16(i16(round(m.hall.car.steer * 10000)))
+            for tire in m.hall.car.wheels { w.write_i16(i16(round(clamp(tire.spin * 32, -32767.0, 32767.0)))) }
+        } else if p.held.active {
+            w.write_u8(u8(p.held.body + 1))
+            a := p.held.local_anchor
+            for x in [3]f32{a.x, a.y, a.z} { w.write_i16(i16(round(x * 10000))) }
+        } else { w.write_u8(0) }
+    }
     // Reserve a full page for initial synchronisation. Later updates normally
     // fit in one MTU and the stream carries unsent changes forward.
     limit := if p.ack == 0 || m.streams[id].sequence - p.ack >= 31 { len(data) } else { 1150 }
@@ -458,7 +484,7 @@ fn send_state(m: *MatchRoom, peer: *RudpPeer, id: i64) {
 }
 
 fn receive_state(m: *MatchRoom, data: []u8) {
-    if len(data) < 35 { return }
+    if len(data) < 44 { return }
     r := binary_reader(data, LittleEndian)
     code, _ := r.read_u32()
     id, _ := r.read_u8()
@@ -468,15 +494,40 @@ fn receive_state(m: *MatchRoom, data: []u8) {
     shots, _ := r.read_u16()
     if code != PROTOCOL || id == 0 || i64(id) >= PILOTS || i64(ack) > m.predicted.latest || i64(ack) < m.predicted.ack { return }
     if m.local >= 0 && m.local != i64(id) { return }
+    sent, _ := r.read_u32()
+    received, _ := r.read_u32()
+    key, _ := r.read_u8()
+    state := ControlState{slot: i64(key)}
+    if state.slot > AUTO + 1 || (state.slot > BALLS && state.slot <= RIG) { return }
+    if state.slot == AUTO + 1 {
+        if len(data) < 55 { return }
+        gear, _ := r.read_i8()
+        steer, _ := r.read_i16()
+        if gear < -1 || gear > 5 || steer < -5400 || steer > 5400 { return }
+        state.gear = i64(gear); state.steer = f32(steer) / 10000
+        for j in 0..4 {
+            speed, _ := r.read_i16()
+            state.spin[j] = f32(speed) / 32
+        }
+    } else if key != 0 {
+        if len(data) < 50 { return }
+        x, _ := r.read_i16()
+        y, _ := r.read_i16()
+        z, _ := r.read_i16()
+        state.anchor = vec3(f32(x), f32(y), f32(z)) / 10000
+    }
     stream := &m.streams[0]
     if !stream.decode_poses(data[r.offset..], m.poses) { return }
     own := m.poses[PEOPLE + i64(id)]
     if !own.active { m.ended = true; return }
     if m.local < 0 { m.local = i64(id); m.predicted.current = own }
     m.rewinds = i64(rewinds); m.shots = i64(shots); m.hall.recovery = i64(recovery)
-    m.predicted.reconcile(i64(ack), own, nil, free_move)
+    if !m.timeline.observe_snapshot(m.clock, stream.tick, i64(sent), i64(received), 2) {
+        m.timeline.observe_snapshot(m.clock, stream.tick, 0, 0, 2)
+    }
+    m.correct_control(state, i64(ack), own)
     m.history.record(stream.tick, m.poses)
-    m.last_snapshot = m.clock; m.packets += 1
+    m.packets += 1
 }
 
 fn service_room(m: *MatchRoom) {
@@ -486,8 +537,9 @@ fn service_room(m: *MatchRoom) {
         id := ev.peer.index + 1
         if ev.kind == RudpConnect {
             if m.server {
-                if ev.code != PROTOCOL { rudp_disconnect_now(ev.peer, 0); continue }
+                if ev.code != PROTOCOL && ev.code != LEGACY { rudp_disconnect_now(ev.peer, 0); continue }
                 m.activate(id)
+                m.players[id].legacy = ev.code == LEGACY
             }
         } else if ev.kind == RudpDisconnect {
             if m.server { m.depart(id) } else { m.ended = true }
@@ -514,8 +566,7 @@ fn online_tick(m: *MatchRoom, cmd: Move) {
         }
     } else if m.local >= 0 {
         c.view_tick = m.view_tick
-        c.seated = m.poses[AUTO].owner == u16(m.local + 1)
-        m.predicted.predict(c, nil, free_move)
+        m.predicted.predict(c, m, predict_move)
         m.send_inputs()
     }
     m.flush_messages()
@@ -524,4 +575,135 @@ fn online_tick(m: *MatchRoom, cmd: Move) {
         m.rx_rate = m.host.stats.bytes_received - m.received
         m.sent = m.host.stats.bytes_sent; m.received = m.host.stats.bytes_received
     }
+}
+
+// One confirmed lease, simulated against the five static arena boxes.
+// Scratch never touches the displayed Hall or produces gameplay events.
+struct ControlState { slot: i64, gear: i64, steer: f32, spin: [4]f32, anchor: vec3 }
+struct LocalControl {
+    solver: BoxSolver, boxes: []BoxBody, balls: []BallBody
+    slot: i64, car: Vehicle, grab: GrabConstraint, current: NetPose
+    correction: vec3, turn: quat, error: f32
+    outgoing: NetPose, outgoing_slot: i64, blend: f32
+}
+fn prepare(l: *LocalControl, h: *Hall) {
+    l.solver = box_solver(6)
+    l.solver.gravity = h.solver.gravity
+    l.solver.friction = h.solver.friction
+    l.solver.iterations = h.solver.iterations
+    l.solver.patch_iterations = h.solver.patch_iterations
+    l.boxes = alloc[BoxBody](6)
+    copy(l.boxes[..5], h.boxes[..5])
+    l.balls = alloc[BallBody](1)
+}
+fn drive_input(c: Move) -> VehicleControl {
+    return VehicleControl{throttle: c.axes.y, steering: c.axes.x, brake: if c.buttons & HOP != 0 { 1.0 } else { 0.0 }}
+}
+fn hall_grab(body: i64, anchor: vec3) -> GrabConstraint {
+    return GrabConstraint{active: true, body: body, local_anchor: anchor, stiffness: 850, damping: 60, max_force: 500}
+}
+fn correct_control(m: *MatchRoom, state: ControlState, ack: i64, own: NetPose) {
+    l := &m.control
+    old := l.current
+    previous := l.slot
+    id := state.slot - 1
+    l.slot = 0
+    if id >= 0 && m.poses[id].active && m.poses[id].owner == u16(m.local + 1) {
+        l.slot = state.slot
+        l.current = m.poses[id]
+        l.solver.last_dt = 0 // Discard contacts from the preceding replay.
+        if id < BALLS {
+            l.balls[0] = m.hall.balls[id]
+            l.balls[0].apply_pose(l.current)
+        } else {
+            l.boxes[5] = m.hall.boxes[id - BALLS]
+            l.boxes[5].apply_pose(l.current)
+        }
+        if id == AUTO {
+            l.car = vehicle(5)
+            l.car.gear = state.gear; l.car.steer = state.steer
+            for k in 0..4 { l.car.wheels[k].spin = state.spin[k] }
+        } else { l.grab = hall_grab(if id < BALLS { 0 } else { 5 }, state.anchor) }
+    }
+    m.predicted.reconcile(ack, own, m, predict_move)
+    if previous != 0 && previous != l.slot {
+        l.outgoing_slot = previous
+        l.outgoing = old
+        l.outgoing.position += l.correction
+        l.outgoing.rotation = normalize(l.turn * old.rotation)
+        l.blend = 0
+    }
+    if l.outgoing_slot == l.slot { l.outgoing_slot = 0 }
+    l.error = 0
+    if previous == l.slot && l.slot != 0 {
+        diff := old.position - l.current.position
+        l.error = length(diff)
+        if length(l.correction + diff) < 1.5 {
+            l.correction += diff
+            l.turn = normalize(l.turn * old.rotation * conjugate(l.current.rotation))
+            return
+        }
+    }
+    l.correction = vec3(0)
+    l.turn = quat_identity()
+}
+fn predict_move(ctx: *void, p: NetPose, c: Move) -> NetPose {
+    m := cast[*MatchRoom](ctx)
+    l := &m.control
+    id := l.slot - 1
+    next := free_move(p, c, id == AUTO)
+    if id < 0 { return next }
+    balls := l.balls[..if id < BALLS { 1 } else { 0 }]
+    boxes := l.boxes[..if id < BALLS { 5 } else { 6 }]
+    w := physics_world(&l.solver, balls, boxes)
+    if id == AUTO {
+        if c.buttons & RESCUE != 0 {
+            b := &boxes[5]
+            b.shape.center = vec3(-5, 0.7, -4); b.shape.rotation = quat_identity()
+            b.velocity = vec3(0); b.spin = vec3(0)
+            l.car = vehicle(5)
+            l.correction = vec3(0); l.turn = quat_identity()
+        }
+    } else if l.grab.active && c.buttons & (GRAB | FIRE) != 0 {
+        w.release_grab(&l.grab, if c.buttons & GRAB != 0 { vec3(0) } else { looking(c) * 18 })
+    }
+    for sub in 0..2 {
+        if id == AUTO { w.drive_vehicle(&l.car, drive_input(c), DT) }
+        else if l.grab.active {
+            pos := lerp(p.position, next.position, f32(sub + 1) * 0.5)
+            w.pull(&l.grab, pos + vec3(0, 0.7, 0) + looking(c) * 3, DT)
+        }
+        l.solver.step_mixed(balls, boxes, DT)
+    }
+    l.current = if id < BALLS { net_pose(balls[0]) } else { net_pose(boxes[5]) }
+    l.current.owner = u16(m.local + 1)
+    return next
+}
+
+fn present_client(m: *MatchRoom, dt: f32, fraction: f32) {
+    tick := m.timeline.playback_tick(f64(m.clock) + f64(fraction))
+    m.view_tick = i64(tick)
+    m.history.sample_poses(tick, m.display)
+    m.display[PEOPLE + m.local] = m.predicted.presentation(dt, 12, 1.5)
+    // The camera must leave the car immediately on loss of authority.
+    m.display[AUTO].owner = m.poses[AUTO].owner
+    l := &m.control
+    if l.outgoing_slot > 0 {
+        id := l.outgoing_slot - 1
+        remote := m.display[id]
+        l.blend = min(1.0, l.blend + dt * 8)
+        if remote.active && length(remote.position - l.outgoing.position) < 6 {
+            m.display[id] = blend_net_pose(l.outgoing, remote, l.blend)
+            m.display[id].owner = m.poses[id].owner
+        }
+        if l.blend >= 1 || !remote.active { l.outgoing_slot = 0 }
+    }
+    if l.slot == 0 { return }
+    t := clamp(dt * 15, 0.0, 1.0)
+    l.correction *= 1 - t
+    l.turn = slerp(l.turn, quat_identity(), t)
+    pose := l.current
+    pose.position += l.correction
+    pose.rotation = normalize(l.turn * pose.rotation)
+    m.display[l.slot - 1] = pose
 }

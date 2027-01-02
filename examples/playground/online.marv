@@ -29,7 +29,7 @@ fn network_menu(v: *View, address: str, status: str, editing: bool) {
     v.label(54, 486, "F6 BACK     J EDIT ADDRESS     127.0.0.1 FOR A SECOND LOCAL WINDOW", 2, ICE)
 }
 
-fn online_state(m: *MatchRoom, dt: f32) {
+fn online_state(m: *MatchRoom, dt: f32, fraction: f32) {
     if m.server {
         m.view_tick = m.clock
         for i in 0..SLOTS {
@@ -42,10 +42,7 @@ fn online_state(m: *MatchRoom, dt: f32) {
         }
         return
     }
-    latest := m.streams[0].tick
-    m.view_tick = max(0, min(latest, latest - 4 + m.clock - m.last_snapshot))
-    m.history.sample_poses(f64(m.view_tick), m.display)
-    m.display[PEOPLE + m.local] = m.predicted.presentation(dt, 12, 1.5)
+    m.present_client(dt, fraction)
     h := &m.hall
     for i, p in m.display {
         if !p.active { continue }
@@ -58,6 +55,7 @@ fn online_state(m: *MatchRoom, dt: f32) {
         tire := &h.car.wheels[k]
         tire.mount = vec3(if k % 2 == 0 { -0.82 } else { 0.82 }, 0.10, if k < 2 { 1.3 } else { -1.3 })
         tire.extension = 0.38
+        tire.steer = if m.control.slot == AUTO + 1 { m.control.car.wheels[k].steer } else { 0.0 }
         tire.angle += dot(dir, car.velocity) * dt / 0.34
     }
 }
@@ -122,8 +120,8 @@ fn draw_floor(v: *View, m: *MatchRoom) {
     }
 }
 
-fn online_view(v: *View, m: *MatchRoom, c: Move, dt: f32, stats: bool, paused: bool) {
-    m.online_state(dt)
+fn online_view(v: *View, m: *MatchRoom, c: Move, dt: f32, fraction: f32, stats: bool, paused: bool) {
+    m.online_state(dt, fraction)
     v.warehouse = true
     car := m.display[AUTO]
     driving := car.owner == u16(m.local + 1)
@@ -154,12 +152,12 @@ fn online_view(v: *View, m: *MatchRoom, c: Move, dt: f32, stats: bool, paused: b
     if !driving && car.owner != 0 { v.number(830, 26, i64(car.owner)) }
     v.label(706, 49, if m.hall.recovery > 0 { "MANNEQUIN   /   DOWN" } else { "MANNEQUIN   /   ACTIVE" }, 1, ICE)
     if stats {
-        v.rect(16, 79, 200, 180, INK)
-        names := [7]str{"PING MS", "TX BYTES/S", "RX BYTES/S", "ERROR MM", "REPLAYED", "REWINDS", "DROPPED"}
+        v.rect(16, 79, 200, if m.server { 180 } else { 272 }, INK)
+        names := [11]str{"PING MS", "TX BYTES/S", "RX BYTES/S", "ERROR MM", "REPLAYED", "REWINDS", "DROPPED", "GAME RTT MS", "BUFFER MS", "HOLDS", "PROP ERR MM"}
         ping := 0
         for peer in m.host.peers { if peer.state == RudpConnected { ping = max(ping, i64(peer.stats.rtt_ms)) } }
-        values := [7]i64{ping, m.tx_rate, m.rx_rate, i64(m.predicted.error * 1000), m.predicted.replayed, m.rewinds, m.dropped}
-        for i, x in values { v.label(30, 96 + i * 23, names[i], 1, ICE); v.number(190, 92 + i * 23, x) }
+        values := [11]i64{ping, m.tx_rate, m.rx_rate, i64(m.predicted.error * 1000), m.predicted.replayed, m.rewinds, m.dropped, i64(m.timeline.round_trip * 1000 / 60), i64(m.timeline.buffer * 1000 / 60), m.timeline.holds, i64(m.control.error * 1000)}
+        for i, x in values[..if m.server { 7 } else { 11 }] { v.label(30, 96 + i * 23, names[i], 1, ICE); v.number(190, 92 + i * 23, x) }
     }
     if !driving { v.rect(473, 269, 15, 2, WHITE); v.rect(479, 263, 2, 15, WHITE); v.rect(478, 268, 4, 4, ORANGE) }
     v.rect(16, 466, 928, 58, INK)
@@ -237,7 +235,7 @@ fn play_online(w: *Window, v: *View, m: *MatchRoom, smoke: bool) -> bool {
         }
         if m.local < 0 {
             v.rect(0, 0, W, H, INK); v.label(287, 237, "CONNECTING", 5, ICE); v.label(332, 309, "ESC CANCEL", 2, GOLD)
-        } else { v.online_view(m, c, elapsed, stats, paused) }
+        } else { v.online_view(m, c, elapsed, lag / NET_DT, stats, paused) }
         w.present(v.image.pix, W, H)
         pace_online(now)
     }

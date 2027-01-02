@@ -24,6 +24,7 @@ fn main() {
     scratch := alloc[NetPose](12)
     pred := prediction[vec3](bodies[0], 3)
     when MEMORY_COUNTING { start := memory_stats() }
+    clock_check()
     assert net_interest(&tree, Sphere{vec3(0), 5}, ids, priority, 1) == 6
     n := tx.encode_poses(1, 0, bodies, priority, bytes)
     assert n > 20 && tx.records == 6
@@ -118,4 +119,37 @@ fn rollback_check() {
     assert replay.commit_replay(w, joints)
     assert boxes[0].shape.center.x > 0 && boxes[3] == before
     when MEMORY_COUNTING { assert memory_since(start).allocations == 0 }
+}
+
+fn clock_check() {
+    c: SnapshotClock
+    assert c.playback_tick(10) == 0
+    assert !c.observe_snapshot(12, 101, 13, 99, 2)
+    assert !c.observe_snapshot(12, 101, 11, 90, 2)
+    assert !c.observe_snapshot(12, 101, 0, 0, 0)
+    assert c.observe_snapshot(12, 109, 0, 0, 2)
+    assert !c.synced && c.buffer == 2
+    // Three ticks each way, one tick waiting for a host snapshot.
+    assert c.observe_snapshot(14, 111, 7, 110, 2)
+    assert c.synced && c.offset == 100 && c.round_trip == 6
+    assert c.playback_tick(14.5) == 109.5
+    assert !c.observe_snapshot(15, 111, 8, 111, 2)
+    assert !c.observe_snapshot(13, 113, 8, 111, 2)
+    assert c.playback_tick(22) == 111 && c.holds == 1
+    assert c.observe_snapshot(22, 113, 7, 110, 2)
+    assert c.round_trip == 6 && c.buffer > 2
+    assert c.observe_snapshot(22, 119, 15, 118, 2)
+    assert c.buffer <= 8 && c.jitter > 0
+    last := c.playback_tick(22.5)
+    for i in 1..=160 {
+        local := 22 + i * 2
+        assert c.observe_snapshot(local, local + 97, local - 7, local + 96, 2)
+        now := c.playback_tick(f64(local))
+        assert now >= last && now <= f64(c.latest)
+        last = now
+    }
+    assert c.buffer < 2.05 && abs(last - f64(c.latest) + 2) < 0.05
+    c = SnapshotClock{}
+    assert c.observe_snapshot(100, 4000000000, 0, 0, 2)
+    assert c.playback_tick(100) == 4000000000
 }

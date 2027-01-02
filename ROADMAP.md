@@ -21,6 +21,10 @@ to the documentation or a runnable example.
 
 ## Completed milestones
 
+- [x] [Clock synchronisation and adaptive interpolation](docs/std/physics_net.md#adaptive-snapshot-playback)
+  with host-confirmed vehicle and held object prediction in
+  [Impact Hall](examples/playground/#network-play).
+
 - [x] [Independent motion islands](docs/std/physics.md#independent-motion-islands),
   contact graph reuse and a [large-world impact benchmark](examples/physics_scale.marv).
   Impact Hall uses local sweep clocks in the warehouse and on the multiplayer host.

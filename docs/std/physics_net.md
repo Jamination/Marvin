@@ -101,6 +101,37 @@ fractional server tick slightly behind the latest update with
 use slerp and discrete fields change at the newer sample. Outside the window
 it holds the nearest endpoint and returns false. Empty history writes nothing.
 
+### Adaptive snapshot playback
+
+Keep a zeroed `SnapshotClock` beside each incoming history. Both simulation
+clocks must use the same tick rate. Their start times can differ. For each
+accepted snapshot call
+`clock.observe_snapshot(local, server, sent, received, interval)`.
+
+- `local` is the arrival tick on the client and `server` is the snapshot tick.
+- Echo the client's input send tick as `sent` along with the corresponding
+  host receipt tick as `received`. Use two zeroes before the first echo.
+  Start packet timestamps at one.
+- `interval` is the expected number of simulation ticks between snapshots.
+  For 30 snapshots per second at 60 Hz, pass 2.
+
+Stale snapshots and impossible timing samples return false without changing
+the clock. For a valid pose with unusable echo data, retry with two zeroes.
+A fresh echo estimates round trip after subtracting time spent waiting on the
+host. Once `synced`, adding `offset` to the local tick estimates the host tick.
+Asymmetric routes can bias this estimate. Never use it to grant authority.
+
+Each render, pass `clock.playback_tick(f64(localTick) + fraction)` to
+`history.sample_poses`. Include the fractional simulation tick only once.
+Playback waits at the first snapshot while the buffer fills. It increases
+the target delay quickly when packets arrive unevenly and reduces it slowly
+as delivery stabilises. The buffer ranges from one to four snapshot intervals
+in addition to estimated travel time. Playback catches up at up to 110%
+speed or skips ahead after a long interruption. It never reverses or runs
+past the latest snapshot. `holds` counts samples clipped at that endpoint.
+Keep enough history for the buffer and reset both objects on reconnect.
+The clock uses no heap storage.
+
 ## Server decisions
 
 - `ControlLease` starts free. Use `transfer(expected, next, tick, duration)`

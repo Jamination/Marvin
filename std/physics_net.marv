@@ -224,6 +224,69 @@ fn decode_poses(s: *PoseStream, data: []u8, out: []NetPose) -> bool {
     return true
 }
 
+// All times are ticks at the same fixed rate, with independent origins.
+// Echo the client's send tick and the host's receive tick in a snapshot.
+// Zero for both means no timing exchange has completed yet.
+struct SnapshotClock {
+    latest: i64, arrival: i64, echo: i64, synced: bool
+    offset: f64, round_trip: f64, jitter: f64, buffer: f64
+    cursor: f64, sampled: f64, holds: i64
+}
+
+fn observe_snapshot(c: *SnapshotClock, local: i64, server: i64, sent: i64, received: i64, interval: i64) -> bool {
+    if interval <= 0 || server <= c.latest || local < c.arrival || sent < 0 || received < 0 || sent > local || received > server || (sent == 0) != (received == 0) { return false }
+    elapsed := local - sent - (server - received)
+    if sent > 0 && elapsed < 0 { return false }
+    period := f64(interval)
+    if c.latest == 0 {
+        c.offset = f64(server - local)
+        c.cursor = f64(server)
+        c.sampled = f64(local)
+        c.buffer = period
+    } else {
+        // Arrival variation includes batching. A lost snapshot can also
+        // starve the buffer even if transit times are perfectly steady.
+        gap := f64(local - c.arrival)
+        delta := abs(gap - f64(server - c.latest))
+        c.jitter += (delta - c.jitter) / 8
+        target := clamp(max(gap, period + 2 * c.jitter), period, 4 * period)
+        c.buffer += (target - c.buffer) * if target > c.buffer { 0.5 } else { 0.04 }
+    }
+    if sent > c.echo {
+        trip := f64(elapsed)
+        estimate := f64(server - local) + trip * 0.5
+        if !c.synced {
+            c.offset = estimate
+            c.round_trip = trip
+            c.synced = true
+        } else {
+            c.offset += clamp((estimate - c.offset) / 8, -0.25, 0.25)
+            c.round_trip += (trip - c.round_trip) / 8
+        }
+        c.echo = sent
+    } else if !c.synced {
+        c.offset += clamp(f64(server - local) - c.offset, -0.25, 0.25)
+    }
+    c.latest = server
+    c.arrival = local
+    return true
+}
+
+// Slew towards the buffered server clock. Never run backwards or extrapolate.
+fn playback_tick(c: *SnapshotClock, local: f64) -> f64 {
+    if c.latest == 0 || local <= c.sampled { return c.cursor }
+    dt := local - c.sampled
+    c.sampled = local
+    target := local + c.offset - c.round_trip * 0.5 - c.buffer
+    advance := target - c.cursor
+    if advance > 0 {
+        if advance < 8 * c.buffer { advance = min(advance, dt * 1.1) }
+        if c.cursor + advance > f64(c.latest) { c.holds += 1 }
+        c.cursor = min(f64(c.latest), c.cursor + advance)
+    }
+    return c.cursor
+}
+
 // Fixed tick samples. Keep the tick origin integral even in long sessions.
 struct PoseHistory { ticks: []i64, frames: []NetPose, slots: i64, head: i64, count: i64 }
 fn pose_history(slots: i64, capacity: i64) -> PoseHistory {

@@ -3,6 +3,7 @@ use "session.marv"
 
 fn main() {
     car_and_mannequin()
+    responsive_controls()
     s := new[MatchRoom]()
     c := new[MatchRoom]()
     a := new[MatchRoom]()
@@ -38,10 +39,10 @@ fn main() {
         if i > 180 && i < 280 { cmd.axes.y = 1 }
         if i == 380 { cmd.yaw = -0.24; cmd.pitch = -0.07; cmd.buttons = PULSE }
         c.online_tick(cmd)
-        if c.local >= 0 { c.view_tick = c.streams[0].tick - 4 }
+        if c.local >= 0 { c.present_client(NET_DT, 0) }
         if i >= 20 { a.online_tick(Move{buttons: if i == 200 { DRIVE } else { 0 }}) }
         if i >= 40 { b.online_tick(Move{}) }
-        if i == 240 { assert s.leases[AUTO].controller(s.clock) == 2 && a.poses[AUTO].owner == 2 }
+        if i == 240 { assert c.control.slot == AUTO + 1 && a.control.slot == 0; assert s.leases[AUTO].controller(s.clock) == 2 && a.poses[AUTO].owner == 2 }
         if s.hall.car.speed > 5 { moved = true }
         if b.hall.recovery > 0 { down = true }
     }
@@ -53,6 +54,7 @@ fn main() {
     assert s.shots == 2 && c.shots == 2 && down && moved && s.drives == 1
     assert s.pulses == 1 && s.rewinds == 1 && b.rewinds == 1
     assert c.packets > 150 && c.predicted.ack > 400 && c.dropped > 0 && s.dropped > 0
+    assert c.control.slot == 0 && c.timeline.synced
     assert s.leases[AUTO].controller(s.clock) == 0
     for i in 0..25 {
         a.online_tick(Move{buttons: if i == 0 { DRIVE } else { 0 }})
@@ -118,4 +120,75 @@ fn car_and_mannequin() {
     }
     assert down && c.packets > 90 && car.shape.center.z > 13
     assert abs(c.poses[AUTO].position.z - car.shape.center.z) < 0.05
+}
+
+// The server starts earlier. Check the rendered result before the input
+// can reach the server, then reconcile through jitter and a handoff.
+fn responsive_controls() {
+    block := mark()
+    defer { release(block) }
+    s := new[MatchRoom]()
+    c := new[MatchRoom]()
+    assert s.open_room(true, ipv4(127, 0, 0, 1, 0))
+    for _i in 0..40 { s.online_tick(Move{}) }
+    assert c.open_room(false, ipv4(127, 0, 0, 1, s.host.addr.port))
+    defer { c.close_room(); s.close_room() }
+    s.delay = 4; c.delay = 4
+    for i in 0..50 {
+        s.online_tick(Move{})
+        c.online_tick(Move{buttons: if i == 15 { DRIVE } else { 0 }})
+        if c.local >= 0 { c.present_client(NET_DT, 0) }
+    }
+    assert c.timeline.synced && abs(c.timeline.offset - 40) < 1 && c.timeline.round_trip == 9
+    assert c.control.slot == AUTO + 1
+    start := c.display[AUTO].position
+    for _i in 0..4 {
+        s.online_tick(Move{})
+        c.online_tick(Move{axes: vec2(1, 1)})
+        c.present_client(NET_DT, 0)
+    }
+    assert s.players[1].current.axes == vec2(0)
+    assert c.control.car.steer > 0 && c.display[AUTO].position.z > start.z
+    assert c.display[AUTO].position.z > c.poses[AUTO].position.z
+    last := c.timeline.cursor
+    peak: f64
+    for i in 0..90 {
+        s.delay = if i < 30 { (i / 2) % 7 } else { 4 }
+        s.online_tick(Move{})
+        c.online_tick(Move{buttons: if i == 45 { DRIVE } else { 0 }})
+        c.present_client(NET_DT, 0.5)
+        assert c.timeline.cursor >= last && c.timeline.cursor <= f64(c.streams[0].tick)
+        last = c.timeline.cursor
+        peak = max(peak, c.timeline.buffer)
+    }
+    assert peak > 3 && c.timeline.buffer < peak
+    assert c.control.slot == 0 && c.display[AUTO].owner == 0
+    target := &s.hall.boxes[STACK - BALLS]
+    target.shape.center = spawn_point(1) + vec3(0, 0.7, 3)
+    target.shape.rotation = quat_identity()
+    target.velocity = vec3(0); target.spin = vec3(0); target.sleeping = false
+    for i in 0..30 {
+        s.online_tick(Move{})
+        c.online_tick(Move{buttons: if i == 0 { GRAB } else { 0 }})
+        c.present_client(NET_DT, 0)
+    }
+    assert c.control.slot == STACK + 1 && c.control.grab.active
+    assert length(c.control.grab.local_anchor - s.players[1].held.local_anchor) < 0.001
+    x := c.display[STACK].position.x
+    for _i in 0..4 {
+        s.online_tick(Move{})
+        c.online_tick(Move{yaw: 0.6})
+        c.present_client(NET_DT, 0)
+    }
+    assert c.display[STACK].position.x > x + 0.01 && s.players[1].current.yaw == 0
+    c.online_tick(Move{buttons: FIRE})
+    assert !c.control.grab.active && s.players[1].held.active
+    for _i in 0..30 {
+        s.online_tick(Move{})
+        c.online_tick(Move{})
+        c.present_client(NET_DT, 0)
+    }
+    assert c.control.slot == 0 && c.control.outgoing_slot == 0
+    assert !s.players[1].held.active && s.shots == 0 && s.grabs == 1
+    print("control replay", c.timeline.round_trip, peak, c.timeline.buffer, c.timeline.holds)
 }
