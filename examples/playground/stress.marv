@@ -1,7 +1,7 @@
 // Seed 42 previously lost 8.1 ms at tick 4184 when a chain of impacts
 // pinned two targets against the back wall. Exercise every tick, not just
 // the final poses. The time budget covers simulation and event collection.
-use "hall.marv"
+use "replay.marv"
 use std.time
 
 fn main() {
@@ -9,6 +9,7 @@ fn main() {
     // Repeated sliding contacts with a thin panel on the floor at tick 797.
     replay(190, 960, true)
     replay(42, 4800, false)
+    recording_budget()
 }
 
 fn replay(seed: u64, ticks: i64, original: bool) {
@@ -58,4 +59,34 @@ fn replay(seed: u64, ticks: i64, original: bool) {
     assert h.shot == ticks / 16 && hits >= h.shot
     print(if original { "original" } else { "interactive" }, "seed", seed, "throws", h.shot, "swept impacts", hits, "worst window p95 ns", peak_p95, "ticks over budget", missed)
     assert peak_p95 <= budget.limit_ns, "Impact Hall exceeded its 120 Hz physics budget"
+}
+
+// Include profiling, recording and checkpoint copies in the tick budget.
+// The other replays separately enforce zero copies in the solver itself.
+fn recording_budget() {
+    h: Hall
+    h.setup()
+    when MEMORY_COUNTING { before := memory_stats() }
+    t := timeline(&h)
+    when MEMORY_COUNTING { print("history bytes", memory_since(before).allocated_bytes) }
+    budget := frame_budget(8333333, 240)
+    peak: i64
+    missed := 0
+    when MEMORY_COUNTING { start := memory_stats() }
+    for i in 0..HISTORY {
+        c := command(&h)
+        c.launch = i % 40 == 0
+        now := time_ns()
+        t.record(&h, c)
+        budget.record_ns(time_ns() - now)
+        assert h.solver.unspent_time == 0 && !h.solver.event_overflow
+        if (i + 1) % 240 == 0 {
+            stats := budget.frame_stats()
+            peak = max(peak, stats.p95_ns)
+            missed += stats.missed
+        }
+    }
+    when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 }
+    print("recording ticks", h.ticks, "worst window p95 ns", peak, "ticks over budget", missed)
+    assert peak <= budget.limit_ns
 }

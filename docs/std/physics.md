@@ -740,13 +740,107 @@ split so the player can walk through a swinging door, stand on a crate
 and be knocked back by loose balls. The game reconciles the walker and
 the rigid body each tick. The controller still decides how to handle a crush.
 
+## Snapshots and replay
+
+Reserve a checkpoint once per slot. Capture between steps, then restore into
+a world with the same body and joint counts and the same solver capacities.
+The destination keeps its own buffers. Both operations return false before
+writing on a layout mismatch. A zero snapshot has no storage and a newly
+reserved snapshot has no saved state.
+
+```marvin
+use std.physics
+
+fn main() {
+    balls := []BallBody{BallBody{shape: Sphere{vec3(0, 2, 0), 0.5}, inverse_mass: 1}}
+    boxes := []BoxBody{}
+    joints := []Joint{}
+    solver := box_solver(1)
+    solver.gravity.y = -10
+    world := physics_world(&solver, balls, boxes)
+    saved := physics_snapshot(world, joints)
+    assert saved.capture(world, joints)
+    solver.step_mixed(balls, boxes, joints, 1.0 / 120.0)
+    after := balls[0]
+    assert saved.restore(world, joints)
+    solver.step_mixed(balls, boxes, joints, 1.0 / 120.0)
+    assert balls[0] == after
+}
+```
+
+For the sphere solver use `ball_snapshot(&solver, balls, walls)` and pass
+those same three arguments to `capture` and `restore`. For boxes alone use
+a mixed world with an empty sphere slice.
+
+Snapshots store bodies, solver settings, material and filter edits, joint
+state, warm contacts, sleep history, current results and trigger history as
+applicable. Capture and restore copy slices without allocating. Each slot
+reserves a full solver and its body arrays. Treat the slot as opaque.
+Assigning it to another variable shares the same buffers. Keep the arena
+and all referenced hulls and meshes alive and geometry unchanged. These
+in-memory snapshots contain pointers and are unsuitable for disk or network
+serialization.
+
+Record game state separately, including any random generator, moving
+platform history, held objects and the inputs applied on each fixed tick.
+Replay with the same build, machine, time step and body ordering. Floating
+point results may differ across targets or compiler settings.
+[Impact Hall](../../examples/playground/replay.marv) demonstrates a ring of
+checkpoints and tick commands. Use the game's tick counter for indexing.
+The solver's internal tick can skip a value to invalidate cached contacts.
+
+## Debug drawing
+
+```marvin
+debug := PhysicsDebug{lines: alloc[PhysicsLine](4096), shapes: true,
+    contacts: true, joints: true, velocities: true}
+world.debug_lines(joints, &debug)
+for line in debug.lines[..debug.count] {
+    // Draw line.a to line.b in world space using line.kind and line.body.
+}
+```
+
+Each call resets the count and overflow flag. A zero configuration draws
+nothing. The buffer fills with contacts first, then joints, velocities
+and geometry. Check `debug.overflow` for truncation. No renderer or
+per-call allocation is required.
+
+- `shapes` draws enabled colliders including children, hulls and mesh
+  triangles. The line kind distinguishes fixed, dynamic, sleeping,
+  kinematic and trigger shapes. `bounds` adds world-axis aligned boxes.
+- `contacts` uses the most recent collision events. Give the solver a
+  nonzero pair capacity and check `event_overflow`. White normals in
+  Impact Hall extend 0.24 world units. The impulse extension scales by
+  0.06 units per newton-second up to two units. Each event uses body A.
+- `joints` shows anchor connections, hinge axes, reference arms and
+  enabled angle limits. Joint lines use body B. `velocities` shows
+  displacement at the current linear velocity over 0.1 seconds.
+
+## Solver profiling
+
+Set `solver.profiling = true` before a step to measure that step. Read
+`solver.profile.total_ns` and the phase durations in nanoseconds. Preparation
+includes validation and wake decisions. `advance_ns` covers continuous motion,
+`warm_ns` covers contact preparation and cache reuse, and `solve_ns` covers
+iterative contact and constraint solving. `events_ns` measures the mixed
+solver's final event pass. `sleep_ns` includes saving state for the next
+step. Work done inside another phase counts toward that phase. Unused phases
+are zero. Timings exclude game code, snapshots, drawing and presentation.
+
+Profiling defaults off. A disabled step clears the profile without reading
+the clock. Restoring a snapshot restores the saved measurements and leaves
+the destination's profiling switch alone. Never feed timings into replay
+decisions.
+
 ## Repeatable measurement
 
 The [Impact Hall replays](../../examples/playground/stress.marv) check
-two previously stalled impact sequences and the current interactive hall. Run them with
+two previously stalled impact sequences, the current interactive hall and a
+1,200-tick recording with profiling enabled. Run them with
 `./build/marvin run examples/playground/stress.marv --count-memory`.
 [Verification](../../verify.sh) requires no incomplete steps, event
-overflow, tick allocations or slice copies. Each 240-tick window must
+overflow or tick allocations. Only the recording run permits slice copies
+for its checkpoints. Each 240-tick window must
 keep its 95th percentile within 8.33 ms. The test reports individual
 misses separately. Timings cover simulation and impact
 readout updates, plus character movement in the interactive replay. They

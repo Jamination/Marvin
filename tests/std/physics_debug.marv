@@ -1,0 +1,37 @@
+use std.physics
+fn main() {
+    s := box_solver(2, 1, 1, 4)
+    boxes := []BoxBody{BoxBody{shape: Obb{half: vec3(1)}}, BoxBody{shape: Obb{center: vec3(0, 1.5, 0), half: vec3(0.5)}, inverse_mass: 1}}
+    s.gravity.y = -10
+    w := physics_world(&s, []BallBody{}, boxes)
+    joints := []Joint{Joint{}}
+    s.step_mixed(w.balls, boxes, joints, 0.01)
+    lines := alloc[PhysicsLine](256)
+    d: PhysicsDebug
+    when MEMORY_COUNTING { start := memory_stats() }
+    w.debug_lines(joints, &d)
+    assert d.count == 0 && !d.overflow
+    d.shapes = true
+    w.debug_lines(joints, &d)
+    assert d.overflow && d.count == 0
+    d.lines = lines[..24]
+    w.debug_lines(joints, &d)
+    assert !d.overflow && d.count == 24 && lines[0].kind == LineFixed && lines[12].kind == LineDynamic
+    assert length(lines[0].b - lines[0].a) == 2
+    s.children[0] = Collider{body: 1, radius: 0.2, half_segment: 1, filter: CollisionFilter{trigger: true}}
+    joints[0] = Joint{kind: HingeJoint, a: 0, b: 1, axis_a: vec3(0, 1, 0), axis_b: vec3(0, 1, 0), limits: true, max_angle: 1}
+    boxes[1].velocity.x = 2
+    d = PhysicsDebug{lines: lines, contacts: true, joints: true, velocities: true, shapes: true, bounds: true}
+    w.debug_lines(joints, &d)
+    assert !d.overflow && lines[0].kind == LineNormal && lines[1].kind == LineImpulse
+    limits := 0
+    triggers := 0
+    for l in lines[..d.count] {
+        if l.kind == LineLimit { limits += 1 }
+        if l.kind == LineTrigger { triggers += 1; assert l.body == 1 }
+        if l.kind == LineVelocity { assert (l.b - l.a).x == 0.2 }
+    }
+    assert limits == 18 && triggers == 68
+    when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 && work.copies == 0 }
+    print("debug ok")
+}

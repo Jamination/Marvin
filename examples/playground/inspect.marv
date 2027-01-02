@@ -1,0 +1,157 @@
+use "draw.marv"
+
+const MINT = 0x63ffce
+const PINK = 0xff5084
+
+fn line_color(k: PhysicsLineKind) -> i64 {
+    if k == LineFixed { return 0x7495a8 }
+    if k == LineSleeping { return 0xadb8ce }
+    if k == LineKinematic { return GOLD }
+    if k == LineTrigger { return 0xe198ff }
+    if k == LineBounds { return 0x90ccff }
+    if k == LineNormal { return 0xffffff }
+    if k == LineImpulse { return PINK }
+    if k == LineVelocity { return 0x36ddff }
+    if k == LineJoint { return ORANGE }
+    if k == LineLimit { return GOLD }
+    return MINT
+}
+
+fn project_line(v: *View, p: vec3) -> vec3 {
+    iz := 1.0 / dot(p, v.forward)
+    return vec3(480 + 430 * dot(p, v.right) * iz, 270 - 430 * dot(p, v.up) * iz, iz)
+}
+
+// Clip in front of the eye before perspective division, then clip the
+// projected segment so raster work stays bounded near the camera.
+fn trace_line(v: *View, line: PhysicsLine) {
+    a := line.a - v.pos
+    b := line.b - v.pos
+    z := dot(a, v.forward)
+    w := dot(b, v.forward)
+    near: f32 = 0.045
+    if z < near && w < near { return }
+    if z < near { a = lerp(a, b, (near - z) / (w - z)) }
+    else if w < near { b = lerp(a, b, (near - z) / (w - z)) }
+    p := v.project_line(a)
+    q := v.project_line(b)
+    lo: f32 = 0
+    hi: f32 = 1
+    for axis in 0..2 {
+        end := if axis == 0 { 959.0 } else { 539.0 }
+        delta := q[axis] - p[axis]
+        if delta == 0 {
+            if p[axis] < 0 || p[axis] > end { return }
+            continue
+        }
+        u := -p[axis] / delta
+        r := (end - p[axis]) / delta
+        lo = fmax(lo, fmin(u, r))
+        hi = fmin(hi, fmax(u, r))
+        if hi < lo { return }
+    }
+    first := lerp(p, q, lo)
+    last := lerp(p, q, hi)
+    steps := 1 + i64(fmax(abs(last.x - first.x), abs(last.y - first.y)))
+    color := rgba8(line_color(line.kind))
+    bold := line.kind == LineNormal || line.kind == LineImpulse || line.kind == LineVelocity || line.kind == LineJoint
+    for i in 0..=steps {
+        point := lerp(first, last, f32(i) / f32(steps))
+        x := clamp(i64(point.x + 0.5), 0, W - 1)
+        y := clamp(i64(point.y + 0.5), 0, H - 1)
+        index := y * W + x
+        if !bold && point.z * 1.02 < v.depth[index] { continue }
+        v.pixels[index] = color
+        if bold && x + 1 < W && y + 1 < H { v.pixels[index + 1] = color; v.pixels[index + W] = color }
+    }
+}
+
+fn number(v: *View, x: i64, y: i64, n: i64) {
+    digits := "0123456789"
+    k := n
+    for i in 0..9 {
+        d := k % 10
+        v.label(x - 12 * i, y, digits[d..d + 1], 2, 0xffffff)
+        k /= 10
+        if k == 0 { break }
+    }
+}
+
+fn inspect(v: *View, h: *Hall, t: *Timeline, d: *PhysicsDebug, mode: i64, paused: bool, slow: bool) {
+    v.inspecting = true
+    v.render(h, false, false, false)
+    v.inspecting = false
+    d.shapes = mode == 0
+    d.bounds = mode == 1
+    h.world().debug_lines(h.joints, d)
+    for i in 0..d.count {
+        l := d.lines[d.count - 1 - i]
+        if l.body != BALLS + h.player { v.trace_line(l) }
+    }
+    impact := h.hit_age == 0 && h.hit_impulse > 0
+    delta := h.hit_point - v.pos
+    if impact && dot(delta, v.forward) > 0.045 {
+        center := v.project_line(delta)
+        if center.x >= 18 && center.x < W - 18 && center.y >= 18 && center.y < H - 18 {
+            for sign in [2]i64{-1, 1} {
+                x := i64(center.x) + sign * 15
+                y := i64(center.y) + sign * 15
+                v.rect(x - 1, i64(center.y) - 6, 3, 13, PINK)
+                v.rect(i64(center.x) - 6, y - 1, 13, 3, PINK)
+            }
+        }
+    }
+    v.rect(20, 18, 920, 42, DARK)
+    v.rect(20, 18, 5, 42, MINT)
+    v.label(38, 32, "IMPACT HALL", 2, ICE)
+    v.label(202, 32, if paused { "UNFOCUSED" } else if t.playing { "REPLAY" } else if t.frozen { "PAUSED" } else if slow { "SLOW" } else { "LIVE" }, 2, GOLD)
+    v.label(340, 32, "TICK", 2, ICE)
+    v.number(483, 32, h.ticks)
+    v.label(541, 32, "EVENTS", 2, ICE)
+    v.number(653, 32, h.solver.event_count)
+    v.label(713, 32, "SLEEPING", 2, ICE)
+    v.number(907, 32, h.solver.sleeping_count)
+    p := h.solver.profile
+    v.rect(20, 70, 184, 184, DARK)
+    v.label(33, 83, "STEP / US", 1, ICE)
+    v.number(180, 80, p.total_ns / 1000)
+    names := [6]str{"PREPARE", "ADVANCE", "WARM", "SOLVE", "EVENTS", "SLEEP"}
+    times := [6]i64{p.prepare_ns, p.advance_ns, p.warm_ns, p.solve_ns, p.events_ns, p.sleep_ns}
+    for i, n in times {
+        y := 106 + i * 24
+        v.label(33, y, names[i], 1, ICE)
+        v.number(180, y - 4, n / 1000)
+        v.rect(33, y + 13, 158, 3, 0x415865)
+        if p.total_ns > 0 { v.rect(33, y + 13, n * 158 / p.total_ns, 3, if i == 3 { GOLD } else { MINT }) }
+    }
+    if impact {
+        v.rect(750, 70, 190, 88, DARK)
+        v.label(763, 82, "IMPACT", 2, PINK)
+        v.label(763, 111, "IMPULSE / NS", 1, ICE)
+        v.meter(916, 105, h.hit_impulse)
+        v.label(763, 135, "SPEED / M/S", 1, ICE)
+        v.meter(916, 129, h.hit_speed)
+    }
+    v.rect(20, 443, 920, 80, DARK)
+    v.label(35, 455, if d.overflow || h.solver.event_overflow { "OVERFLOW" } else if mode == 0 { "F4 SHAPES" } else if mode == 1 { "F4 BOUNDS" } else { "F4 CONTACTS" }, 2, MINT)
+    v.label(216, 455, "NORMAL", 2, 0xffffff)
+    v.label(329, 455, "IMPULSE", 2, PINK)
+    v.label(450, 455, "VELOCITY", 2, 0x36ddff)
+    v.label(589, 455, "JOINT", 2, ORANGE)
+    v.label(717, 455, "END", 2, ICE)
+    v.number(909, 455, t.latest)
+    width := if t.latest > t.oldest { (h.ticks - t.oldest) * 884 / (t.latest - t.oldest) } else { 0 }
+    v.rect(36, 483, 884, 4, 0x547381)
+    v.rect(36, 483, width, 4, MINT)
+    if t.latest > t.oldest {
+        for tick in t.oldest..=t.latest {
+            if t.samples[tick % len(t.samples)].impact {
+                x := 36 + (tick - t.oldest) * 884 / (t.latest - t.oldest)
+                v.rect(x - 2, 478, 5, 5, PINK)
+            }
+        }
+    }
+    v.rect(33 + width, 478, 6, 14, GOLD)
+    v.label(36, 503, "P PAUSE / RESUME     ARROWS STEP     SHIFT 1 SEC     HOME / END SEEK     ENTER REPLAY     I IMPACT     T SLOW     F3 DEBUG", 1, ICE)
+    if paused { v.rect(325, 245, 310, 50, DARK); v.label(350, 262, "CLICK TO RESUME", 3, GOLD) }
+}

@@ -42,6 +42,38 @@ A short flash marks the contact. Close hits within 20 ticks favour the
 stronger impulse. All balls have the same mass, radius and starting speed
 in the comparison. The coefficients are illustrative game settings.
 
+## Inspect a collision
+
+Throw straight ahead, wait for the centre target to fall and press **I**.
+Each press jumps back to the previous significant ball impact. The pink
+marks on the timeline show those impacts. Step back one tick to see
+the pin intact, then step forward to see the break.
+
+![Impact Hall paused on the centre pin impact](debug.png)
+
+| Key | Action |
+| --- | --- |
+| **F3** | Toggle the live inspector. Pausing or replaying always shows it. |
+| **F4** | Cycle through collider outlines, axis-aligned bounds and contacts without outlines. |
+| **P** | Pause or resume live control. Resuming from the past discards the later recording. |
+| **Left / Right** | Step one 120 Hz tick. Hold **Shift** to move one second. Right at the end simulates with neutral input. |
+| **Home / End** | Seek to the oldest or newest retained tick. |
+| **Enter** | Replay from here, or replay the last three seconds at the end. Press again to pause playback. |
+| **T** | Toggle slow motion during live play or replay. |
+
+The inspector shows the original solver time in microseconds for each
+tick. It also shows event and sleeping body counts. White lines show
+contact normals, pink shows impulse, cyan shows velocity and orange
+shows joint connections. The pink marker on an impact identifies its
+position. The impact panel reports normal impulse in newton-seconds
+and approach speed in metres per second.
+
+[Replay](replay.marv) keeps up to ten seconds of input and profiling
+samples. A checkpoint every 30 ticks limits seeks to 29 simulated steps.
+The oldest quarter second expires together when the ring fills. Resetting
+or switching trials clears history. [The inspector](inspect.marv) draws
+the physics library's world-space lines in the software framebuffer.
+
 ## How it works
 
 [hall.marv](hall.marv) runs the mixed solver at 120 Hz. Sphere IDs precede
@@ -62,11 +94,13 @@ From the repository root, run the simulation checks without a display, save
 a PNG in the current directory, or exercise a real window for 60 frames.
 The window check fires a scripted shot and requires the centre pin to break.
 Add `--compare` to run the four-ball trial instead. The stress test checks
-the 120 Hz simulation budget across the two original replays and one with the new player.
+the 120 Hz simulation budget across two original replays, a trial with
+the player and a trial that includes profiling and checkpoint recording.
 
 ```sh
 ./build/marvin run examples/playground/test.marv
 ./build/marvin run examples/playground/stress.marv --count-memory
 ./build/marvin run examples/playground/main.marv -- --snapshot --compare
+./build/marvin run examples/playground/main.marv -- --snapshot --debug
 ./build/marvin run examples/playground/main.marv -- --smoke
 ```

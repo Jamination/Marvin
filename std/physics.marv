@@ -91,7 +91,26 @@ priv struct BallContact {
     target: f32
 }
 
+// Timings are observational. No clock reads occur unless profiling is enabled.
+struct PhysicsProfile {
+    prepare_ns: i64, advance_ns: i64, warm_ns: i64, solve_ns: i64
+    events_ns: i64, sleep_ns: i64, total_ns: i64
+}
+
+priv fn profile_start(enabled: bool, profile: *PhysicsProfile) -> i64 {
+    *profile = PhysicsProfile{}
+    return if enabled { time_ns() } else { 0 }
+}
+
+priv fn profile_phase(p: *PhysicsProfile, start: i64) -> i64 {
+    elapsed := time_ns() - start
+    phase := elapsed - p.total_ns
+    p.total_ns = elapsed
+    return phase
+}
+
 struct BallSolver {
+    profiling: bool, profile: PhysicsProfile
     last_friction: f32, last_restitution: f32, last_threshold: f32
     materials: []PhysicsMaterial, last_materials: []PhysicsMaterial
     rolling_resistance: f32, last_rolling: f32
@@ -351,6 +370,7 @@ priv fn candidate_pairs(s: *BallSolver, bodies: []BallBody, walls: i64) -> i64 {
 }
 
 fn step_balls(s: *BallSolver, bodies: []BallBody, walls: []Aabb, dt: f32) {
+    started := profile_start(s.profiling, &s.profile)
     assert dt > 0.0 && dt - dt == 0.0, "expected a positive finite physics step"
     n := len(bodies)
     assert s.iterations > 0 && n + len(walls) <= len(s.index.boxes), "check ball_solver capacity and iterations"
@@ -381,11 +401,15 @@ fn step_balls(s: *BallSolver, bodies: []BallBody, walls: []Aabb, dt: f32) {
         active = true
         b.velocity += s.gravity * dt
     }
-    if !active && same { return }
+    if !active && same {
+        if s.profiling { s.profile.prepare_ns = profile_phase(&s.profile, started) }
+        return
+    }
     for i, wall in walls {
         s.index.boxes[n + i] = wall
         s.previous_walls[i] = wall
     }
+    if s.profiling { s.profile.prepare_ns = profile_phase(&s.profile, started) }
     advance_all(s, bodies, walls, dt)
     for i in 0..n {
         b := &bodies[i]
@@ -394,6 +418,7 @@ fn step_balls(s: *BallSolver, bodies: []BallBody, walls: []Aabb, dt: f32) {
         b.rotation = normalize(b.rotation)
         if speed > 0.0 { b.rotation = normalize(quat_axis_angle(b.spin, speed * dt) * b.rotation) }
     }
+    if s.profiling { s.profile.advance_ns = profile_phase(&s.profile, started) }
     count := -1
     for pass in 0..=s.iterations {
         if count < 0 || !still_inside(s, bodies) {
@@ -432,7 +457,9 @@ fn step_balls(s: *BallSolver, bodies: []BallBody, walls: []Aabb, dt: f32) {
             }
             resolve_pair(s, a, b, c, contact_slot(s, i, j), pass, i, j)
         }
+        if s.profiling && pass == 0 { s.profile.warm_ns = profile_phase(&s.profile, started) }
     }
+    if s.profiling { s.profile.solve_ns = profile_phase(&s.profile, started) }
     s.sleeping_count = 0
     for i in 0..n {
         b := &bodies[i]
@@ -461,6 +488,7 @@ fn step_balls(s: *BallSolver, bodies: []BallBody, walls: []Aabb, dt: f32) {
     s.wall_count = len(walls)
     s.last_gravity = s.gravity
     s.last_dt = dt
+    if s.profiling { s.profile.sleep_ns = profile_phase(&s.profile, started) }
 }
 
 // Solid cuboids. Static scenery can also be supplied as zero-mass boxes.
@@ -582,6 +610,7 @@ priv struct Touch {
 }
 
 struct BoxSolver {
+    profiling: bool, profile: PhysicsProfile
     child_materials: []PhysicsMaterial, last_child_materials: []PhysicsMaterial
     filters: []CollisionFilter, children: []Collider
     events: []CollisionEvent, event_count: i64, event_overflow: bool, trigger_limited: bool
@@ -1380,6 +1409,7 @@ fn step_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f32) {
 }
 
 fn step_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Joint, dt: f32) {
+    started := profile_start(s.profiling, &s.profile)
     assert s.sleep_speed >= 0 && s.sleep_delay >= 0 && len(joints) <= len(s.last_joints), "invalid sleeping thresholds or joint capacity"
     n := len(balls) + len(boxes)
     assert dt > 0.0 && dt - dt == 0.0 && s.iterations > 0 && n <= len(s.filters), "invalid mixed step or capacity"
@@ -1409,8 +1439,10 @@ fn step_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Join
     retry_events := s.event_overflow
     start_events(s)
     if !begin_groups(s, balls, boxes, joints, dt) {
+        if s.profiling { s.profile.prepare_ns = profile_phase(&s.profile, started) }
         if retry_events { collect_overlaps(s, balls, boxes) }
         else { finish_events(s, true) }
+        if s.profiling { s.profile.events_ns = profile_phase(&s.profile, started) }
         return
     }
     for i in 0..len(balls) {
@@ -1418,8 +1450,11 @@ fn step_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Join
         if !b.sleeping && b.inverse_mass > 0 { b.rotation = normalize(b.rotation) }
     }
     prepare_joints(s, balls, boxes, joints, dt)
+    if s.profiling { s.profile.prepare_ns = profile_phase(&s.profile, started) }
     advance_mixed(s, balls, boxes, dt)
+    if s.profiling { s.profile.advance_ns = profile_phase(&s.profile, started) }
     warm_patches(s, balls, boxes)
+    if s.profiling { s.profile.warm_ns = profile_phase(&s.profile, started) }
     for _pass in 0..s.iterations {
         fill_bounds(s, balls, boxes, 0, 0.00001)
         rebuild_colliders(s, n)
@@ -1454,8 +1489,11 @@ fn step_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Join
             } else { solve_joint(s, balls, boxes, j, state) }
         }
     }
+    if s.profiling { s.profile.solve_ns = profile_phase(&s.profile, started) }
     collect_overlaps(s, balls, boxes)
+    if s.profiling { s.profile.events_ns = profile_phase(&s.profile, started) }
     finish_groups(s, balls, boxes, dt)
+    if s.profiling { s.profile.sleep_ns = profile_phase(&s.profile, started) }
 }
 
 fn step_boxes(s: *BoxSolver, boxes: []BoxBody, dt: f32) {
@@ -2263,4 +2301,269 @@ fn release_grab(w: PhysicsWorld, g: *GrabConstraint, impulse: vec3) {
         rigid_push(p, impulse, anchor(p, g.local_anchor))
     }
     *g = GrabConstraint{}
+}
+
+// Preserve the destination's backing storage. Only persistent arrays and
+// observable results need copying. Scratch is rebuilt before the next use.
+priv fn transfer_solver(dst: *BoxSolver, src: *BoxSolver) {
+    next := *src
+    next.profiling = dst.profiling
+    next.index = dst.index
+    next.index.count = 0
+    next.lookup = dst.lookup
+    next.child_reach = dst.child_reach
+    next.joint_steps = dst.joint_steps
+    next.dirty = dst.dirty
+    next.supported = dst.supported
+    next.quiet = dst.quiet
+    next.child_materials = dst.child_materials
+    copy(next.child_materials, src.child_materials)
+    next.last_child_materials = dst.last_child_materials
+    copy(next.last_child_materials, src.last_child_materials)
+    next.filters = dst.filters
+    copy(next.filters, src.filters)
+    next.children = dst.children
+    copy(next.children, src.children)
+    next.events = dst.events
+    copy(next.events, src.events)
+    next.last_filters = dst.last_filters
+    copy(next.last_filters, src.last_filters)
+    next.last_children = dst.last_children
+    copy(next.last_children, src.last_children)
+    next.touches = dst.touches
+    copy(next.touches, src.touches)
+    next.materials = dst.materials
+    copy(next.materials, src.materials)
+    next.last_materials = dst.last_materials
+    copy(next.last_materials, src.last_materials)
+    next.broken_joints = dst.broken_joints
+    copy(next.broken_joints, src.broken_joints)
+    next.last_balls = dst.last_balls
+    copy(next.last_balls, src.last_balls)
+    next.last_boxes = dst.last_boxes
+    copy(next.last_boxes, src.last_boxes)
+    next.last_joints = dst.last_joints
+    copy(next.last_joints, src.last_joints)
+    next.patches = dst.patches
+    copy(next.patches, src.patches)
+    next.parent = dst.parent
+    copy(next.parent, src.parent)
+    *dst = next
+}
+
+// Preserve the destination's backing storage. Only persistent arrays and
+// observable results need copying. Scratch is rebuilt before the next use.
+priv fn transfer_solver(dst: *BallSolver, src: *BallSolver) {
+    next := *src
+    next.profiling = dst.profiling
+    next.index = dst.index
+    next.index.count = 0
+    next.candidates = dst.candidates
+    next.supported = dst.supported
+    next.parent = dst.parent
+    next.quiet = dst.quiet
+    next.materials = dst.materials
+    copy(next.materials, src.materials)
+    next.last_materials = dst.last_materials
+    copy(next.last_materials, src.last_materials)
+    next.cache = dst.cache
+    copy(next.cache, src.cache)
+    next.previous = dst.previous
+    copy(next.previous, src.previous)
+    next.previous_walls = dst.previous_walls
+    copy(next.previous_walls, src.previous_walls)
+    *dst = next
+}
+
+// Fixed-layout, in-process checkpoints. Hull and mesh pointers continue
+// to borrow the game's immutable geometry.
+struct PhysicsSnapshot {
+    valid: bool, state: BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Joint
+}
+
+fn physics_snapshot(w: PhysicsWorld, joints: []Joint) -> PhysicsSnapshot {
+    s := w.solver
+    assert s != nil && len(joints) <= len(s.last_joints), "invalid snapshot layout"
+    return PhysicsSnapshot{state: box_solver(len(s.filters), len(s.last_joints), len(s.children), len(s.touches)), balls: alloc[BallBody](len(w.balls)), boxes: alloc[BoxBody](len(w.boxes)), joints: alloc[Joint](len(joints))}
+}
+
+priv fn compatible_snapshot(snap: *PhysicsSnapshot, w: PhysicsWorld, joints: []Joint) -> bool {
+    s := w.solver
+    return s != nil && snap.state.iterations > 0 && len(snap.balls) == len(w.balls) && len(snap.boxes) == len(w.boxes) && len(snap.joints) == len(joints) && len(snap.state.filters) == len(s.filters) && len(snap.state.last_joints) == len(s.last_joints) && len(snap.state.children) == len(s.children) && len(snap.state.touches) == len(s.touches)
+}
+
+fn capture(snap: *PhysicsSnapshot, w: PhysicsWorld, joints: []Joint) -> bool {
+    if !compatible_snapshot(snap, w, joints) { return false }
+    copy(snap.balls, w.balls)
+    copy(snap.boxes, w.boxes)
+    copy(snap.joints, joints)
+    transfer_solver(&snap.state, w.solver)
+    snap.valid = true
+    return true
+}
+
+fn restore(snap: *PhysicsSnapshot, w: PhysicsWorld, joints: []Joint) -> bool {
+    if !snap.valid || !compatible_snapshot(snap, w, joints) { return false }
+    copy(w.balls, snap.balls)
+    copy(w.boxes, snap.boxes)
+    copy(joints, snap.joints)
+    transfer_solver(w.solver, &snap.state)
+    return true
+}
+
+struct BallSnapshot { valid: bool, state: BallSolver, balls: []BallBody, walls: []Aabb }
+
+fn ball_snapshot(s: *BallSolver, balls: []BallBody, walls: []Aabb) -> BallSnapshot {
+    assert len(balls) + len(walls) <= len(s.materials), "invalid ball snapshot layout"
+    return BallSnapshot{state: ball_solver(len(s.materials)), balls: alloc[BallBody](len(balls)), walls: alloc[Aabb](len(walls))}
+}
+
+priv fn compatible_snapshot(snap: *BallSnapshot, s: *BallSolver, balls: []BallBody, walls: []Aabb) -> bool {
+    return snap.state.iterations > 0 && len(snap.balls) == len(balls) && len(snap.walls) == len(walls) && len(snap.state.materials) == len(s.materials)
+}
+
+fn capture(snap: *BallSnapshot, s: *BallSolver, balls: []BallBody, walls: []Aabb) -> bool {
+    if !compatible_snapshot(snap, s, balls, walls) { return false }
+    copy(snap.balls, balls)
+    copy(snap.walls, walls)
+    transfer_solver(&snap.state, s)
+    snap.valid = true
+    return true
+}
+
+fn restore(snap: *BallSnapshot, s: *BallSolver, balls: []BallBody, walls: []Aabb) -> bool {
+    if !snap.valid || !compatible_snapshot(snap, s, balls, walls) { return false }
+    copy(balls, snap.balls)
+    copy(walls, snap.walls)
+    transfer_solver(s, &snap.state)
+    return true
+}
+
+// World-space debug primitives. The caller chooses the renderer, colours,
+// visibility policy and maximum storage. count never exceeds the slice.
+enum PhysicsLineKind {
+    LineFixed, LineDynamic, LineSleeping, LineKinematic, LineTrigger, LineBounds,
+    LineJoint, LineLimit, LineNormal, LineImpulse, LineVelocity
+}
+struct PhysicsLine { a: vec3, b: vec3, kind: PhysicsLineKind, body: i64 }
+struct PhysicsDebug {
+    lines: []PhysicsLine, count: i64, overflow: bool
+    shapes: bool, bounds: bool, contacts: bool, joints: bool, velocities: bool
+}
+priv fn emit_line(d: *PhysicsDebug, a: vec3, b: vec3, k: PhysicsLineKind, body: i64) {
+    if d.count == len(d.lines) { d.overflow = true; return }
+    d.lines[d.count] = PhysicsLine{a, b, k, body}
+    d.count += 1
+}
+priv fn outline_box(d: *PhysicsDebug, b: Obb, k: PhysicsLineKind, id: i64) {
+    q := normalize(b.rotation)
+    for axis in 0..3 {
+        for i in 0..4 {
+            corner := b.half
+            if i % 2 == 0 { corner[(axis + 1) % 3] *= -1 }
+            if i < 2 { corner[(axis + 2) % 3] *= -1 }
+            start := b.center + q * corner
+            corner[axis] *= -1
+            emit_line(d, start, b.center + q * corner, k, id)
+        }
+    }
+}
+
+priv fn outline_round(d: *PhysicsDebug, o: OrbitShape, k: PhysicsLineKind, id: i64) {
+    c := orbit_capsule(o)
+    q := normalize(o.shape.rotation)
+    x := q * vec3(o.radius, 0, 0)
+    y := q * vec3(0, o.radius, 0)
+    z := q * vec3(0, 0, o.radius)
+    for i in 0..16 {
+        u, v := sin_cos(f32(i) * PI / 8)
+        r, t := sin_cos(f32(i + 1) * PI / 8)
+        emit_line(d, c.a + x * v + z * u, c.a + x * t + z * r, k, id)
+        if o.half_segment > 0 { emit_line(d, c.b + x * v + z * u, c.b + x * t + z * r, k, id) }
+        center := if i < 8 { c.b } else { c.a }
+        emit_line(d, center + x * v + y * u, center + x * t + y * r, k, id)
+        emit_line(d, center + z * v + y * u, center + z * t + y * r, k, id)
+    }
+    if o.half_segment > 0 { for offset in [4]vec3{x, -x, z, -z} { emit_line(d, c.a + offset, c.b + offset, k, id) } }
+}
+
+priv fn outline_joint(d: *PhysicsDebug, w: PhysicsWorld, j: Joint) {
+    if j.kind == JointOff { return }
+    a := part(w.balls, w.boxes, j.a)
+    b := part(w.balls, w.boxes, j.b)
+    p := anchor(a, j.anchor_a)
+    end := anchor(b, j.anchor_b)
+    emit_line(d, p, end, LineJoint, j.b)
+    if j.kind == PinJoint || j.kind == HingeJoint { emit_line(d, end, *b.center, LineJoint, j.b) }
+    if j.kind != HingeJoint { return }
+    axis := normalize(j.axis_a)
+    q := normalize(*a.rotation)
+    n := q * axis
+    emit_line(d, p - n * 0.45, p + n * 0.45, LineJoint, j.b)
+    emit_line(d, p, p + normalize(*b.rotation) * hinge_ray(normalize(j.axis_b)) * 0.5, LineJoint, j.b)
+    if j.limits {
+        arm := q * hinge_ray(axis) * 0.5
+        last := p
+        for i in 0..17 {
+            angle := j.reference_angle + j.min_angle + (j.max_angle - j.min_angle) * f32(i) / 16
+            next := p + quat_axis_angle(n, angle) * arm
+            emit_line(d, last, next, LineLimit, j.b)
+            last = next
+        }
+        emit_line(d, last, p, LineLimit, j.b)
+    }
+}
+
+fn debug_lines(w: PhysicsWorld, joints: []Joint, d: *PhysicsDebug) {
+    d.count = 0
+    d.overflow = false
+    s := w.solver
+    if s == nil { return }
+    n := len(w.balls) + len(w.boxes)
+    if d.contacts {
+        for e in s.events[..s.event_count] {
+            if e.phase == CollisionEnd && e.normal_impulse == 0 { continue }
+            emit_line(d, e.point, e.point + e.normal * 0.24, LineNormal, e.a)
+            if e.normal_impulse > 0 {
+                emit_line(d, e.point + e.normal * 0.24, e.point + e.normal * (0.24 + fmin(2, e.normal_impulse * 0.06)), LineImpulse, e.a)
+            }
+        }
+    }
+    if d.joints { for j in joints { outline_joint(d, w, j) } }
+    if d.velocities {
+        for id in 0..n {
+            p := part(w.balls, w.boxes, id)
+            if length_sq(linear(p)) > 0 { emit_line(d, *p.center, *p.center + linear(p) * 0.1, LineVelocity, id) }
+        }
+    }
+    if !d.shapes && !d.bounds { return }
+    for i in 0..n + len(s.children) {
+        if d.overflow { break }
+        f := surface(s, n, i)
+        if f.disabled { continue }
+        id := owner(s, n, i)
+        p := part(w.balls, w.boxes, id)
+        o := shape_at(s, n, i, p, 0)
+        if d.bounds { outline_box(d, oriented_box(orbit_bounds(o)), LineBounds, id) }
+        if !d.shapes { continue }
+        k := LineDynamic
+        if *p.sleeping { k = LineSleeping }
+        if p.mass_inv == 0 { k = LineFixed }
+        if p.kinematic { k = LineKinematic }
+        if f.trigger { k = LineTrigger }
+        if o.mesh != nil || o.hull != nil {
+            faces := if o.mesh != nil { o.mesh.faces } else { o.hull.faces }
+            q := normalize(o.shape.rotation)
+            for face in faces {
+                if d.overflow { break }
+                a := o.shape.center + q * face.a
+                b := o.shape.center + q * face.b
+                c := o.shape.center + q * face.c
+                emit_line(d, a, b, k, id)
+                emit_line(d, b, c, k, id)
+                emit_line(d, c, a, k, id)
+            }
+        } else if o.radius > 0 { outline_round(d, o, k, id) }
+        else { outline_box(d, o.shape, k, id) }
+    }
 }

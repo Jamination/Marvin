@@ -21,6 +21,11 @@ to the documentation or a runnable example.
 
 ## Completed milestones
 
+- [x] [Physics snapshots and replay](docs/std/physics.md#snapshots-and-replay),
+  [debug drawing](docs/std/physics.md#debug-drawing) and
+  [solver phase timings](docs/std/physics.md#solver-profiling) in the
+  [Impact Hall inspector](examples/playground/#inspect-a-collision).
+
 - [x] [World queries](docs/std/physics.md#world-queries),
   [kinematic bodies](docs/std/physics.md#kinematic-bodies),
   [two-way character contacts](docs/std/physics.md#two-way-character-contacts)

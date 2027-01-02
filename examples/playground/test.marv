@@ -1,7 +1,8 @@
 // Exercise the same fixed-step simulation as the interactive example.
-use "hall.marv"
+use "replay.marv"
 
 fn main() {
+    timeline_checks()
     h: Hall
     h.setup()
     h.actor.a += vec3(-7, 0, 6.5)
@@ -73,4 +74,45 @@ fn main() {
     for _i in 0..60 { h.tick(vec2(0), false) }
     assert h.actor.a.z < -3.2
     print("Impact Hall checks passed")
+}
+
+fn timeline_checks() {
+    h: Hall
+    h.setup()
+    t := timeline(&h)
+    end := physics_snapshot(h.world(), h.joints)
+    when MEMORY_COUNTING { start := memory_stats() }
+    for i in 0..1257 {
+        c := command(&h)
+        if i == 0 { c.launch = true }
+        if i == 1050 { c.yaw = 0.685; c.pitch = -0.34; c.grab = true }
+        if i == 1051 { assert h.held.active }
+        if i == 1070 { c.pitch = 0; c.yaw = 0; c.wheel = 1 }
+        if i == 1090 { c.launch = true }
+        if i == 1100 { c.jump = true }
+        if i > 1110 { c.movement.y = 1 }
+        t.record(&h, c)
+        if i == 119 {
+            hit := t.previous_hit(&h)
+            assert hit > 0 && hit < h.ticks
+            t.seek(&h, hit)
+            assert h.hit_age == 0 && h.hit_impulse > 0 && h.solver.profile == t.samples[hit].profile
+            t.seek(&h, 120)
+        }
+    }
+    assert t.oldest == 60 && end.capture(h.world(), h.joints)
+    actor := h.actor
+    t.seek(&h, 0)
+    assert h.ticks == 60
+    while h.ticks < t.latest { t.playback(&h) }
+    assert h.actor == actor
+    for i, b in h.boxes { assert b == end.boxes[i] }
+    for i, b in h.balls { assert b == end.balls[i] }
+    for i, j in h.joints { assert j == end.joints[i] }
+    t.seek(&h, 1081)
+    assert h.held.active && h.ticks == 1081
+    t.record(&h, Command{grab: true})
+    t.seek(&h, 1257)
+    assert !h.held.active && h.ticks == 1082 && t.latest == 1082
+    when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 }
 }

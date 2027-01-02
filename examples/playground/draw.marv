@@ -1,4 +1,4 @@
-use "hall.marv"
+use "replay.marv"
 use "../gamekit/font.marv"
 
 const W = 960
@@ -9,6 +9,7 @@ const DARK = 0x182936
 const GOLD = 0xffc14a
 
 struct View {
+    inspecting: bool
     image: Image, atlas: Image, pixels: []u32, depth: []f32
     pos: vec3, right: vec3, up: vec3, forward: vec3
 }
@@ -329,6 +330,7 @@ fn render(v: *View, h: *Hall, help: bool, slow: bool, paused: bool) {
             v.disc(p + dir * (0.22 * t) + (y - x) * (t * 0.046), x * radius, y * radius, shade(tint(h.finish[id]), 0.48 + 0.62 * t))
         }
     }
+    if v.inspecting { return }
     v.instruments(h)
     v.rect(20, 20, 209, 46, DARK)
     v.rect(20, 20, 5, 46, ORANGE)
@@ -354,7 +356,7 @@ fn render(v: *View, h: *Hall, help: bool, slow: bool, paused: bool) {
     }
     if help {
         v.rect(20, 481, 920, 40, DARK)
-        v.label(27, 494, "WASD  SPACE JUMP  LMB THROW  RMB GRAB  E PUSH  F COMPARE  T SLOW  R RESET  H", 2, ICE)
+        v.label(27, 494, "WASD  SPACE JUMP  LMB THROW  RMB GRAB  F COMPARE  F3 DEBUG  P PAUSE  R RESET", 2, ICE)
     }
     if paused { v.rect(325, 245, 310, 50, DARK); v.label(350, 262, "CLICK TO RESUME", 3, GOLD) }
 }

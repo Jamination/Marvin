@@ -1,0 +1,69 @@
+use std.physics
+
+fn check_time(p: PhysicsProfile) {
+    assert p.total_ns == p.prepare_ns + p.advance_ns + p.warm_ns + p.solve_ns + p.events_ns + p.sleep_ns
+}
+
+fn main() {
+    balls := []BallBody{BallBody{shape: Sphere{vec3(0, 0.5, 0), 0.5}, inverse_mass: 1}}
+    boxes := []BoxBody{BoxBody{shape: Obb{center: vec3(0, -1, 0), half: vec3(4, 1, 4)}}}
+    joints := []Joint{Joint{}}
+    s := box_solver(2, 1, 1, 8)
+    s.gravity.y = -10
+    s.children[0] = Collider{body: 1, radius: 2, filter: CollisionFilter{trigger: true}}
+    w := physics_world(&s, balls, boxes)
+    snap := physics_snapshot(w, joints)
+    empty: PhysicsSnapshot
+    assert !empty.capture(w, joints) && !snap.restore(w, joints)
+    other := box_solver(2, 1, 1, 8)
+    other.profiling = true
+    b := alloc[BallBody](1)
+    x := alloc[BoxBody](1)
+    j := alloc[Joint](1)
+    twin := physics_world(&other, b, x)
+    walls := []Aabb{Aabb{vec3(-4, -2, -4), vec3(4, 0, 4)}}
+    fast := ball_solver(2)
+    fast.gravity.y = -10
+    fast.profiling = true
+    saved := ball_snapshot(&fast, balls, walls)
+    dt: f32 = 1.0 / 120.0
+    when MEMORY_COUNTING { start := memory_stats() }
+    for _i in 0..8 { s.step_mixed(balls, boxes, joints, dt) }
+    assert s.event_count == 2 && s.warm_contacts > 0 && s.profile.total_ns == 0
+    assert snap.capture(w, joints)
+    assert !snap.capture(w, joints[..0]) && !snap.restore(twin, j[..0])
+    assert snap.restore(twin, j) && other.profiling
+    for i in 0..150 {
+        if i == 90 {
+            balls[0].velocity.x = 5
+            b[0].velocity.x = 5
+            joints[0] = Joint{kind: PinJoint, a: 0, b: 1, break_force: 1}
+            j[0] = joints[0]
+        }
+        s.step_mixed(balls, boxes, joints, dt)
+        other.step_mixed(b, x, j, dt)
+        check_time(other.profile)
+        assert balls[0] == b[0] && boxes[0] == x[0] && joints[0] == j[0]
+        assert s.event_count == other.event_count && s.warm_contacts == other.warm_contacts && s.broken_count == other.broken_count
+        for k in 0..s.event_count { assert s.events[k] == other.events[k] }
+        if i == 80 { assert b[0].sleeping }
+        if i == 90 { assert other.broken_count == 1 }
+    }
+    s.gravity.y = 0
+    s.children[0] = Collider{}
+    assert snap.restore(w, joints) && s.tick == snap.state.tick && s.gravity.y == -10 && s.children[0].filter.trigger && !balls[0].sleeping
+    for _i in 0..10 { fast.step_balls(balls, walls, dt) }
+    assert saved.capture(&fast, balls, walls)
+    fast.step_balls(balls, walls, dt)
+    expected := balls[0]
+    walls[0] = Aabb{}
+    assert saved.restore(&fast, balls, walls)
+    fast.step_balls(balls, walls, dt)
+    assert balls[0] == expected && fast.tick == saved.state.tick + 1 && fast.warm_contacts > 0
+    check_time(fast.profile)
+    fast.profiling = false
+    fast.step_balls(balls, walls, dt)
+    assert fast.profile == PhysicsProfile{}
+    when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 }
+    print("snapshot ok")
+}

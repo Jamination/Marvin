@@ -1,0 +1,89 @@
+use "hall.marv"
+
+// One command per fixed tick, independent of the display refresh rate.
+struct Command {
+    yaw: f32, pitch: f32, selected: i64, twist: f32, wheel: f32
+    movement: vec2, grab: bool, launch: bool, push: bool, jump: bool
+}
+
+fn command(h: *Hall) -> Command { return Command{yaw: h.yaw, pitch: h.pitch, selected: h.selected} }
+
+fn simulate(h: *Hall, c: Command) {
+    h.yaw = c.yaw
+    h.pitch = c.pitch
+    h.selected = c.selected
+    if c.grab { h.toggle_grab() }
+    h.twist = c.twist
+    if h.held.active { h.reach = clamp(h.reach + c.wheel * 0.22, 1.35, 4.0) }
+    if c.launch { h.launch() }
+    if !h.held.active && c.push { h.shove() }
+    h.tick(c.movement, c.jump)
+}
+
+const HISTORY = 1200
+const INTERVAL = 30
+struct Checkpoint { hall: Hall, physics: PhysicsSnapshot, platforms: []CharacterPlatform }
+struct Sample { profile: PhysicsProfile, impact: bool }
+struct Timeline {
+    samples: []Sample
+    commands: []Command, points: []Checkpoint, oldest: i64, latest: i64
+    frozen: bool, playing: bool
+}
+
+fn save_point(t: *Timeline, h: *Hall) {
+    p := &t.points[(h.ticks / INTERVAL) % len(t.points)]
+    // Hall's slices keep referring to this run's fixed storage. Save
+    // mutable contents separately, and share only the static level.
+    p.hall = *h
+    assert p.physics.capture(h.world(), h.joints)
+    copy(p.platforms, h.platforms)
+}
+
+fn timeline(h: *Hall) -> Timeline {
+    assert h.ticks == 0
+    h.solver.profiling = true
+    t := Timeline{samples: alloc[Sample](HISTORY + 1), commands: alloc[Command](HISTORY), points: alloc[Checkpoint](HISTORY / INTERVAL + 1)}
+    for i in 0..len(t.points) {
+        t.points[i].physics = physics_snapshot(h.world(), h.joints)
+        t.points[i].platforms = alloc[CharacterPlatform](len(h.platforms))
+    }
+    t.save_point(h)
+    return t
+}
+
+fn record(t: *Timeline, h: *Hall, c: Command) {
+    t.commands[h.ticks % HISTORY] = c
+    h.simulate(c)
+    t.samples[h.ticks % len(t.samples)] = Sample{h.solver.profile, h.hit_age == 0}
+    t.latest = h.ticks
+    // Drop a whole interval as soon as its first command is overwritten.
+    if t.latest - t.oldest > HISTORY { t.oldest += INTERVAL }
+    if h.ticks % INTERVAL == 0 { t.save_point(h) }
+}
+
+fn seek(t: *Timeline, h: *Hall, tick: i64) {
+    target := clamp(tick, t.oldest, t.latest)
+    p := &t.points[(target / INTERVAL) % len(t.points)]
+    solver := h.solver
+    *h = p.hall
+    h.solver = solver
+    assert p.physics.restore(h.world(), h.joints)
+    copy(h.platforms, p.platforms)
+    while h.ticks < target { h.simulate(t.commands[h.ticks % HISTORY]) }
+    h.solver.profile = t.samples[target % len(t.samples)].profile
+}
+
+fn playback(t: *Timeline, h: *Hall) {
+    if h.ticks < t.latest { h.simulate(t.commands[h.ticks % HISTORY]) }
+    h.solver.profile = t.samples[h.ticks % len(t.samples)].profile
+    if h.ticks == t.latest { t.playing = false; t.frozen = true }
+}
+
+fn previous_hit(t: *Timeline, h: *Hall) -> i64 {
+    tick := h.ticks
+    while tick > t.oldest {
+        tick -= 1
+        if t.samples[tick % len(t.samples)].impact { return tick }
+    }
+    return h.ticks
+}
