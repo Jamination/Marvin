@@ -2,6 +2,73 @@
 // The caller owns the bodies, scheduling and storage order.
 use std.geometry
 
+// An empty slot inherits the solver's coefficients. For explicit frictionless,
+// non-bouncing contact use MaterialMinimum with all three coefficients zero.
+enum MaterialCombine { MaterialDefault, MaterialAverage, MaterialMinimum, MaterialMultiply, MaterialMaximum }
+struct PhysicsMaterial {
+    friction: f32
+    restitution: f32
+    rolling_resistance: f32
+    combine: MaterialCombine
+}
+
+priv fn mix_coefficient(a: f32, b: f32, mode: MaterialCombine) -> f32 {
+    if mode == MaterialMinimum { return fmin(a, b) }
+    if mode == MaterialMultiply { return a * b }
+    if mode == MaterialMaximum { return fmax(a, b) }
+    return (a + b) * 0.5
+}
+
+// The higher priority rule wins regardless of collider order.
+fn combine_materials(a: PhysicsMaterial, b: PhysicsMaterial) -> PhysicsMaterial {
+    if a == b && a.combine != MaterialMultiply { return a }
+    mode := if i64(a.combine) > i64(b.combine) { a.combine } else { b.combine }
+    if mode == MaterialDefault {
+        return PhysicsMaterial{friction: sqrt(a.friction * b.friction), restitution: fmax(a.restitution, b.restitution), rolling_resistance: fmax(a.rolling_resistance, b.rolling_resistance)}
+    }
+    return PhysicsMaterial{mix_coefficient(a.friction, b.friction, mode), mix_coefficient(a.restitution, b.restitution, mode), mix_coefficient(a.rolling_resistance, b.rolling_resistance, mode), mode}
+}
+
+priv fn pair_material(a: PhysicsMaterial, b: PhysicsMaterial, friction: f32, restitution: f32, rolling: f32) -> PhysicsMaterial {
+    fallback := PhysicsMaterial{friction: friction, restitution: restitution, rolling_resistance: rolling}
+    empty := PhysicsMaterial{}
+    if a == empty && b == empty { return fallback }
+    return combine_materials(if a == empty { fallback } else { a }, if b == empty { fallback } else { b })
+}
+
+priv fn valid_material(friction: f32, restitution: f32, rolling: f32) -> bool {
+    return friction >= 0 && friction - friction == 0 && restitution >= 0 && restitution <= 1 && rolling >= 0 && rolling - rolling == 0
+}
+
+priv fn materials_changed(current: []PhysicsMaterial, previous: []PhysicsMaterial) -> bool {
+    changed := false
+    for i, m in current {
+        if m == previous[i] { continue }
+        assert valid_material(m.friction, m.restitution, m.rolling_resistance), "invalid physics material"
+        previous[i] = m
+        changed = true
+    }
+    return changed
+}
+
+// Apply a torque impulse limited by normal load times a length. Remove only
+// relative rolling, preserving spin around the contact normal.
+priv fn resist_roll(a: RigidPart, b: RigidPart, n: vec3, limit: f32) {
+    if limit <= 0 { return }
+    rel := angular(a) - angular(b)
+    roll := rel - n * dot(rel, n)
+    speed := length(roll)
+    if speed < 0.000001 { return }
+    axis := roll / speed
+    da := angular_response(a, axis)
+    db := angular_response(b, axis)
+    k := dot(da + db, axis)
+    if k <= 0 { return }
+    amount := fmin(limit, speed / k)
+    if a.mass_inv > 0 { *a.spin -= da * amount }
+    if b.mass_inv > 0 { *b.spin += db * amount }
+}
+
 struct BallBody {
     shape: Sphere
     inverse_mass: f32
@@ -24,6 +91,9 @@ priv struct BallContact {
 }
 
 struct BallSolver {
+    last_friction: f32, last_restitution: f32, last_threshold: f32
+    materials: []PhysicsMaterial, last_materials: []PhysicsMaterial
+    rolling_resistance: f32, last_rolling: f32
     gravity: vec3
     friction: f32
     restitution: f32
@@ -53,7 +123,7 @@ struct BallSolver {
 // Capacity includes static boxes. No allocation during a step.
 fn ball_solver(capacity: i64) -> BallSolver {
     index := box_index(capacity)
-    return BallSolver{index: index, iterations: 6, bounce_threshold: 0.5, sleep_speed: 0.05, sleep_delay: 0.5,
+    return BallSolver{materials: alloc[PhysicsMaterial](capacity), last_materials: alloc[PhysicsMaterial](capacity), index: index, iterations: 6, bounce_threshold: 0.5, sleep_speed: 0.05, sleep_delay: 0.5,
         candidates: alloc[u64](capacity * 8), cache: alloc[BallContact](capacity * 8), previous: alloc[BallBody](capacity), previous_walls: alloc[Aabb](capacity),
         supported: alloc[bool](capacity), parent: alloc[i64](capacity), quiet: alloc[f32](capacity)}
 }
@@ -106,13 +176,15 @@ priv fn contact_slot(s: *BallSolver, i: i64, j: i64) -> *BallContact {
     return free
 }
 
-priv fn resolve_pair(s: *BallSolver, a: *BallBody, b: *BallBody, c: Contact, slot: *BallContact, prepare: bool) {
+priv fn resolve_pair(s: *BallSolver, a: *BallBody, b: *BallBody, c: Contact, slot: *BallContact, pass: i64, i: i64, j: i64) {
+    prepare := pass == 0
     mass := a.inverse_mass + b.inverse_mass
     if !c.hit || mass == 0.0 { return }
     if a.sleeping && (b.sleeping || b.inverse_mass == 0.0) { return }
     if b.sleeping && a.inverse_mass == 0.0 { return }
     if a.sleeping { a.wake() }
     if b.sleeping { b.wake() }
+    mat := pair_material(s.materials[i], s.materials[j], s.friction, s.restitution, s.rolling_resistance)
     n := c.normal
     if !prepare && c.depth > 0.0 {
         shift := n * (c.depth / mass)
@@ -127,7 +199,7 @@ priv fn resolve_pair(s: *BallSolver, a: *BallBody, b: *BallBody, c: Contact, slo
     if slot == nil { slot = &temp }
     if slot.tick != s.tick || dot(slot.normal, n) < 0.99 {
         warm := slot.tick == s.tick - 1 && slot.tick > 0 && dot(slot.normal, n) >= 0.99 && abs(vn) <= s.bounce_threshold
-        slot.target = if -vn > s.bounce_threshold { -vn * s.restitution } else { 0.0 }
+        slot.target = if -vn > s.bounce_threshold { -vn * mat.restitution } else { 0.0 }
         if warm {
             push_pair(a, b, ra, rb, slot.impulse)
             s.warm_contacts += 1
@@ -143,7 +215,7 @@ priv fn resolve_pair(s: *BallSolver, a: *BallBody, b: *BallBody, c: Contact, slo
     old := dot(slot.impulse, n)
     normal := fmax(0.0, old + (slot.target - vn) / mass)
     impulse := n * normal
-    if s.friction > 0.0 && normal > 0.0 {
+    if mat.friction > 0.0 && normal > 0.0 {
         k := mass + length_sq(ra) * inverse_inertia(a) + length_sq(rb) * inverse_inertia(b)
         if a.unit_inverse.diagonal.x > 0 || b.unit_inverse.diagonal.x > 0 {
             dir := normalize(rel - n * vn)
@@ -152,12 +224,17 @@ priv fn resolve_pair(s: *BallSolver, a: *BallBody, b: *BallBody, c: Contact, slo
             k = mass + dot(ta, ball_response(a, ta)) + dot(tb, ball_response(b, tb))
         }
         tangent := slot.impulse - n * old - (rel - n * vn) / k
-        limit := s.friction * normal
+        limit := mat.friction * normal
         if length_sq(tangent) > limit * limit { tangent = normalize(tangent) * limit }
         impulse += tangent
     }
     push_pair(a, b, ra, rb, impulse - slot.impulse)
     slot.impulse = impulse
+    if mat.rolling_resistance > 0 && (pass == s.iterations || pass < 0) {
+        pa := RigidPart{ball: a, mass_inv: a.inverse_mass, spin: &a.spin}
+        pb := RigidPart{ball: b, mass_inv: b.inverse_mass, spin: &b.spin}
+        resist_roll(pa, pb, n, mat.rolling_resistance * normal)
+    }
 }
 
 priv fn travel(body: *BallBody, dt: f32) -> vec3 {
@@ -215,7 +292,7 @@ priv fn advance_all(s: *BallSolver, bodies: []BallBody, walls: []Aabb, dt: f32) 
         if !first.hit { break }
         fixed: BallBody
         other := if right < n { &bodies[right] } else { &fixed }
-        resolve_pair(s, &bodies[left], other, Contact{true, first.normal, first.depth}, nil, false)
+        resolve_pair(s, &bodies[left], other, Contact{true, first.normal, first.depth}, nil, -1, left, right)
         remaining *= 1.0 - fraction
         s.impacts += 1
         if s.impacts >= 8 + 4 * n {
@@ -276,8 +353,13 @@ fn step_balls(s: *BallSolver, bodies: []BallBody, walls: []Aabb, dt: f32) {
     assert dt > 0.0 && dt - dt == 0.0, "expected a positive finite physics step"
     n := len(bodies)
     assert s.iterations > 0 && n + len(walls) <= len(s.index.boxes), "check ball_solver capacity and iterations"
-    assert s.friction >= 0.0 && s.restitution >= 0.0 && s.restitution <= 1.0 && s.bounce_threshold >= 0.0, "invalid contact material"
-    same := same_scene(s, bodies, walls, dt)
+    assert valid_material(s.friction, s.restitution, s.rolling_resistance) && s.bounce_threshold >= 0.0, "invalid contact material"
+    edited := materials_changed(s.materials[..n + len(walls)], s.last_materials)
+    same := !edited && s.friction == s.last_friction && s.restitution == s.last_restitution && s.last_threshold == s.bounce_threshold && s.last_rolling == s.rolling_resistance && same_scene(s, bodies, walls, dt)
+    s.last_friction = s.friction
+    s.last_restitution = s.restitution
+    s.last_threshold = s.bounce_threshold
+    s.last_rolling = s.rolling_resistance
     assert s.sleep_speed >= 0.0 && s.sleep_delay >= 0.0, "invalid sleeping thresholds"
     s.tick += if same { 1 } else { 2 }
     s.warm_contacts = 0
@@ -346,7 +428,7 @@ fn step_balls(s: *BallSolver, bodies: []BallBody, walls: []Aabb, dt: f32) {
                 y := root_ball(s, j)
                 s.parent[y] = x
             }
-            resolve_pair(s, a, b, c, contact_slot(s, i, j), pass == 0)
+            resolve_pair(s, a, b, c, contact_slot(s, i, j), pass, i, j)
         }
     }
     s.sleeping_count = 0
@@ -487,6 +569,7 @@ struct CollisionEvent {
     phase: CollisionPhase
     a: i64, b: i64, child_a: i64, child_b: i64
     trigger: bool, swept: bool, point: vec3, normal: vec3
+    relative_velocity: vec3, normal_impulse: f32
 }
 
 priv struct Touch {
@@ -494,11 +577,14 @@ priv struct Touch {
 }
 
 struct BoxSolver {
+    child_materials: []PhysicsMaterial, last_child_materials: []PhysicsMaterial
     filters: []CollisionFilter, children: []Collider
     events: []CollisionEvent, event_count: i64, event_overflow: bool, trigger_limited: bool
     last_filters: []CollisionFilter, last_children: []Collider
     touches: []Touch, touch_count: i64, lookup: []i64
     has_disabled: bool, has_triggers: bool, child_reach: []f32
+    materials: []PhysicsMaterial, last_materials: []PhysicsMaterial
+    rolling_resistance: f32, last_rolling: f32
     gravity: vec3
     friction: f32
     restitution: f32
@@ -526,7 +612,10 @@ fn box_solver(capacity: i64, joint_capacity: i64) -> BoxSolver {
 fn box_solver(capacity: i64, joint_capacity: i64, child_capacity: i64, pair_capacity: i64) -> BoxSolver {
     assert child_capacity >= 0 && pair_capacity >= 0 && joint_capacity >= 0 && capacity >= 0, "invalid solver capacity"
     total := capacity + child_capacity
-    return BoxSolver{iterations: 6, index: box_index(total),
+    return BoxSolver{
+        materials: alloc[PhysicsMaterial](capacity), last_materials: alloc[PhysicsMaterial](capacity),
+        child_materials: alloc[PhysicsMaterial](child_capacity), last_child_materials: alloc[PhysicsMaterial](child_capacity),
+        iterations: 6, index: box_index(total),
         child_reach: alloc[f32](capacity), filters: alloc[CollisionFilter](capacity), last_filters: alloc[CollisionFilter](capacity),
         children: alloc[Collider](child_capacity), last_children: alloc[Collider](child_capacity),
         events: alloc[CollisionEvent](2 * pair_capacity), touches: alloc[Touch](pair_capacity), lookup: alloc[i64](pair_capacity * 2), sleep_speed: 0.05, sleep_delay: 0.5,
@@ -542,6 +631,14 @@ fn can_collide(a: CollisionFilter, b: CollisionFilter) -> bool {
 
 priv fn owner(s: *BoxSolver, n: i64, id: i64) -> i64 {
     return if id < n { id } else { s.children[id - n].body }
+}
+
+priv fn material_at(s: *BoxSolver, n: i64, id: i64) -> PhysicsMaterial {
+    return if id < n { s.materials[id] } else { s.child_materials[id - n] }
+}
+
+priv fn contact_material(s: *BoxSolver, n: i64, i: i64, j: i64) -> PhysicsMaterial {
+    return pair_material(material_at(s, n, i), material_at(s, n, j), s.friction, s.restitution, s.rolling_resistance)
 }
 
 priv fn surface(s: *BoxSolver, n: i64, id: i64) -> CollisionFilter {
@@ -654,14 +751,16 @@ priv fn start_events(s: *BoxSolver) {
         t.seen = false
         t.active = false
         t.event.swept = false
+        t.event.normal_impulse = 0
+        t.event.relative_velocity = vec3(0)
         s.lookup[event_bucket(s, t.event)] = i + 1
     }
 }
 
 // One record per unordered collider pair. Keep solved solid contacts
 // through position corrections. A crossing can begin and end in one tick.
-priv fn observe(s: *BoxSolver, n: i64, i: i64, j: i64, m: BoxManifold, trigger: bool, swept: bool, active: bool) {
-    if len(s.touches) == 0 { return }
+priv fn observe(s: *BoxSolver, n: i64, i: i64, j: i64, m: BoxManifold, trigger: bool, swept: bool, active: bool, a: RigidPart, b: RigidPart, travel_time: f32) -> *CollisionEvent {
+    if len(s.touches) == 0 { return nil }
     e := CollisionEvent{a: owner(s, n, i), b: owner(s, n, j), child_a: max(0, i - n + 1), child_b: max(0, j - n + 1), trigger: trigger, swept: swept, point: m.points[0], normal: m.normal}
     if e.a > e.b {
         tmp := e.a; e.a = e.b; e.b = tmp
@@ -670,16 +769,22 @@ priv fn observe(s: *BoxSolver, n: i64, i: i64, j: i64, m: BoxManifold, trigger: 
     }
     slot := event_bucket(s, e)
     if s.lookup[slot] == 0 {
-        if s.touch_count == len(s.touches) { s.event_overflow = true; return }
+        if s.touch_count == len(s.touches) { s.event_overflow = true; return nil }
         s.touch_count += 1
         s.lookup[slot] = s.touch_count
         s.touches[s.touch_count - 1] = Touch{}
     }
     t := &s.touches[s.lookup[slot] - 1]
-    if !t.seen { t.event = e }
+    if !t.seen {
+        // Swept trigger points are ahead of both current centres.
+        e.relative_velocity = velocity_at(a, e.point - linear(a) * travel_time) - velocity_at(b, e.point - linear(b) * travel_time)
+        if e.a != owner(s, n, i) { e.relative_velocity = -e.relative_velocity }
+        t.event = e
+    }
     t.event.swept = t.event.swept || swept
     t.seen = true
     t.active = t.active || active
+    return &t.event
 }
 
 priv fn finish_events(s: *BoxSolver, idle: bool) {
@@ -693,6 +798,8 @@ priv fn finish_events(s: *BoxSolver, idle: bool) {
             s.event_count += 1
         }
         if !t.active {
+            // A transient hit may emit both Begin and End. Report the load once.
+            if !t.previous { t.event.normal_impulse = 0 }
             t.event.phase = CollisionEnd
             s.events[s.event_count] = t.event
             s.event_count += 1
@@ -721,8 +828,10 @@ priv fn collect_overlaps(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody) {
         if !can_collide(f, g) { continue }
         trigger := f.trigger || g.trigger
         margin := if trigger { 0.0 } else { 0.00002 }
-        m := collider_patch(s, n, i, j, part(balls, boxes, x), part(balls, boxes, y), margin)
-        if m.count > 0 { observe(s, n, i, j, m, trigger, false, true) }
+        a := part(balls, boxes, x)
+        b := part(balls, boxes, y)
+        m := collider_patch(s, n, i, j, a, b, margin)
+        if m.count > 0 { observe(s, n, i, j, m, trigger, false, true, a, b, 0) }
     }
     finish_events(s, false)
 }
@@ -760,7 +869,7 @@ priv fn trace_triggers(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f
         if h.limited { s.trigger_limited = true }
         if !h.hit { continue }
         m := contact_shapes(pose_at(u, h.fraction), pose_at(v, h.fraction), 0.00002)
-        if m.count > 0 { observe(s, n, i, j, m, true, h.fraction > 0, false) }
+        if m.count > 0 { observe(s, n, i, j, m, true, h.fraction > 0, false, a, b, dt * h.fraction) }
         else { s.trigger_limited = true }
     }
 }
@@ -782,7 +891,7 @@ priv fn patch_slot(s: *BoxSolver, i: i64, j: i64) -> *SavedPatch {
 }
 
 // Match each old contact at most once. Reproject friction onto the new plane.
-priv fn seed_patch(s: *BoxSolver, a: RigidPart, b: RigidPart, m: BoxManifold, old: *SavedPatch, rows: []PatchImpulse, apply: bool) {
+priv fn seed_patch(s: *BoxSolver, a: RigidPart, b: RigidPart, m: BoxManifold, old: *SavedPatch, rows: []PatchImpulse, apply: bool, friction: f32) {
     used: [8]bool
     n := m.normal
     tolerance := 0.05 * fmin(part_size(a), part_size(b))
@@ -800,7 +909,7 @@ priv fn seed_patch(s: *BoxSolver, a: RigidPart, b: RigidPart, m: BoxManifold, ol
         normal := dot(impulse, n)
         if normal <= 0 { continue }
         t := impulse - n * normal
-        if length(t) > s.friction * normal { t = normalize(t) * (s.friction * normal) }
+        if length(t) > friction * normal { t = normalize(t) * (friction * normal) }
         rows[i].normal = normal
         rows[i].tangent = t
         impulse = n * normal + t
@@ -843,7 +952,11 @@ priv fn warm_patches(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody) {
             for j in 0..old.count { total += dot(old.impulses[j], m.normal) }
             if total * (a.mass_inv + b.mass_inv) > 0.5 + length(s.gravity) * s.last_dt * 4 { continue }
             rows: [8]PatchImpulse
-            seed_patch(s, a, b, m, old, rows[..], true)
+            event := observe(s, n, first, second, m, false, false, true, a, b, 0)
+            seed_patch(s, a, b, m, old, rows[..], true, contact_material(s, n, first, second).friction)
+            if event != nil {
+                for j in 0..m.count { event.normal_impulse += rows[j].normal }
+            }
             save_patch(old, m, rows[..], s.tick)
         }
     }
@@ -877,6 +990,9 @@ priv fn dormant(p: RigidPart) -> bool { return p.mass_inv == 0 || *p.sleeping }
 priv fn begin_groups(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Joint, dt: f32) -> bool {
     n := len(balls) + len(boxes)
     reset := s.last_friction != s.friction || s.last_restitution != s.restitution || s.ball_count != len(balls) || s.box_count != len(boxes) || s.last_dt != dt || s.last_gravity != s.gravity || s.joint_count != len(joints) || s.last_speed != s.sleep_speed || s.last_delay != s.sleep_delay
+    if materials_changed(s.materials[..n], s.last_materials) { reset = true }
+    if materials_changed(s.child_materials, s.last_child_materials) { reset = true }
+    if s.last_rolling != s.rolling_resistance { reset = true; s.last_rolling = s.rolling_resistance }
     s.has_triggers = false
     for i in 0..n {
         s.child_reach[i] = 0
@@ -999,7 +1115,7 @@ priv struct PatchImpulse { target: f32, normal: f32, tangent: vec3, k: f32 }
 
 // Sample all restitution targets before applying any impulse. Project the
 // accumulated normal and friction impulses during the local patch solve.
-priv fn solve_patch(s: *BoxSolver, a: RigidPart, b: RigidPart, m: BoxManifold, saved: *SavedPatch) {
+priv fn solve_patch(s: *BoxSolver, a: RigidPart, b: RigidPart, m: BoxManifold, saved: *SavedPatch, mat: PhysicsMaterial, final: bool, event: *CollisionEvent) {
     if m.count == 0 { return }
     n := m.normal
     correction := n * (m.depth / (a.mass_inv + b.mass_inv))
@@ -1012,15 +1128,18 @@ priv fn solve_patch(s: *BoxSolver, a: RigidPart, b: RigidPart, m: BoxManifold, s
         x := m.points[i]
         speed := dot(velocity_at(a, x) - velocity_at(b, x), n)
         if speed < 0.0 { approaching = true }
-        if speed < -0.5 { impulses[i].target = -speed * s.restitution; bouncing = true }
+        if speed < -0.5 { impulses[i].target = -speed * mat.restitution; bouncing = true }
     }
     if saved != nil && saved.tick == s.tick && dot(saved.normal, n) > 0.99 {
-        seed_patch(s, a, b, m, saved, impulses[..], false)
+        seed_patch(s, a, b, m, saved, impulses[..], false, mat.friction)
     } else if !approaching { return }
     for i in 0..m.count {
         x := m.points[i]
         impulses[i].k = impulse_mass(a, x, n) + impulse_mass(b, x, n)
     }
+    // Rows already applied by the warm start or an earlier pass count once.
+    previous: f32
+    if event != nil { for i in 0..m.count { previous += impulses[i].normal } }
     passes := if m.count == 1 { 1 } else { 12 }
     for _pass in 0..passes {
         changed := false
@@ -1036,7 +1155,7 @@ priv fn solve_patch(s: *BoxSolver, a: RigidPart, b: RigidPart, m: BoxManifold, s
                 rigid_push(b, -n * delta, x)
                 changed = true
             }
-            if s.friction == 0.0 { continue }
+            if mat.friction == 0.0 { continue }
             rel := velocity_at(a, x) - velocity_at(b, x)
             tangent := rel - n * dot(rel, n)
             speed := length(tangent)
@@ -1045,7 +1164,7 @@ priv fn solve_patch(s: *BoxSolver, a: RigidPart, b: RigidPart, m: BoxManifold, s
                 t := tangent / speed
                 want -= tangent / (impulse_mass(a, x, t) + impulse_mass(b, x, t))
             }
-            limit := s.friction * next
+            limit := mat.friction * next
             if length_sq(want) > limit * limit { want = normalize(want) * limit }
             diff := want - j.tangent
             if length_sq(diff) > 0.0 {
@@ -1056,6 +1175,12 @@ priv fn solve_patch(s: *BoxSolver, a: RigidPart, b: RigidPart, m: BoxManifold, s
             }
         }
         if !changed { break }
+    }
+    if event != nil || (mat.rolling_resistance > 0 && (final || bouncing)) {
+        load: f32
+        for i in 0..m.count { load += impulses[i].normal }
+        if event != nil { event.normal_impulse = fmax(0, event.normal_impulse + (load - previous)) }
+        if mat.rolling_resistance > 0 && (final || bouncing) { resist_roll(a, b, n, mat.rolling_resistance * load) }
     }
     if saved != nil {
         if bouncing { saved.tick = 0 }
@@ -1105,9 +1230,9 @@ priv fn advance_parts(balls: []BallBody, boxes: []BoxBody, dt: f32) {
     }
 }
 
-priv fn closing(a: RigidPart, b: RigidPart, m: BoxManifold) -> bool {
+priv fn closing(a: RigidPart, b: RigidPart, m: BoxManifold, tolerance: f32) -> bool {
     for x in m.points[..m.count] {
-        if dot(velocity_at(a, x) - velocity_at(b, x), m.normal) < -0.00001 { return true }
+        if dot(velocity_at(a, x) - velocity_at(b, x), m.normal) < -tolerance { return true }
     }
     return false
 }
@@ -1124,13 +1249,56 @@ priv fn cast_children(u: OrbitShape, v: OrbitShape) -> RotationCast {
     return sweep_orbit(u, v)
 }
 
+// Repeated zero-time hits can keep a fast body pinned between neighbours.
+// Relax the whole touching set at this instant before sweeping again. Never
+// move the clock forward without checking the remaining path.
+priv fn solve_cluster(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, left: f32) {
+    n := len(balls) + len(boxes)
+    for _pass in 0..4 {
+        fill_bounds(s, balls, boxes, 0, 0.00002)
+        rebuild_colliders(s, n)
+        pairs := s.index.box_pairs()
+        changed := false
+        loop {
+            i, j, ok := pairs.next_pair()
+            if !ok { break }
+            f := surface(s, n, i)
+            g := surface(s, n, j)
+            if f.trigger || g.trigger || !can_collide(f, g) { continue }
+            x := owner(s, n, i)
+            y := owner(s, n, j)
+            if x == y { continue }
+            a := part(balls, boxes, x)
+            b := part(balls, boxes, y)
+            if dormant(a) && dormant(b) { continue }
+            if !fast_collider(s, n, i, a, left) && !fast_collider(s, n, j, b, left) { continue }
+            m := collider_patch(s, n, i, j, a, b, 0.00002)
+            if !closing(a, b, m, 0.00001) { continue }
+            event := observe(s, n, i, j, m, false, true, false, a, b, 0)
+            solve_patch(s, a, b, m, nil, contact_material(s, n, i, j), true, event)
+            s.impacts += 1
+            changed = true
+        }
+        if !changed { break }
+    }
+}
+
 priv fn advance_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f32) {
     n := len(balls) + len(boxes)
     left := dt
     s.impacts = 0
     s.unspent_time = 0.0
+    stalled := 0
+    tolerance: f32 = 0.00001
     for _event in 0..64 + 4 * n {
         if left <= 0.0 { return }
+        if stalled == 8 {
+            solve_cluster(s, balls, boxes, left)
+            // Let discrete contacts handle residual closing motion smaller
+            // than the contact margin. Keep this bound for the remaining (shorter) interval.
+            tolerance = fmax(0.00001, fmin(0.01, 0.00001 / left))
+            stalled = 0
+        }
         any_fast := fill_bounds(s, balls, boxes, left, 0)
         if !any_fast && (!s.has_triggers || len(s.touches) == 0) { advance_parts(balls, boxes, left); return }
         rebuild_colliders(s, n)
@@ -1154,7 +1322,7 @@ priv fn advance_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f3
             if dormant(a) && dormant(b) { continue }
             h := if j < n { cast_parts(a, b, left) } else { cast_children(shape_at(s, n, i, a, left), shape_at(s, n, j, b, left)) }
             if (!h.hit && !h.limited) || h.fraction > earliest.fraction { continue }
-            if h.hit && h.fraction == 0.0 && !closing(a, b, impact_patch(s, n, i, j, a, b, h.normal)) {
+            if h.hit && h.fraction == 0.0 && !closing(a, b, impact_patch(s, n, i, j, a, b, h.normal), tolerance) {
                 // A separating face can turn back into the same obstacle.
                 turn: f32
                 if a.box != nil || i >= n { turn += length(angular(a)) * left }
@@ -1169,9 +1337,11 @@ priv fn advance_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f3
         trace_triggers(s, balls, boxes, left * fmin(recheck, earliest.fraction))
         if recheck < earliest.fraction {
             advance_parts(balls, boxes, left * recheck)
+            stalled = 0
             left *= 1.0 - recheck
             continue
         }
+        if earliest.fraction == 0 { stalled += 1 } else { stalled = 0 }
         advance_parts(balls, boxes, left * earliest.fraction)
         left *= 1.0 - earliest.fraction
         if first < 0 { return }
@@ -1183,8 +1353,8 @@ priv fn advance_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, dt: f3
         b := part(balls, boxes, owner(s, n, second))
         m := impact_patch(s, n, first, second, a, b, earliest.normal)
         if m.count == 0 { break }
-        observe(s, n, first, second, m, false, true, false)
-        solve_patch(s, a, b, m, nil)
+        event := observe(s, n, first, second, m, false, true, false, a, b, 0)
+        solve_patch(s, a, b, m, nil, contact_material(s, n, first, second), true, event)
         s.impacts += 1
     }
     s.unspent_time = left
@@ -1199,7 +1369,7 @@ fn step_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Join
     assert s.sleep_speed >= 0 && s.sleep_delay >= 0 && len(joints) <= len(s.last_joints), "invalid sleeping thresholds or joint capacity"
     n := len(balls) + len(boxes)
     assert dt > 0.0 && dt - dt == 0.0 && s.iterations > 0 && n <= len(s.filters), "invalid mixed step or capacity"
-    assert s.friction >= 0.0 && s.restitution >= 0.0 && s.restitution <= 1.0, "invalid material"
+    assert valid_material(s.friction, s.restitution, s.rolling_resistance), "invalid material"
     for i in 0..len(balls) {
         b := &balls[i]
         assert b.shape.radius > 0.0 && b.inverse_mass >= 0.0, "invalid sphere"
@@ -1254,12 +1424,12 @@ fn step_mixed(s: *BoxSolver, balls: []BallBody, boxes: []BoxBody, joints: []Join
             if dormant(a) && dormant(b) && _pass > 0 { continue }
             m := collider_patch(s, n, i, j, a, b, 0.00001)
             if m.count == 0 { continue }
-            if len(s.touches) > 0 { observe(s, n, i, j, m, false, false, true) }
+            event := observe(s, n, i, j, m, false, false, true, a, b, 0)
             connect_parts(s, x, y, a, b)
             if dormant(a) && dormant(b) { continue }
             // A shared floor should not consume every slot in one bucket.
             slot := if a.mass_inv == 0 { patch_slot(s, j, i) } else { patch_slot(s, i, j) }
-            solve_patch(s, a, b, m, slot)
+            solve_patch(s, a, b, m, slot, contact_material(s, n, i, j), _pass == s.iterations - 1, event)
         }
         for id, j in joints {
             if j.kind == JointOff || j.kind == SpringJoint { continue }

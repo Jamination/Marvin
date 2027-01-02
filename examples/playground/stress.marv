@@ -1,0 +1,48 @@
+// Seed 42 previously lost 8.1 ms at tick 4184 when a chain of impacts
+// pinned two targets against the back wall. Exercise every tick, not just
+// the final poses. The time budget covers simulation and event collection.
+use "hall.marv"
+use std.time
+
+fn main() {
+    replay(42, 4800)
+    // Repeated sliding contacts with a thin panel on the floor at tick 797.
+    replay(190, 960)
+}
+
+fn replay(seed: u64, ticks: i64) {
+    h: Hall
+    h.setup()
+    rand_seed(seed)
+    budget := frame_budget(8333333, 240)
+    peak_p95 := 0
+    missed := 0
+    hits := 0
+    when MEMORY_COUNTING { start := memory_stats() }
+    for i in 0..ticks {
+        before := time_ns()
+        if i % 16 == 0 {
+            h.yaw = (rand_f32() - 0.5) * 1.8
+            h.pitch = rand_f32() * 0.4 - 0.18
+            h.launch()
+        }
+        h.tick(vec2(0), false)
+        budget.record_ns(time_ns() - before)
+        assert h.solver.unspent_time == 0 && !h.solver.event_overflow, fmt("incomplete tick ", i, " seed ", seed)
+        hits += h.solver.impacts
+        for body in h.boxes { assert length(body.shape.center) < 50 }
+        for body in h.balls { assert length(body.shape.center) < 50 }
+        if (i + 1) % 240 == 0 {
+            stats := budget.frame_stats()
+            peak_p95 = max(peak_p95, stats.p95_ns)
+            missed += stats.missed
+        }
+    }
+    when MEMORY_COUNTING {
+        work := memory_since(start)
+        assert work.allocations == 0 && work.copies == 0
+    }
+    assert h.shot == ticks / 16 && hits >= h.shot
+    print("seed", seed, "throws", h.shot, "swept impacts", hits, "worst window p95 ns", peak_p95, "ticks over budget", missed)
+    assert peak_p95 <= budget.limit_ns, "Impact Hall exceeded its 120 Hz physics budget"
+}

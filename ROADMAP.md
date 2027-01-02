@@ -21,6 +21,10 @@ to the documentation or a runnable example.
 
 ## Completed milestones
 
+- [x] [Surface materials](docs/std/physics.md#surface-materials),
+  [impact velocities and impulses](docs/std/physics.md#collision-events),
+  simultaneous contact recovery and [Impact Hall replay budgets](examples/playground/stress.marv).
+
 - [x] [Impact Hall](examples/playground/), an interactive first-person physics showcase.
 
 - [x] [Mesh BVH acceleration](docs/std/geometry.md#capsules-and-triangle-meshes),

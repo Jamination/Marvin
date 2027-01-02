@@ -4,7 +4,20 @@ const DT: f32 = 1.0 / 120.0
 const BALLS = 8
 const FACE_IDS = [24]i64{0, 3, 2, 1, 4, 5, 6, 7, 0, 4, 7, 3, 1, 2, 6, 5, 3, 7, 6, 2, 0, 1, 5, 4}
 
+const FINISHES = 4
+
+// Keep mass, radius and launch speed identical. Steel inherits the solver.
+fn coating(kind: i64) -> PhysicsMaterial {
+    if kind == 1 { return PhysicsMaterial{friction: 0.9, restitution: 0.86, rolling_resistance: 0.012} }
+    if kind == 2 { return PhysicsMaterial{combine: MaterialMinimum} }
+    if kind == 3 { return PhysicsMaterial{friction: 1.1, rolling_resistance: 0.11} }
+    return PhysicsMaterial{}
+}
+
 struct Hall {
+    selected: i64, finish: [BALLS]i64, comparing: bool
+    hit_speed: f32, hit_impulse: f32, hit_age: i64, hit_kind: i64, hit_point: vec3
+
     actor: Capsule
     yaw: f32, pitch: f32, vertical: f32, grounded: bool
     boxes: []BoxBody, balls: []BallBody, joints: []Joint
@@ -79,7 +92,7 @@ fn setup(h: *Hall) {
     h.boxes = v.items()
     h.balls = alloc[BallBody](BALLS)
     for i in 0..BALLS { h.balls[i] = BallBody{shape: Sphere{vec3(2 + f32(i) * 0.6, 0.23, -4.5), 0.22}, inverse_mass: 1} }
-    h.solver = box_solver(len(h.boxes) + BALLS, len(h.joints))
+    h.solver = box_solver(len(h.boxes) + BALLS, len(h.joints), 0, 192)
     h.solver.gravity = vec3(0, -9.81, 0)
     h.solver.friction = 0.55
     h.solver.iterations = 10
@@ -101,13 +114,47 @@ fn eye(h: *Hall) -> vec3 { return h.actor.a + vec3(0, 1.29, 0) }
 fn heading(h: *Hall) -> vec3 { return vec3(sin(h.yaw), 0, cos(h.yaw)) }
 fn aim(h: *Hall) -> vec3 { return h.heading() * cos(h.pitch) + vec3(0, sin(h.pitch), 0) }
 
+fn shoot(h: *Hall, kind: i64, p: vec3, velocity: vec3) {
+    id := h.shot % BALLS
+    h.finish[id] = kind
+    h.solver.materials[id] = coating(kind)
+    h.balls[id] = BallBody{shape: Sphere{p, 0.22}, inverse_mass: 1, velocity: velocity}
+    h.shot += 1
+}
+
+// Offset the lanes so the left ball clears the crate stack.
+fn lane(kind: i64) -> f32 { return 1.0 + (f32(kind) - 1.5) * 1.2 }
+
+fn compare_balls(h: *Hall) {
+    h.actor.a.x = 1
+    h.actor.b.x = 1
+    h.comparing = true
+    h.pitch = -0.18
+    for kind in 0..FINISHES {
+        h.shoot(kind, vec3(lane(kind), 1.65, 0.5), vec3(0, 0, 3.2))
+    }
+}
+
+fn impacts(h: *Hall) {
+    h.hit_age += 1
+    for e in h.solver.events[..h.solver.event_count] {
+        if e.a >= BALLS || e.trigger || e.normal_impulse < 0.5 { continue }
+        speed := -dot(e.relative_velocity, e.normal)
+        if speed < 0.8 || (h.hit_age < 20 && h.hit_impulse >= e.normal_impulse) { continue }
+        h.hit_age = 0
+        h.hit_kind = h.finish[e.a]
+        h.hit_point = e.point
+        h.hit_impulse = e.normal_impulse
+        h.hit_speed = speed
+    }
+}
+
 fn launch(h: *Hall) {
     p := h.eye()
     for b in h.boxes {
         if sweep(Sphere{p, 0.22}, vec3(0), b.shape).hit { return }
     }
-    h.balls[h.shot % BALLS] = BallBody{shape: Sphere{p, 0.22}, inverse_mass: 1, velocity: h.aim() * 34.0}
-    h.shot += 1
+    h.shoot(h.selected, p, h.aim() * 34.0)
 }
 
 fn shove(h: *Hall) {
@@ -126,6 +173,7 @@ fn tick(h: *Hall, input: vec2, jump: bool) {
     lift := &h.boxes[h.lift]
     lift.shape.center.y = 2.85 - clamp(1.5 * cos(f32(h.ticks) * DT * 0.9), -1.0, 1.0)
     h.solver.step_mixed(h.balls, h.boxes, h.joints, DT)
+    h.impacts()
     for i, b in h.boxes[h.lift..] {
         p := &h.platforms[i]
         p.previous = p.current

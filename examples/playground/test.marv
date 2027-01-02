@@ -32,5 +32,15 @@ fn main() {
         for _j in 0..45 { h.tick(vec2(0), false) }
     }
     assert h.shot == BALLS + 1 && h.boxes[h.racks + 5].shape.center.z > 5
+    h.setup()
+    h.compare_balls()
+    for _i in 0..120 { h.tick(vec2(0), false) }
+    assert h.hit_kind == 1 && h.hit_impulse > 9 && h.hit_speed > 5
+    assert h.balls[1].shape.center.y > 1 && h.balls[0].shape.center.y < 0.23
+    for _i in 0..120 { h.tick(vec2(0), false) }
+    assert h.balls[2].shape.center.z > 6 && h.balls[0].shape.center.z > 5
+    assert h.balls[3].shape.center.z < 3 && length(h.balls[3].velocity) < 0.01
+    for _i in 0..BALLS { h.launch(); h.tick(vec2(0), false) }
+    assert h.solver.materials[1] == PhysicsMaterial{}
     print("Impact Hall checks passed")
 }

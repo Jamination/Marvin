@@ -190,6 +190,68 @@ fn architecture(v: *View) {
     }
 }
 
+fn tint(kind: i64) -> i64 {
+    if kind == 1 { return 0xff654d }
+    if kind == 2 { return 0x65efff }
+    if kind == 3 { return 0xb2ec73 }
+    return GOLD
+}
+
+fn finish_name(kind: i64) -> str {
+    if kind == 1 { return "RUBBER" }
+    if kind == 2 { return "ICE" }
+    if kind == 3 { return "FELT" }
+    return "STEEL"
+}
+
+// Fixed-width instrument display without per-frame string allocation.
+fn meter(v: *View, x: i64, y: i64, value: f32) {
+    digits := "0123456789"
+    k := clamp(i64(value * 10 + 0.5), 0, 9999)
+    for i in 0..4 {
+        if i == 1 { v.label(x - 12, y, ".", 2, ICE) }
+        d := k % 10
+        v.label(x - 12 * (if i == 0 { 0 } else { i + 1 }), y, digits[d..d + 1], 2, 0xffffff)
+        k /= 10
+        if i > 0 && k == 0 { break }
+    }
+}
+
+fn instruments(v: *View, h: *Hall) {
+    v.rect(240, 20, 480, 46, DARK)
+    for k in 0..FINISHES {
+        x := 254 + 118 * k
+        v.label(x, 32, "1234"[k..k + 1], 2, tint(k))
+        v.label(x + 20, 32, finish_name(k), 2, 0xffffff)
+        if h.selected == k { v.rect(x, 54, 95, 4, tint(k)) }
+    }
+    if h.hit_impulse > 0 {
+        v.rect(20, 391, 209, 78, DARK)
+        v.rect(20, 391, 5, 78, tint(h.hit_kind))
+        v.label(36, 401, "LAST HIT", 1, ICE)
+        v.label(118, 401, finish_name(h.hit_kind), 1, tint(h.hit_kind))
+        v.meter(85, 418, h.hit_speed)
+        v.label(110, 418, "M/S", 2, ICE)
+        v.meter(85, 442, h.hit_impulse)
+        v.label(110, 442, "N*S", 2, ICE)
+        if h.hit_age < 24 {
+            delta := h.hit_point - v.pos
+            z := dot(delta, v.forward)
+            if z > 0.1 {
+                x := i64(480 + 430 * dot(delta, v.right) / z)
+                y := i64(270 - 430 * dot(delta, v.up) / z)
+                r := 8 + h.hit_age
+                if x > 40 && y > 40 && x < W - 40 && y < H - 40 {
+                    for i in 0..8 {
+                        a := f32(i) * PI / 4
+                        v.rect(x + i64(cos(a) * f32(r)), y + i64(sin(a) * f32(r)), 4, 4, tint(h.hit_kind))
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn render(v: *View, h: *Hall, help: bool, slow: bool, paused: bool) {
     v.pos = h.eye()
     v.forward = h.aim()
@@ -245,7 +307,16 @@ fn render(v: *View, h: *Hall, help: bool, slow: bool, paused: bool) {
         }
     }
     v.architecture()
-    for b in h.balls {
+    if h.comparing {
+        for k in 0..FINISHES {
+            x := lane(k)
+            v.panel(vec3(x, 0.012, 4.5), vec3(0.026, 0, 0), vec3(0, 0, 4), tint(k))
+            for m in 0..9 {
+                v.panel(vec3(x, 0.0125, 0.5 + f32(m)), vec3(0.18, 0, 0), vec3(0, 0, 0.028), tint(k))
+            }
+        }
+    }
+    for id, b in h.balls {
         p := b.shape.center
         v.disc(vec3(p.x, 0.016, p.z), vec3(0.22, 0, 0), vec3(0, 0, 0.22), 0x334854)
         dir := normalize(v.pos - p)
@@ -254,9 +325,10 @@ fn render(v: *View, h: *Hall, help: bool, slow: bool, paused: bool) {
         for j in 0..5 {
             t := f32(j) * 0.2
             radius := 0.22 * sqrt(1 - t * t)
-            v.disc(p + dir * (0.22 * t) + (y - x) * (t * 0.046), x * radius, y * radius, shade(GOLD, 0.48 + 0.62 * t))
+            v.disc(p + dir * (0.22 * t) + (y - x) * (t * 0.046), x * radius, y * radius, shade(tint(h.finish[id]), 0.48 + 0.62 * t))
         }
     }
+    v.instruments(h)
     v.rect(20, 20, 209, 46, DARK)
     v.rect(20, 20, 5, 46, ORANGE)
     v.label(36, 29, "IMPACT HALL", 2, 0xffffff)
@@ -272,7 +344,7 @@ fn render(v: *View, h: *Hall, help: bool, slow: bool, paused: bool) {
     v.rect(479, 269, 3, 3, 0xffffff)
     if help {
         v.rect(20, 481, 920, 40, DARK)
-        v.label(27, 494, "WASD MOVE  SPACE JUMP  LMB THROW  E PUSH  T SLOW  R RESET  TAB PAUSE H HELP", 2, ICE)
+        v.label(27, 494, "WASD  SPACE JUMP  LMB THROW  E PUSH  F COMPARE  T SLOW  R RESET  TAB  H HELP", 2, ICE)
     }
     if paused { v.rect(325, 245, 310, 50, DARK); v.label(350, 262, "CLICK TO RESUME", 3, GOLD) }
 }

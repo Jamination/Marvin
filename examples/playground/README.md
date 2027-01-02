@@ -6,7 +6,7 @@ Run from the Marvin repository root on Linux or Windows with a graphical desktop
 ./build/marvin run examples/playground/main.marv
 ```
 
-![Impact Hall with the lift, stack, targets and hinge](preview.png)
+![Steel, rubber, ice and felt balls in the Impact Hall comparison lanes](preview.png)
 
 Click to capture the mouse if paused. Throw straight ahead to break the middle
 pin. Each orange bar in the top right represents one intact pin. Shots arc under
@@ -14,6 +14,10 @@ gravity. Aim a little higher at long range.
 
 - **WASD** moves, the mouse looks around and **Space** jumps.
 - **Left click** throws a ball. The ninth throw reuses the oldest ball.
+- **1–4** select steel, rubber, ice or felt for the next throw.
+- **F** resets the hall and releases all four balls together. Watch
+  rubber bounce, ice slide and felt stop as steel rolls on. The coloured
+  lane marks are one metre apart. Try **T** before pressing **F**.
 - **E** pushes a nearby box at the point you aim at. Try the handle side of
   the teal door, then push the end of the domino line from the side.
 - **T** toggles one-fifth speed. **R** rebuilds the hall and resets the player.
@@ -22,6 +26,12 @@ gravity. Aim a little higher at long range.
 
 Walk left of the stack and climb the stairs. Wait for the yellow platform to
 come down, walk onto it and ride up to the landing.
+
+The lower left panel shows the last significant ball impact. It reports
+approach speed in metres per second and normal impulse in newton-seconds.
+A short flash marks the contact. Close hits within 20 ticks favour the
+stronger impulse. All balls have the same mass, radius and starting speed
+in the comparison. The coefficients are illustrative game settings.
 
 ## How it works
 
@@ -41,9 +51,12 @@ and the balls use camera-facing discs. Trim, signs and lights are decorative.
 From the repository root, run the simulation checks without a display, save
 a PNG in the current directory, or exercise a real window for 60 frames.
 The window check fires a scripted shot and requires the centre pin to break.
+Add `--compare` to run the four-ball trial instead. The stress test checks
+the 120 Hz simulation budget across two seeded replays.
 
 ```sh
 ./build/marvin run examples/playground/test.marv
-./build/marvin run examples/playground/main.marv -- --snapshot
+./build/marvin run examples/playground/stress.marv --count-memory
+./build/marvin run examples/playground/main.marv -- --snapshot --compare
 ./build/marvin run examples/playground/main.marv -- --smoke
 ```

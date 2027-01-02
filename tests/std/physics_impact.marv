@@ -1,0 +1,40 @@
+use std.physics
+fn main() {
+    // A child with the lower body ID reverses the order of the query.
+    s := box_solver(2, 0, 1, 4)
+    s.filters[0].disabled = true
+    s.children[0] = Collider{body: 0, shape: Obb{half: vec3(0.1, 2, 2)}}
+    s.child_materials[0] = PhysicsMaterial{restitution: 0.5}
+    boxes := []BoxBody{BoxBody{shape: Obb{half: vec3(1)}}, BoxBody{shape: Obb{center: vec3(-2, 0, 0), half: vec3(0.5)}, inverse_mass: 0.5, velocity: vec3(300, 0, 0)}}
+    s.step_boxes(boxes, 0.01)
+    assert s.event_count == 2
+    hit := s.events[0]
+    assert hit.phase == CollisionBegin && hit.swept && hit.child_a == 1 && hit.normal.x > 0.99
+    assert abs(hit.relative_velocity.x + 300) < 0.001 && abs(hit.normal_impulse - 900) < 0.01
+    assert abs(boxes[1].velocity.x + 150) < 0.01 && s.events[1].normal_impulse == 0
+    s.children[0].filter.trigger = true
+    boxes[1].shape.center = vec3(-2, 0, 0)
+    boxes[1].velocity = vec3(300, 0, 0)
+    boxes[1].spin = vec3(0)
+    s.step_boxes(boxes, 0.01)
+    assert s.events[0].trigger && s.events[0].normal_impulse == 0 && s.events[0].relative_velocity.x == -300
+
+    // Solver passes and warm starts must not multiply the support impulse.
+    floor := []BoxBody{BoxBody{shape: Obb{center: vec3(0, -1, 0), half: vec3(4, 1, 4)}}}
+    balls := []BallBody{BallBody{shape: Sphere{vec3(0, 0.5, 0), 0.5}, inverse_mass: 0.5}}
+    rested := box_solver(2, 0, 0, 2)
+    rested.gravity = vec3(0, -10, 0)
+    rested.iterations = 16
+    for _i in 0..10 {
+        rested.step_mixed(balls, floor, 0.01)
+        e := rested.events[0]
+        assert abs(e.normal_impulse - 0.2) < 0.0001 && abs(e.relative_velocity.y + 0.1) < 0.0001
+    }
+    assert rested.warm_contacts > 0
+    for _i in 0..100 { rested.step_mixed(balls, floor, 0.01) }
+    assert balls[0].sleeping && rested.events[0].normal_impulse == 0 && rested.events[0].relative_velocity == vec3(0)
+    balls[0].shape.center.y = 4
+    rested.step_mixed(balls, floor, 0.01)
+    assert rested.events[0].phase == CollisionEnd && rested.events[0].normal_impulse == 0
+    print("impact ok")
+}

@@ -54,6 +54,42 @@ duration fixed. See [std.time](time.md#fixedstep) for interpolation.
   settle and cost more time. The solver's index is internal scratch. Do not
   share a solver across concurrent steps or use its index as a final snapshot.
 
+### Surface materials
+
+Both solvers allocate one `materials` slot per body at setup. Index balls
+first, then boxes (or AABB walls with `step_balls`). The mixed solver also
+allocates `child_materials[i]` for `children[i]`. Each empty slot inherits
+the solver's `friction`, `restitution` and `rolling_resistance` directly.
+An override supplies all three values. Clear a recycled slot with
+`PhysicsMaterial{}`. Editing materials invalidates cached impulses and
+wakes sleeping bodies on the next step.
+
+```marvin
+// One rubber ball, a slippery floor and a high-resistance compound child.
+s := box_solver(2, 0, 1, 8)
+s.friction = 0.55
+s.materials[0] = PhysicsMaterial{friction: 0.9, restitution: 0.86}
+s.materials[1] = PhysicsMaterial{combine: MaterialMinimum}
+s.child_materials[0] = PhysicsMaterial{friction: 1.1, rolling_resistance: 0.11}
+```
+
+`combine_materials(a, b)` mixes two resolved materials symmetrically.
+The rule further down the table takes priority when the rules differ.
+
+| Rule | Result |
+|---|---|
+| `MaterialDefault` | Geometric mean of friction, larger restitution and larger rolling resistance |
+| `MaterialAverage` | Arithmetic mean of each coefficient |
+| `MaterialMinimum` | Smaller value of each coefficient |
+| `MaterialMultiply` | Product of each pair of coefficients |
+| `MaterialMaximum` | Larger value of each coefficient |
+
+Use finite nonnegative values, with restitution in [0, 1]. Rolling
+resistance has units of length. Its product with the normal impulse caps
+the angular impulse opposing relative rolling in the tangent plane. The
+solver limits this impulse to avoid reversing the roll. Spin around the
+contact normal is unaffected. A zero value leaves rolling undamped.
+
 ## Continuous sphere impacts
 
 When a ball travels at least half its radius during the remaining tick,
@@ -141,8 +177,12 @@ of half its smallest half extent. Slow contacts use discrete passes.
 
 Use small fixed ticks. Separating contacts with rotating boxes are
 rechecked in increments of up to 0.1 radians, so very brief recontacts can
-still be missed. The solver bounds work to 64 plus four iterations per
-body across the step. On exhaustion or stalled progress, `unspent_time`
+still be missed. After eight consecutive hits at the same instant, the
+solver makes up to four passes over touching fast pairs before sweeping
+again. It lets the discrete solver handle residual closing speeds up to
+0.01 units/s when closing travel fits within the 0.00001 contact margin.
+The sweep loop allows 64 plus four iterations per body across the step.
+The extra contact solves count towards `impacts`. On exhaustion or stalled progress, `unspent_time`
 reports seconds of motion left. Gravity has already been applied for the
 whole tick. Reduce the fixed step if this occurs regularly.
 
@@ -324,6 +364,16 @@ through overlap checks.
   the separation direction for A. End events retain the last known
   contact geometry. `trigger` distinguishes sensors from solid contacts.
   `swept` indicates a sweep detected the pair during this tick.
+- `relative_velocity` is A's velocity minus B's at the first observed
+  point this tick, including spin, before resolving that contact. Use
+  `fmax(0, -dot(e.relative_velocity, e.normal))` for the approach speed.
+- `normal_impulse` sums the normal load across the pair's contact points
+  and hits this tick, including warm starts and solver corrections. With
+  metres, kilograms and seconds the unit is N·s. Resting support also
+  contributes, so gate effects on approach speed. Triggers have zero
+  impulse. A same-tick begin/end pair carries its impulse on begin.
+  A previous contact that rebounds and ends can carry load on end.
+  Sleeping pairs and untouched end records clear both measurements.
 - Budget for the union of previous and current collider pairs, including
   transient hits. Storage holds up to two events per reserved pair.
   `event_overflow` means some pairs could not be recorded. Collision
@@ -593,6 +643,15 @@ handle interactions between multiple moving platforms in game code.
 These kinematic queries do not transfer impulses to dynamic bodies.
 
 ## Repeatable measurement
+
+The [Impact Hall replays](../../examples/playground/stress.marv) check
+two previously stalled impact sequences. Run them with
+`./build/marvin run examples/playground/stress.marv --count-memory`.
+[Verification](../../verify.sh) requires no incomplete steps, event
+overflow, tick allocations or slice copies. Each 240-tick window must
+keep its 95th percentile within 8.33 ms. The test reports individual
+misses separately. Timings cover the simulation, character and impact
+readout updates, excluding drawing and presentation.
 
 The [example](../../examples/physics.marv) drops 512 balls in 128 stacks
 for 480 ticks at 120 Hz with eight solver passes. It checks the final height

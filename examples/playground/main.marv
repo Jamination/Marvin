@@ -5,7 +5,9 @@ use std.time
 fn main() -> i64 {
     snapshot := false
     smoke := false
+    comparison := false
     for arg in args() {
+        if arg == "--compare" { comparison = true }
         if arg == "--snapshot" { snapshot = true }
         if arg == "--smoke" { smoke = true }
     }
@@ -13,6 +15,7 @@ fn main() -> i64 {
     h: Hall
     if snapshot {
         h.setup()
+        if comparison { h.compare_balls() }
         for _i in 0..120 { h.tick(vec2(0), false) }
         v.render(&h, true, false, false)
         assert png_save("playground.png", v.image)
@@ -23,6 +26,7 @@ fn main() -> i64 {
     defer { w.close() }
     base := mark()
     h.setup()
+    if comparison { h.compare_balls() }
     slow := false
     help := true
     paused := false
@@ -41,7 +45,7 @@ fn main() -> i64 {
         if key_pressed(input, KEY_F11) { w.set_fullscreen(!w.fullscreen) }
         if !paused && !smoke && (!input.focused || key_pressed(input, KEY_TAB)) { paused = true; w.set_cursor_locked(false) }
         if smoke {
-            if frames == 0 { h.launch() }
+            if frames == 0 && !comparison { h.launch() }
             h.tick(vec2(0), false)
             h.tick(vec2(0), false)
         } else if paused {
@@ -52,13 +56,19 @@ fn main() -> i64 {
             delta := mouse_delta(input)
             h.yaw += delta.x * 0.0025
             h.pitch = clamp(h.pitch - delta.y * 0.0025, -1.48, 1.48)
-            if key_pressed(input, KEY_R) {
+            compare := key_pressed(input, KEY_F)
+            if key_pressed(input, KEY_R) || compare {
                 release(base)
                 base = mark()
                 h.setup()
+                if compare { h.compare_balls() }
                 lag = 0
                 jump = false
             }
+            if key_pressed(input, KEY_1) { h.selected = 0 }
+            if key_pressed(input, KEY_2) { h.selected = 1 }
+            if key_pressed(input, KEY_3) { h.selected = 2 }
+            if key_pressed(input, KEY_4) { h.selected = 3 }
             if mouse_pressed(input, MOUSE_LEFT) { h.launch() }
             if key_pressed(input, KEY_E) { h.shove() }
             if key_pressed(input, KEY_SPACE) { jump = true }
@@ -78,7 +88,12 @@ fn main() -> i64 {
         v.render(&h, help, slow, paused)
         w.present(v.image.pix, W, H)
         frames += 1
-        if smoke && frames == 60 { assert h.joints[2].kind == JointOff && h.ticks == 120; print("60 frames", h.ticks, "ticks"); break }
+        if smoke && frames == 60 {
+            assert h.ticks == 120 && h.hit_impulse > 0 && !h.solver.event_overflow
+            if comparison { assert h.balls[1].shape.center.y > 1 && h.balls[2].shape.center.z > h.balls[3].shape.center.z }
+            else { assert h.joints[2].kind == JointOff }
+            print("60 frames", h.ticks, "ticks"); break
+        }
         remaining := 16666667 - (time_ns() - now)
         if remaining > 0 { sleep_ns(remaining) }
     }
