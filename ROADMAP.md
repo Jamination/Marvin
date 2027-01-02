@@ -21,6 +21,10 @@ to the documentation or a runnable example.
 
 ## Completed milestones
 
+- [x] [Loose octrees, quadtrees and spatial hash grids](docs/std/spatial.md)
+  with incremental updates, spatial queries and a
+  [2D and 3D comparison](examples/spatial.marv).
+
 - [x] [Ragdolls and physical animation](docs/std/physics.md#ragdolls-and-physical-animation)
   with swing and twist limits, torque-limited pose drives and the
   [Impact Hall ragdoll lab](examples/playground/#ragdoll-lab).

@@ -1,0 +1,83 @@
+// Run with --count-memory to check the update and query loops.
+// Every method sees the same moving boxes and the same neighbourhoods.
+use std.spatial
+use std.time
+
+const OBJECTS = 10000
+const PROBES = 512
+const TICKS = 24
+
+fn sample(planar: bool) -> vec3 {
+    if planar { return vec3(rand_f32() * 512 - 256, rand_f32() * 512 - 256, 0) }
+    return vec3(rand_f32(), rand_f32(), rand_f32()) * 128 - vec3(64)
+}
+
+fn measure(name: str, planar: bool, index: *SpatialIndex) -> i64 {
+    m := mark()
+    defer { release(m) }
+    boxes := alloc[Aabb](OBJECTS)
+    ids := alloc[i64](OBJECTS)
+    regions := alloc[Aabb](PROBES)
+    rand_seed(42)
+    half := if planar { vec3(0.45, 0.45, 0) } else { vec3(0.45) }
+    for i in 0..OBJECTS {
+        p := sample(planar)
+        boxes[i] = Aabb{p - half, p + half}
+    }
+    for i in 0..PROBES {
+        p := sample(planar)
+        regions[i] = Aabb{p - vec3(4), p + vec3(4)}
+    }
+    begin := time_ns()
+    if index != nil { index.rebuild(boxes) }
+    build := time_ns() - begin
+    update_time := frame_budget(8333333, TICKS)
+    search_time := frame_budget(8333333, TICKS)
+    total := 0
+    when MEMORY_COUNTING { start := memory_stats() }
+    for tick in 0..TICKS {
+        now := time_ns()
+        for k in 0..OBJECTS / 10 {
+            i := k * 10 + tick % 10
+            delta := vec3(if i % 2 == 0 { 0.35 } else { -0.35 }, 0.25, 0)
+            boxes[i].min += delta
+            boxes[i].max += delta
+            if index != nil { index.update(i, boxes[i]) }
+        }
+        mid := time_ns()
+        for region in regions {
+            if index != nil {
+                n := index.query(region, ids)
+                for id in ids[..n] { total += id + 1 }
+            } else {
+                for i, b in boxes { if intersects(b, region) { total += i + 1 } }
+            }
+        }
+        end := time_ns()
+        update_time.record_ns(mid - now)
+        search_time.record_ns(end - mid)
+    }
+    when MEMORY_COUNTING { assert memory_since(start).allocations == 0 }
+    print(name, "build us", build / 1000, "update p50 us", update_time.frame_stats().p50_ns / 1000, "queries p50 us", search_time.frame_stats().p50_ns / 1000, "checksum", total)
+    return total
+}
+
+fn main() {
+    for planar in [2]bool{true, false} {
+        m := mark()
+        print(if planar { "2D" } else { "3D" }, OBJECTS, "objects", PROBES, "queries")
+        brute := measure("scan", planar, nil)
+        when MEMORY_COUNTING { before_tree := memory_stats() }
+        tree := if planar { quadtree(spatial_rect(vec2(-300), vec2(300)), OBJECTS, 10) } else { octree(Aabb{vec3(-80), vec3(80)}, OBJECTS, 10) }
+        when MEMORY_COUNTING { before_grid := memory_stats() }
+        grid := if planar { spatial_hash_2d(OBJECTS, 8) } else { spatial_hash(OBJECTS, 8) }
+        when MEMORY_COUNTING {
+            grid_bytes := memory_since(before_grid).allocated_bytes
+            print("index bytes for tree", memory_since(before_tree).allocated_bytes - grid_bytes, "hash", grid_bytes)
+        }
+        tree_sum := measure(if planar { "quadtree" } else { "octree" }, planar, &tree)
+        grid_sum := measure("hash", planar, &grid)
+        assert tree_sum == brute && grid_sum == brute
+        release(m)
+    }
+}

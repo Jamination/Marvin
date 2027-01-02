@@ -52,6 +52,9 @@ box widths are valid. Negative radii or reversed bounds give a miss.
 
 ## Spatial queries
 
+For incremental updates by object ID, nearest objects, octrees, quadtrees
+and hash grids, see [std.spatial](spatial.md).
+
 Call `index := box_index(capacity)` once. `index.rebuild(boxes)` copies the
 bounds into that storage and sorts by minimum X, breaking ties by original
 array index. Supply ordered bounds and stay within capacity. Rebuild after

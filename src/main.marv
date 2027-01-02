@@ -133,6 +133,7 @@ pe_version: Vec[(str, str)]
 priv const STD_MODULES = [_](str, str){
     ("math", embed("../std/math.marv")),
     ("geometry", embed("../std/geometry.marv")),
+    ("spatial", embed("../std/spatial.marv")),
     ("physics", embed("../std/physics.marv")),
     ("physics_jobs", embed("../std/physics_jobs.marv")),
     ("gltf", embed("../std/gltf.marv")),

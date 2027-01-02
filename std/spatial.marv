@@ -1,0 +1,388 @@
+// Fixed-capacity spatial queries over stable, caller-assigned IDs.
+use std.geometry
+
+priv const SPATIAL_DEPTH = 24
+
+priv struct SpatialEntry {
+    box: Aabb, cell: vec3, bucket: i64, prev: i64, next: i64
+}
+priv struct SpatialNode {
+    tight: Aabb, loose: Aabb
+    children: [8]i64, parent: i64, branch: i64, depth: i64, split: bool
+}
+priv struct SpatialBucket { head: i64, count: i64 }
+
+struct SpatialIndex {
+    count: i64, node_count: i64, outliers: i64
+    entries: []SpatialEntry, buckets: []SpatialBucket, nodes: []SpatialNode
+    free_node: i64, high: i64, max_depth: i64, axes: i64, cell_size: f32
+}
+
+fn spatial_rect(lo: vec2, hi: vec2) -> Aabb { return Aabb{vec3(lo, 0), vec3(hi, 0)} }
+
+priv fn ordered_bounds(b: Aabb) -> bool {
+    return min_component(b.max - b.min) >= 0 && b.min - b.min == vec3(0) && b.max - b.max == vec3(0)
+}
+
+// Bucket 0 is inactive, 1 holds outliers, and 2 is the tree root.
+// Links store ID + 1, leaving object zero available to the game.
+priv fn spatial_tree(world: Aabb, capacity: i64, depth: i64, axes: i64) -> SpatialIndex {
+    assert capacity >= 0 && capacity <= 0x7fffffff && depth >= 0 && depth <= SPATIAL_DEPTH && ordered_bounds(world)
+    size := 2 * capacity + 3
+    t := SpatialIndex{entries: alloc[SpatialEntry](capacity), buckets: alloc[SpatialBucket](size), nodes: alloc[SpatialNode](size), max_depth: depth, axes: axes, high: 2, node_count: 1}
+    t.nodes[2] = SpatialNode{tight: world, loose: world}
+    return t
+}
+
+// Split XYZ to a maximum depth of 0..24. IDs range from zero to capacity - 1.
+fn octree(world: Aabb, capacity: i64, max_depth: i64) -> SpatialIndex { return spatial_tree(world, capacity, max_depth, 7) }
+// Split XY, preserving Z for exact box tests. Use spatial_rect for flat worlds.
+fn quadtree(world: Aabb, capacity: i64, max_depth: i64) -> SpatialIndex { return spatial_tree(world, capacity, max_depth, 3) }
+// Split XZ for a Y-up world. Include the full vertical extent in world.
+fn quadtree_xz(world: Aabb, capacity: i64, max_depth: i64) -> SpatialIndex { return spatial_tree(world, capacity, max_depth, 5) }
+
+// Hash XYZ cells of a positive width. Start near the typical object width.
+fn spatial_hash(capacity: i64, cell_size: f32) -> SpatialIndex {
+    assert capacity >= 0 && capacity <= 0x7fffffff && cell_size > 0 && cell_size - cell_size == 0
+    return SpatialIndex{entries: alloc[SpatialEntry](capacity), buckets: alloc[SpatialBucket](capacity * 2 + 3), cell_size: cell_size, axes: 7}
+}
+
+// Hash XY only. Exact tests still include Z, so the same queries apply.
+fn spatial_hash_2d(capacity: i64, cell_size: f32) -> SpatialIndex {
+    t := spatial_hash(capacity, cell_size)
+    t.axes = 3
+    return t
+}
+
+priv fn encloses(a: Aabb, b: Aabb) -> bool { return min_component(b.min - a.min) >= 0 && min_component(a.max - b.max) >= 0 }
+
+priv fn link_entry(t: *SpatialIndex, id: i64, bucket: i64) {
+    b := &t.buckets[bucket]
+    e := &t.entries[id]
+    e.bucket = bucket
+    e.next = b.head
+    e.prev = 0
+    if b.head != 0 { t.entries[b.head - 1].prev = id + 1 }
+    b.head = id + 1
+    b.count += 1
+    if bucket == 1 { t.outliers += 1 }
+}
+
+priv fn unlink_entry(t: *SpatialIndex, id: i64) {
+    e := &t.entries[id]
+    b := &t.buckets[e.bucket]
+    if e.prev != 0 { t.entries[e.prev - 1].next = e.next } else { b.head = e.next }
+    if e.next != 0 { t.entries[e.next - 1].prev = e.prev }
+    b.count -= 1
+    if e.bucket == 1 { t.outliers -= 1 }
+    e.bucket = 0
+}
+
+// Children have 50% extra width on the split axes. Clip them to the
+// parent so a miss on a parent always rejects the whole subtree.
+priv fn place_child(t: *SpatialIndex, parent: i64, box: Aabb) -> i64 {
+    p := &t.nodes[parent]
+    tight := p.tight
+    mid := tight.min * 0.5 + tight.max * 0.5
+    center := box.min * 0.5 + box.max * 0.5
+    branch := 0
+    pad: vec3
+    for k in 0..3 {
+        bit := 1 << k
+        if (t.axes & bit) == 0 { continue }
+        if center[k] >= mid[k] { branch |= bit; tight.min[k] = mid[k] }
+        else { tight.max[k] = mid[k] }
+        pad[k] = (tight.max[k] - tight.min[k]) * 0.25
+    }
+    loose := Aabb{fmax(tight.min - pad, p.loose.min), fmin(tight.max + pad, p.loose.max)}
+    if !encloses(loose, box) || tight == p.tight { return parent }
+    child := p.children[branch]
+    if child != 0 { return child }
+    // At the node budget, keep the entry at this level. No dropped hits.
+    if t.free_node != 0 {
+        child = t.free_node
+        t.free_node = t.nodes[child].parent
+    } else {
+        if t.high + 1 >= len(t.nodes) { return parent }
+        t.high += 1
+        child = t.high
+    }
+    t.node_count += 1
+    p.children[branch] = child
+    t.nodes[child] = SpatialNode{tight: tight, loose: loose, parent: parent, branch: branch, depth: p.depth + 1}
+    return child
+}
+
+priv fn tree_bucket(t: *SpatialIndex, box: Aabb) -> i64 {
+    if !encloses(t.nodes[2].loose, box) { return 1 }
+    node := 2
+    while t.nodes[node].depth < t.max_depth {
+        if !t.nodes[node].split {
+            if t.buckets[node].count < 8 { break }
+            t.nodes[node].split = true
+            link := t.buckets[node].head
+            while link != 0 {
+                id := link - 1
+                link = t.entries[id].next
+                dest := place_child(t, node, t.entries[id].box)
+                if dest != node { unlink_entry(t, id); link_entry(t, id, dest) }
+            }
+        }
+        next := place_child(t, node, box)
+        if next == node { break }
+        node = next
+    }
+    return node
+}
+
+priv fn prune_nodes(t: *SpatialIndex, start: i64) {
+    node := start
+    while node >= 2 && t.buckets[node].count == 0 {
+        p := &t.nodes[node]
+        for child in p.children { if child != 0 { return } }
+        p.split = false
+        if node == 2 { return }
+        parent := p.parent
+        t.nodes[parent].children[p.branch] = 0
+        p.parent = t.free_node
+        t.free_node = node
+        t.node_count -= 1
+        node = parent
+    }
+}
+
+priv fn cell_bucket(t: *SpatialIndex, c: vec3) -> i64 {
+    x := u64(i64(c.x)) * 73856093
+    y := u64(i64(c.y)) * 19349663
+    z := u64(i64(c.z)) * 83492791
+    return 2 + i64((x ^ y ^ z) % u64(len(t.buckets) - 2))
+}
+
+// Store small objects once, by their minimum corner. Each query also
+// visits the preceding cell on each axis to include straddlers.
+priv fn grid_cell(t: *SpatialIndex, b: Aabb) -> (vec3, bool) {
+    a := b.min / t.cell_size
+    z := b.max / t.cell_size
+    if t.axes == 3 { a.z = 0; z.z = 0 }
+    if max_component(fmax(abs(a), abs(z))) > 1048576 { return (vec3(0), false) }
+    lo := floor(a)
+    return (lo, max_component(floor(z) - lo) <= 1)
+}
+
+// Remove a live ID. Missing and out-of-range IDs return false.
+fn remove(t: *SpatialIndex, id: i64) -> bool {
+    if id < 0 || id >= len(t.entries) { return false }
+    bucket := t.entries[id].bucket
+    if bucket == 0 { return false }
+    unlink_entry(t, id)
+    if t.cell_size == 0 { prune_nodes(t, bucket) }
+    t.count -= 1
+    return true
+}
+
+// Insert or move. Return true when membership had to be assigned anew.
+fn update(t: *SpatialIndex, id: i64, box: Aabb) -> bool {
+    assert id >= 0 && id < len(t.entries) && ordered_bounds(box), "invalid spatial ID or bounds"
+    e := &t.entries[id]
+    e.box = box
+    dest := 1
+    if t.cell_size > 0 {
+        cell, small := grid_cell(t, box)
+        if small { dest = cell_bucket(t, cell) }
+        if e.bucket == dest && e.cell == cell { return false }
+        e.cell = cell
+        t.remove(id)
+    } else {
+        if e.bucket >= 2 && encloses(t.nodes[e.bucket].loose, box) && !t.nodes[e.bucket].split { return false }
+        if e.bucket == 1 && !encloses(t.nodes[2].loose, box) { return false }
+        t.remove(id)
+        dest = tree_bucket(t, box)
+    }
+    link_entry(t, id, dest)
+    t.count += 1
+    return true
+}
+
+// Remove all entries, retaining capacity and configuration.
+fn clear(t: *SpatialIndex) {
+    for i in 0..len(t.entries) { t.entries[i].bucket = 0 }
+    for i in 0..len(t.buckets) { t.buckets[i] = SpatialBucket{} }
+    t.count = 0
+    t.outliers = 0
+    if len(t.nodes) > 0 {
+        world := t.nodes[2].tight
+        t.nodes[2] = SpatialNode{tight: world, loose: world}
+        t.high = 2
+        t.free_node = 0
+        t.node_count = 1
+    }
+}
+
+// Replace the index with a dense slice using array indices as IDs.
+fn rebuild(t: *SpatialIndex, boxes: []Aabb) {
+    assert len(boxes) <= len(t.entries)
+    t.clear()
+    for i, b in boxes { t.update(i, b) }
+}
+
+struct SpatialPair { a: i64, b: i64 }
+priv enum SpatialMode { RegionSearch, RadiusSearch, ViewSearch, SegmentSearch, NearestSearch, PairSearch }
+priv struct SpatialSearch {
+    mode: SpatialMode, region: Aabb, sphere: Sphere, view: Frustum
+    motion: vec3, hit: SweepHit, best: i64, distance_sq: f32
+    ids: []i64, pairs: []SpatialPair, source: i64, count: i64
+}
+
+priv fn spatial_match(q: *SpatialSearch, b: Aabb) -> bool {
+    if q.mode == ViewSearch { return intersects(q.view, b) }
+    if q.mode == NearestSearch { return length_sq(closest_point(b, q.sphere.center) - q.sphere.center) <= q.distance_sq }
+    if q.mode == RadiusSearch { return intersects(b, q.sphere) }
+    return intersects(b, q.region)
+}
+
+priv fn spatial_visit(q: *SpatialSearch, id: i64, b: Aabb) {
+    if q.mode == PairSearch && id <= q.source { return }
+    if !spatial_match(q, b) { return }
+    if q.mode == SegmentSearch {
+        origin := q.sphere.center
+        hit := sweep(Aabb{origin, origin}, q.motion, b)
+        if hit.hit && (q.best < 0 || hit.fraction < q.hit.fraction || (hit.fraction == q.hit.fraction && id < q.best)) {
+            q.best = id
+            q.hit = hit
+        }
+        return
+    }
+    if q.mode == NearestSearch {
+        d := length_sq(closest_point(b, q.sphere.center) - q.sphere.center)
+        if q.best < 0 || d < q.distance_sq || (d == q.distance_sq && id < q.best) { q.best = id; q.distance_sq = d }
+        return
+    }
+    if q.mode == PairSearch {
+        if q.count < len(q.pairs) { q.pairs[q.count] = SpatialPair{q.source, id} }
+    } else if q.count < len(q.ids) { q.ids[q.count] = id }
+    q.count += 1
+}
+
+priv fn visit_bucket(t: *SpatialIndex, q: *SpatialSearch, bucket: i64, cell: vec3) {
+    link := t.buckets[bucket].head
+    while link != 0 {
+        id := link - 1
+        e := &t.entries[id]
+        link = e.next
+        if bucket == 1 || t.cell_size == 0 || e.cell == cell { spatial_visit(q, id, e.box) }
+    }
+}
+
+// Depth-first traversal can defer at most seven siblings per level.
+// Keep this stack local so simultaneous readers never share scratch.
+priv fn visit_tree(t: *SpatialIndex, q: *SpatialSearch) {
+    pending: [1 + 7 * SPATIAL_DEPTH]i64
+    pending[0] = 2
+    count := 1
+    while count > 0 {
+        count -= 1
+        node := pending[count]
+        p := &t.nodes[node]
+        if !spatial_match(q, p.loose) { continue }
+        if q.mode == SegmentSearch {
+            origin := q.sphere.center
+            h := sweep(Aabb{origin, origin}, q.motion, p.loose)
+            if !h.hit || (q.best >= 0 && h.fraction > q.hit.fraction) { continue }
+        }
+        visit_bucket(t, q, node, vec3(0))
+        if p.split {
+            for k in 0..8 {
+                child := p.children[7 - k]
+                if child != 0 { pending[count] = child; count += 1 }
+            }
+        }
+    }
+}
+
+priv fn spatial_search(t: *SpatialIndex, q: *SpatialSearch) {
+    if t.count == 0 { return }
+    if t.cell_size == 0 {
+        visit_bucket(t, q, 1, vec3(0))
+        visit_tree(t, q)
+        return
+    }
+    a := q.region.min / t.cell_size
+    b := q.region.max / t.cell_size
+    if t.axes == 3 { a.z = 0; b.z = 0 }
+    if q.mode != ViewSearch && max_component(fmax(abs(a), abs(b))) <= 1048576 {
+        lo := floor(a) - vec3(1)
+        hi := floor(b)
+        if t.axes == 3 { lo.z = 0 }
+        n := hi - lo + vec3(1)
+        if n.x * n.y * n.z <= f32(len(t.buckets)) {
+            visit_bucket(t, q, 1, vec3(0))
+            for z in i64(lo.z)..=i64(hi.z) {
+                for y in i64(lo.y)..=i64(hi.y) {
+                    for x in i64(lo.x)..=i64(hi.x) {
+                        cell := vec3(f32(x), f32(y), f32(z))
+                        visit_bucket(t, q, cell_bucket(t, cell), cell)
+                    }
+                }
+            }
+            return
+        }
+    }
+    // Frusta and very large or distant queries can span billions of cells.
+    for id in 0..len(t.entries) {
+        e := &t.entries[id]
+        if e.bucket != 0 { spatial_visit(q, id, e.box) }
+    }
+}
+
+// Return the full overlap count and write up to len(out) matching IDs.
+fn query(t: *SpatialIndex, region: Aabb, out: []i64) -> i64 {
+    if !ordered_bounds(region) { return 0 }
+    q := SpatialSearch{region: region, ids: out}
+    spatial_search(t, &q)
+    return q.count
+}
+
+// Count all boxes touching the sphere and write up to len(out) IDs.
+fn query(t: *SpatialIndex, s: Sphere, out: []i64) -> i64 {
+    if s.radius < 0 { return 0 }
+    q := SpatialSearch{mode: RadiusSearch, sphere: s, region: sphere_bounds(s), ids: out}
+    spatial_search(t, &q)
+    return q.count
+}
+
+// Count all boxes passing the frustum planes and write up to len(out) IDs.
+fn query(t: *SpatialIndex, f: Frustum, out: []i64) -> i64 {
+    q := SpatialSearch{mode: ViewSearch, view: f, ids: out}
+    spatial_search(t, &q)
+    return q.count
+}
+
+// Cast a point from origin to origin + motion. Return -1 on a miss.
+fn cast_segment(t: *SpatialIndex, origin: vec3, motion: vec3) -> (i64, SweepHit) {
+    end := origin + motion
+    q := SpatialSearch{mode: SegmentSearch, best: -1, sphere: Sphere{center: origin}, motion: motion, region: Aabb{fmin(origin, end), fmax(origin, end)}}
+    spatial_search(t, &q)
+    return (q.best, q.hit)
+}
+
+// Closest box within the inclusive radius, or -1. Ties favour the lowest ID.
+fn nearest(t: *SpatialIndex, point: vec3, radius: f32) -> i64 {
+    if radius < 0 { return -1 }
+    s := Sphere{point, radius}
+    q := SpatialSearch{mode: NearestSearch, best: -1, sphere: s, region: sphere_bounds(s), distance_sq: radius * radius}
+    spatial_search(t, &q)
+    return q.best
+}
+
+// Count overlapping pairs once each. Write up to len(out) pairs with a < b.
+fn overlap_pairs(t: *SpatialIndex, out: []SpatialPair) -> i64 {
+    q := SpatialSearch{mode: PairSearch, pairs: out}
+    for i in 0..len(t.entries) {
+        e := &t.entries[i]
+        if e.bucket == 0 { continue }
+        q.source = i
+        q.region = e.box
+        spatial_search(t, &q)
+    }
+    return q.count
+}

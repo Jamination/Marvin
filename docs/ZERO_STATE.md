@@ -21,6 +21,7 @@ every field combination or platform.
 | Area | Meaning of zero |
 | --- | --- |
 | [Collections](std/mem.md) | A `Vec` can grow on first push. A `SparseSet` can insert ID zero. A fixed `Pool` or `Ring` has no capacity and rejects an insert or push. |
+| [Spatial indexes](std/spatial.md) | A zero `SpatialIndex` accepts empty queries and removal. Construct a tree or grid before inserting ID zero or any other ID. |
 | [Storage](std/storage.md) | `Handle{}` identifies no object. New and recycled rows start with zero bytes in every column. Initialise fields with stronger requirements before reading them. |
 | [Input](std/input.md) | `Input` has no held keys, `EventQueue` is empty and `ActionMap` accepts bindings. The first action ID is **zero**. Keep that ID usable. |
 | [Time](std/time.md) | A stopwatch is stopped. A timer is inactive and reports done. Use a separate flag if gameplay distinguishes never started from finished. |

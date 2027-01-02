@@ -171,6 +171,20 @@ Overloading keeps names short and uniform across types (`update(p: *Player)`,
   into their own arrays (`pos: []vec3`, `vel: []vec3`); start with the fat struct and split only
   what a profile points at.
 
+## Finding nearby objects
+
+Keep a [spatial index](std/spatial.md) next to the objects it tracks.
+A top-down game can use an XY quadtree, a terrain game can split XZ, and
+a space game can use an octree. Try a hash grid when most objects are
+about the same size.
+
+After movement, call `index.update(id, box)` for each changed object.
+Use a stable slot ID and remove it before recycling the slot. If a packed
+array uses swap removal, update the moved object's ID too. Gather hits into
+a reusable buffer. The return value counts every match, so handle overflow
+before treating a result as a complete list. Sort IDs before applying
+order-dependent gameplay effects if replay must survive index rebuilds.
+
 ## Rendering
 
 For a low-resolution CPU renderer, [std.gfx](std/gfx.md) uploads the native

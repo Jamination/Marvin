@@ -24,6 +24,7 @@ See [Zero Is Initialised](ZERO_STATE.md) for types you can use immediately and t
 |--------|---------------|---------------|-----------|
 | `std.physics_jobs` | Synchronous worker pool adapter for contact islands | std.physics, std.jobs | [std/physics_jobs.md](std/physics_jobs.md) |
 | `std.physics` | rigid bodies, ragdolls, physical animation, vehicles, dynamic capsules, hulls, compound mass, filters, triggers, events, sleeping, joints and character movement | nothing | [std/physics.md](std/physics.md) |
+| `std.spatial` | loose octrees and quadtrees, 2D and 3D hash grids, nearest objects, picking, culling and overlap pairs | std.geometry | [std/spatial.md](std/spatial.md) |
 | `std.geometry` | contacts, convex hulls, box manifolds, linear and rotational sweeps, capsules, BVH triangle meshes, spatial queries and frustum culling | nothing | [std/geometry.md](std/geometry.md) |
 | `std.gltf` | GLB 2.0 triangles, materials, embedded images and transform tracks | nothing | [std/gltf.md](std/gltf.md) |
 | `std.display` | windowed GPU rendering, uploads, resolution changes and presentation | window dependencies and Vulkan 1.3 | [std/display.md](std/display.md) |

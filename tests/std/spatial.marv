@@ -1,0 +1,157 @@
+use std.spatial
+
+const N = 128
+
+fn check_queries(t: *SpatialIndex, boxes: []Aabb, alive: []bool, region: Aabb, s: Sphere, f: Frustum, origin: vec3, motion: vec3) {
+    ids: [N]i64
+    expected: [3]i64
+    closest := -1
+    distance := s.radius * s.radius
+    first := -1
+    hit: SweepHit
+    for i, b in boxes {
+        if !alive[i] { continue }
+        if intersects(b, region) { expected[0] += 1 }
+        if intersects(b, s) { expected[1] += 1 }
+        if intersects(f, b) { expected[2] += 1 }
+        d := length_sq(closest_point(b, s.center) - s.center)
+        if d <= distance && (closest < 0 || d < distance) { distance = d; closest = i }
+        h := sweep(Aabb{origin, origin}, motion, b)
+        if h.hit && (first < 0 || h.fraction < hit.fraction) { hit = h; first = i }
+    }
+    for kind in 0..3 {
+        seen: [N]bool
+        count := if kind == 0 { t.query(region, ids[..]) } else if kind == 1 { t.query(s, ids[..]) } else { t.query(f, ids[..]) }
+        assert count == expected[kind]
+        for i in ids[..count] {
+            assert alive[i] && !seen[i]
+            seen[i] = true
+            b := boxes[i]
+            assert if kind == 0 { intersects(b, region) } else if kind == 1 { intersects(b, s) } else { intersects(f, b) }
+        }
+    }
+    assert t.query(region, ids[..1]) == expected[0]
+    assert t.nearest(s.center, s.radius) == closest
+    id, h := t.cast_segment(origin, motion)
+    assert id == first && h == hit
+}
+
+fn check_pairs(t: *SpatialIndex, boxes: []Aabb, alive: []bool, pairs: []SpatialPair, seen: []bool) {
+    for i in 0..len(seen) { seen[i] = false }
+    total := t.overlap_pairs(pairs)
+    assert t.overlap_pairs(pairs[..0]) == total
+    for p in pairs[..total] {
+        assert p.a < p.b && alive[p.a] && alive[p.b] && !seen[p.a * N + p.b]
+        seen[p.a * N + p.b] = true
+    }
+    for i in 0..N {
+        for j in i + 1..N { assert seen[i * N + j] == (alive[i] && alive[j] && intersects(boxes[i], boxes[j])) }
+    }
+}
+
+fn point() -> vec3 { return vec3(rand_f32(), rand_f32(), rand_f32()) * 24 - vec3(12) }
+
+fn exercise(t: *SpatialIndex) {
+    rand_seed(42)
+    boxes := alloc[Aabb](N)
+    alive := alloc[bool](N)
+    pairs := alloc[SpatialPair](N * N / 2)
+    seen := alloc[bool](N * N)
+    ids := alloc[i64](N)
+    when MEMORY_COUNTING { start := memory_stats() }
+    for tick in 0..96 {
+        for i in 0..N {
+            if tick > 0 && (i + tick) % 5 != 0 { continue }
+            if (tick + i * 3) % 13 == 0 {
+                assert t.remove(i) == alive[i]
+                alive[i] = false
+                continue
+            }
+            p := point()
+            boxes[i] = Aabb{p, p + vec3(if i % 11 == 0 { 5.0 } else { 0.9 })}
+            t.update(i, boxes[i])
+            alive[i] = true
+        }
+        center := point()
+        f := frustum(mat4(1))
+        for i in 0..6 { f.planes[i].d += dot(f.planes[i].normal, center) - 3 }
+        check_queries(t, boxes, alive, Aabb{center - vec3(2), center + vec3(2)}, Sphere{center, 3}, f, center, point() - center)
+        if tick % 8 == 0 { check_pairs(t, boxes, alive, pairs, seen) }
+    }
+    t.clear()
+    assert t.count == 0 && t.outliers == 0 && !t.remove(0)
+    for i in 0..N { boxes[i] = Aabb{} }
+    t.rebuild(boxes)
+    assert t.query(Aabb{}, ids[..2]) == N && t.nearest(vec3(0), 0) == 0
+    assert t.overlap_pairs(pairs) == N * (N - 1) / 2
+    id, h := t.cast_segment(vec3(0), vec3(0))
+    assert h.hit && id == 0
+    for i in 0..N { assert t.remove(i) }
+    assert t.node_count <= 1 && t.query(Aabb{}, ids) == 0
+    t.rebuild(boxes[..2])
+    assert t.query(Aabb{vec3(-1e9), vec3(1e9)}, ids) == 2
+    assert t.query(Aabb{vec3(1), vec3(0)}, ids) == 0
+    assert !t.remove(-1) && !t.remove(N)
+    when MEMORY_COUNTING { work := memory_since(start); assert work.allocations == 0 }
+}
+
+fn main() {
+    empty: SpatialIndex
+    empty.clear()
+    assert empty.query(Aabb{}, []i64{}) == 0 && empty.nearest(vec3(0), 1) == -1 && !empty.remove(0)
+    world := Aabb{vec3(-10), vec3(10)}
+    o := octree(world, N, 10)
+    q := quadtree(world, N, 10)
+    xz := quadtree_xz(world, N, 10)
+    g := spatial_hash(N, 2)
+    g2 := spatial_hash_2d(N, 2)
+    exercise(&g2)
+    exercise(&o)
+    exercise(&q)
+    exercise(&xz)
+    exercise(&g)
+    flat := quadtree(spatial_rect(vec2(-8), vec2(8)), 32, 8)
+    for i in 0..32 { flat.update(i, spatial_rect(vec2(f32(i % 8) - 4, f32(i / 8)), vec2(f32(i % 8) - 3, f32(i / 8) + 1))) }
+    assert flat.node_count > 1 && flat.query(Aabb{}, []i64{}) == 2
+    g.clear()
+    g.update(0, Aabb{vec3(-2), vec3(0)})
+    g.update(1, Aabb{vec3(0), vec3(2)})
+    g.update(2, Aabb{vec3(-100), vec3(100)})
+    assert g.outliers == 1 && g.query(Aabb{}, []i64{}) == 3
+    g.update(2, Aabb{vec3(1e8), vec3(1e8)})
+    assert g.query(Sphere{vec3(1e8), 0}, []i64{}) == 1
+    // Reuse deep, tightly clustered branches in different octants.
+    small := octree(world, 10, 24)
+    for _k in 0..80 {
+        p := point() * 0.5
+        for i in 0..10 { small.update(i, Aabb{p, p}) }
+        assert small.query(Aabb{p, p}, []i64{}) == 10
+        for i in 0..10 { assert small.remove(i) }
+        assert small.node_count == 1
+    }
+    // An unsplit tree must still filter outliers against their exact bounds.
+    single := octree(world, 2, 0)
+    assert single.update(0, Aabb{})
+    assert !single.update(0, Aabb{vec3(1), vec3(1)})
+    assert single.query(Aabb{}, []i64{}) == 0
+    assert single.update(0, Aabb{vec3(20), vec3(22)}) && single.outliers == 1
+    assert single.query(Aabb{vec3(22), vec3(23)}, []i64{}) == 1
+    assert single.update(0, Aabb{}) && single.outliers == 0
+    single.update(1, Aabb{})
+    near, h := single.cast_segment(vec3(-1), vec3(1))
+    assert near == 0 && h.hit && h.fraction == 1
+    // Keep one deep leaf per cluster to exhaust the node budget. New
+    // entries must remain searchable even when no more nodes can split.
+    crowded := octree(Aabb{vec3(-1), vec3(1)}, 32, 24)
+    for k in 0..5 {
+        p := vec3(f32(k) * 0.25 - 0.75)
+        for i in k..32 { crowded.update(31 + k - i, Aabb{p, p}) }
+        assert crowded.query(Aabb{p, p}, []i64{}) == 32 - k
+        assert crowded.overlap_pairs([]SpatialPair{}) == (32 - k) * (31 - k) / 2
+        for i in k + 1..32 { assert crowded.remove(i) }
+    }
+    assert crowded.node_count == 65
+    for i in 0..5 { assert crowded.remove(i) }
+    assert crowded.node_count == 1 && crowded.count == 0
+    print("spatial ok")
+}
